@@ -1,0 +1,18 @@
+services:
+  ctv:
+    build: .
+    image: ctv:latest
+    container_name: ctv
+    # Host networking is required: TV discovery uses SSDP multicast, and the TV must be able
+    # to reach this server on its real LAN address.
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./data:/data          # library, database, thumbnails (must be writable by UID 1000)
+      - /etc/localtime:/etc/localtime:ro   # local dates for "added/watched" grouping
+    environment:
+      CTV_PORT: "8000"
+      # CTV_PUBLIC_HOST: "192.168.1.10"   # only if auto-detection picks the wrong interface
+      # CTV_MAX_DOWNLOADS: "2"
+      # CTV_YTDLP_AUTOUPDATE: "1"
+    stop_grace_period: 10s

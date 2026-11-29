@@ -18,6 +18,18 @@ Open `http://<server-ip>:8000`, go to **TVs → Search the network** (or **Add b
 
 Development run: `.venv/bin/python -m ctv.main`. Tests: `.venv/bin/python -m pytest`.
 
+### Or with Docker
+```sh
+docker compose up -d --build     # http://<server-ip>:8000 · logs: docker compose logs -f
+```
+* Uses **host networking**, which is required: TV discovery uses SSDP multicast, and the TV must reach the server's LAN IP.
+* The library lives in `./data` (bind mount). It must be writable by UID 1000; build with
+  `--build-arg UID=$(id -u) --build-arg GID=$(id -g)` to match a different host user.
+* yt-dlp is upgraded on every container start (`CTV_YTDLP_AUTOUPDATE=1`). To stay current, restart nightly, e.g. with a host cron job:
+  `0 4 * * * docker restart ctv`.
+* Use either Docker or the systemd service (`deploy/install.sh`), not both: they share port 8000.
+  To switch from systemd to Docker: `sudo systemctl disable --now ctv.service ctv-ytdlp-update.timer`.
+
 ### LG TV setup (one time)
 * Turn on DLNA playback: *Settings → General → Devices → TV Management → "LG Connect Apps"*
   (older webOS: *Network → LG Connect Apps*). Without it the TV appears with "DLNA not enabled".

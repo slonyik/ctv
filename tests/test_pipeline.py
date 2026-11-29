@@ -104,3 +104,26 @@ def test_failed_download_surfaces_error(client, monkeypatch):
     r = client.post("/api/submit", json={"url": "https://example.test/v/broken", "action": "download"}).json()
     v = wait_done(client, r["video_id"])
     assert v["status"] == "failed" and "video unavailable" in v["error"]
+
+
+def test_same_video_requested_while_downloading_is_not_downloaded_twice(client, clip, monkeypatch):
+    class SlowSource(FakeSource):
+        """Different URL forms of one video (same source_id); the download takes ~2 s."""
+        def resolve(self, url, quality, work_dir):
+            r = super().resolve(url, quality, work_dir)
+            r.source_id = "same-video"
+            r.inputs = [Input(cmd=["sh", "-c", f"sleep 2; cat '{self.clip}'"])]
+            return r
+    monkeypatch.setattr(pipeline_mod, "source_for", lambda url: SlowSource(clip))
+    c = client
+    first = c.post("/api/submit", json={"url": "https://example.test/watch?v=same", "action": "download"}).json()
+    time.sleep(0.5)  # first is resolved and downloading now
+    assert c.get(f"/api/videos/{first['video_id']}").json()["status"] == "downloading"
+    second = c.post("/api/submit", json={"url": "https://short.test/same", "action": "download"}).json()
+    assert second["existing"] is False      # different URL: only detected after resolving
+    wait_done(c, first["video_id"])
+    time.sleep(0.3)
+    rows = c.get("/api/videos").json()["items"]
+    assert [(v["id"], v["status"]) for v in rows] == [(first["video_id"], "done")]
+    assert c.get(f"/api/videos/{second['video_id']}").status_code == 404
+    assert c.get("/api/jobs").json() == []

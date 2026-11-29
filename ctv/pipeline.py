@@ -163,16 +163,26 @@ class JobManager:
         r = await asyncio.to_thread(src.resolve, job.url, q, str(self.cfg.cache_dir))
         if r.playlist is not None:
             return r
-        # Same video already in the library (different URL form) → reuse it.
-        dup = self.db.one("SELECT id FROM videos WHERE source=? AND source_id=? AND status='done' AND id<>?",
-                          [r.source, r.source_id, job.video_id])
+        # Same video already in the library or being downloaded right now (possibly via a different
+        # URL form) → reuse it instead of downloading twice. No await between this check and the
+        # source_id update below, so two simultaneous requests cannot both pass it.
+        dup = self.db.one(
+            "SELECT id, status, title FROM videos WHERE source=? AND source_id=? AND id<>? "
+            f"AND status IN ('done', {', '.join('?' * len(ACTIVE))}) ORDER BY status='done' DESC, id LIMIT 1",
+            [r.source, r.source_id, job.video_id, *ACTIVE])
         if dup:
             self.db.run("DELETE FROM videos WHERE id=?", [job.video_id])
             self.bus.publish("video_removed", {"video_id": job.video_id})
+            self.jobs.pop(job.video_id, None)
             job.state = "done"
+            if dup["status"] != "done":
+                self.bus.publish("toast", {"level": "info", "message":
+                                 f"Already downloading: {dup['title']}" +
+                                 (" (will play when ready)" if job.action == "play" else "")})
             if job.action in ("play", "queue") and self.on_ready:
-                job.video_id = dup["id"]
-                asyncio.create_task(self.on_ready(job, existing=True))
+                # playback waits for the running download's buffer if it isn't finished yet
+                handle = Job(video_id=dup["id"], url=job.url, action=job.action, tv_id=job.tv_id)
+                asyncio.create_task(self.on_ready(handle, existing=True))
             return None
         self.db.update("videos", job.video_id, {
             "source": r.source, "source_id": r.source_id, "url": r.url, "title": r.title or job.url,

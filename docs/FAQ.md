@@ -8,6 +8,7 @@ The **Send from phone** tab in the web UI shows the same instructions with your 
 - [Does CTV download a video twice?](#does-ctv-download-a-video-twice)
 - [Start, stop or restart CTV](#start-stop-or-restart-ctv)
 - [Update yt-dlp and the other components](#update-yt-dlp-and-the-other-components)
+- [See what CTV is doing, or why something failed](#see-what-ctv-is-doing-or-why-something-failed)
 
 ---
 
@@ -123,3 +124,15 @@ Use it when something is stuck.
 By default CTV checks daily and keeps yt-dlp current by itself, restarting only when nothing is playing or
 downloading. Change this under *Automatic updates*. If videos suddenly fail to download, check for updates first:
 YouTube changes often break older yt-dlp versions.
+
+## See what CTV is doing, or why something failed
+
+Open the **Logs** tab. It follows live by default.
+- **Why did a video fail?** Set *Level* to **Warnings**. Each failure has a line like
+  `Video 12 failed: <reason> (<link>)`. Common reasons are an outdated yt-dlp (check for updates), "No format between
+  360p and 1080p" (very old or low-quality videos: lower *Minimum quality* in Settings), or a removed or private video.
+- **TV not reacting?** Set *Area* to **TVs & playback**, and turn on **Debug logging** for more detail.
+  Debug logging switches itself off at the next restart.
+- **Why did CTV restart, or roll back an update?** Set *Area* to **Updates & restarts**. Entries from before the restart are
+  shown above the "current run" marker.
+- **Sharing a problem?** Use **Download log** to get the whole log file (`data/logs/ctv.log`, plus older rotated files).

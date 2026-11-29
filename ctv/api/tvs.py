@@ -1,6 +1,8 @@
 """TVs (discovery, add by IP, pairing) and remote control."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
@@ -9,6 +11,7 @@ from ..targets import KINDS, TargetError, discovery
 from .deps import svc
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
 
 TV_FIELDS = ("name", "kind", "ip", "mac", "udn", "dlna_location", "max_height", "stream_mode", "is_default")
 
@@ -30,6 +33,7 @@ async def discover(request: Request):
     """Scan the LAN. Known TVs get their address refreshed; new ones are returned for the user to add."""
     s = svc(request)
     found = await discovery.discover(timeout=4)
+    log.info("TV discovery found %d device(s): %s", len(found), ", ".join(f"{d['name']} ({d['ip']})" for d in found) or "none")
     known = s.db.all("SELECT * FROM tvs")
     out = []
     for d in found:
@@ -77,6 +81,7 @@ async def add_tv(request: Request, body: TvBody):
     if row["is_default"]:
         s.db.run("UPDATE tvs SET is_default=0")
     tv_id = s.db.insert("tvs", row)
+    log.info("TV added: %s (%s, %s)", row["name"], row.get("kind"), row.get("ip"))
     return _public(s.db.one("SELECT * FROM tvs WHERE id=?", [tv_id]))
 
 

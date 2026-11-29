@@ -149,11 +149,20 @@ ffmpeg, Python and CTV itself are updated outside CTV: rebuild the Docker image 
 the OS (`apt upgrade`, `git pull`). API: `GET /api/updates`, `POST /api/updates/check`, `POST /api/updates/install`,
 `POST /api/updates/undo`.
 
+## Logs
+The **Logs** tab shows what CTV is doing, live. You can filter by level (debug, info, warnings, errors) and by area
+(downloads, TVs and playback, library and folder scans, updates and restarts, server), and search the text.
+HTTP requests are hidden unless you tick the box. **Debug logging** adds detail until the next restart. **Download log** saves the full log file.
+
+The log is kept in `data/logs/ctv.log`, rotated at 4 × 2 MB, and shown across restarts: entries from before the
+last restart appear above a "current run" marker. That includes the boot guard's messages when it rolls back an update.
+The process also logs to stdout, so `docker compose logs` and `journalctl -u ctv` still work.
+
 ## Troubleshooting
 * *Video won't play / "Download failed"*: yt-dlp is probably outdated. Go to *Settings → Updates → Check for updates*.
 * *TV not found*: the TV must be on, on the same subnet (SSDP multicast), with DLNA enabled. Otherwise add it by IP.
 * *TV found but playback fails after a TV restart*: the server re-discovers the TV's DLNA port automatically. Use *Check* on the TVs page.
-* Logs: `journalctl -u ctv -f`.
+* Logs: the **Logs** tab (filter *Warnings*), or `docker compose logs -f` / `journalctl -u ctv -f`.
 
 ## Not included yet (by design)
 No users, authentication or HTTPS. Run it only on a trusted LAN. Downloading may conflict with a site's terms of

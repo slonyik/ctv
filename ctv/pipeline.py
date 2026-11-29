@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -84,6 +85,7 @@ class JobManager:
             raise SourceError("Link must start with http:// or https://")
         existing = self.db.one("SELECT id, status FROM videos WHERE url=? AND status IN ('done','queued','resolving','downloading','finalizing') ORDER BY id DESC LIMIT 1", [url])
         if existing:
+            log.info("Link already in library as video %s: %s", existing["id"], url)
             return {"video_id": existing["id"], "existing": True}
         settings = self.db.settings()
         vid = self.db.insert("videos", {
@@ -92,6 +94,7 @@ class JobManager:
         })
         job = Job(video_id=vid, url=url, action=action, tv_id=tv_id)
         self.jobs[vid] = job
+        log.info("Video %s: %s requested by %s: %s", vid, action, submitted_by or "?", url)
         job.task = asyncio.create_task(self._run(job, submitted_by, folder))
         self._emit(job)
         return {"video_id": vid, "existing": False}
@@ -101,6 +104,7 @@ class JobManager:
         if not job or job.state not in ACTIVE:
             return False
         job.state = "cancelled"
+        log.info("Video %s: download cancelled", vid)
         for p in job.procs:
             if p.returncode is None:
                 p.kill()
@@ -176,6 +180,7 @@ class JobManager:
             self.jobs.pop(job.video_id, None)
             job.state = "done"
             if dup["status"] != "done":
+                log.info("Video %s is the same as video %s, which is still downloading: attaching", job.video_id, dup["id"])
                 self.bus.publish("toast", {"level": "info", "message":
                                  f"Already downloading: {dup['title']}" +
                                  (" (will play when ready)" if job.action == "play" else "")})
@@ -204,14 +209,18 @@ class JobManager:
 
     async def _download(self, job: Job, r: Resolved) -> None:
         self._set_state(job, "downloading")
+        log.info("Video %s: downloading \"%s\" [%s %s] %sp %s+%s → %s", job.video_id, r.title, r.source, r.source_id,
+                 r.height or "?", r.vcodec or "?", r.acodec or "?", job.container)
+        started = time.monotonic()
         job.cache_path = self.cfg.cache_dir / f"{job.video_id}.{job.container}"
         try:
             await self._mux(job, r, staged=False)
         except _PipeUnsupported as e:
             # e.g. a plain MP4 with its index at the end can't be demuxed from a pipe:
             # download the input(s) to disk first, then merge (playback starts later).
-            log.info("video %s: piping not possible (%s); downloading to disk first", job.video_id, e)
+            log.info("Video %s: piping not possible (%s); downloading to disk first", job.video_id, e)
             await self._mux(job, r, staged=True)
+        log.info("Video %s: downloaded %.0f MB in %.0f s", job.video_id, job.bytes / 1e6, time.monotonic() - started)
 
     async def _mux(self, job: Job, r: Resolved, staged: bool) -> None:
         cache = self.cfg.cache_dir
@@ -362,6 +371,7 @@ class JobManager:
             self._drop_cache(job)
         job.state = "done"
         job.done.set()
+        log.info("Video %s: added to library as %s", job.video_id, dest.relative_to(self.cfg.media_dir))
         self._emit(job)
         self.bus.publish("video_updated", {"video_id": job.video_id})
         for p in self.cfg.cache_dir.glob("*.info.json"):
@@ -435,6 +445,8 @@ class JobManager:
         self._emit(job)
 
     def _fail(self, job: Job, msg: str, state: str = "failed") -> None:
+        if state == "failed":
+            log.warning("Video %s failed: %s (%s)", job.video_id, msg, job.url)
         job.state, job.error = state, msg
         if self.db.one("SELECT 1 FROM videos WHERE id=?", [job.video_id]):
             self.db.update("videos", job.video_id, {"status": state, "error": msg})

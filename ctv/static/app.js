@@ -93,10 +93,11 @@ function showTab(name) {
   $$(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + name));
   if (name === "tvs") loadTvs(true);
   if (name === "settings") { loadSettings(); loadSystem(); loadUpdates(); }
+  if (name === "logs") { loadLogs(true); startLogPolling(); } else stopLogPolling();
   if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
-window.addEventListener("hashchange", () => { const t = location.hash.slice(1); if (["library", "tvs", "settings", "help"].includes(t)) showTab(t); });
+window.addEventListener("hashchange", () => { const t = location.hash.slice(1); if (["library", "tvs", "settings", "help", "logs"].includes(t)) showTab(t); });
 document.addEventListener("click", (e) => { const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); showTab(g.dataset.goto); } });
 
 // ---------- sending links ----------
@@ -768,6 +769,63 @@ $("#upd-restart-btn").addEventListener("click", async () => {
   catch (err) { toast(err.message, "error"); }
 });
 
+// ---------- logs ----------
+const logState = { after: 0, base: 0, timer: null, rows: 0, lastPrev: null, busy: false };
+const MAX_LOG_ROWS = 3000;
+const LOGGER_NAMES = { "uvicorn.error": "web server", "uvicorn.access": "http", "uvicorn": "web server" };   // uvicorn.error is its normal log
+const loggerLabel = (n) => LOGGER_NAMES[n] || n.replace(/^ctv\./, "");
+function logQuery(after) {
+  const p = new URLSearchParams({ after, level: $("#log-level").value, area: $("#log-area").value,
+    q: $("#log-q").value.trim(), access: $("#log-access").checked, limit: 2000 });
+  return "/api/logs?" + p;
+}
+function logRowHtml(r) {
+  const d = new Date(r.time * 1000);
+  const t = d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString(undefined, { hour12: false });
+  let sep = "";
+  if (logState.lastPrev === true && !r.previous) sep = '<div class="log-sep">── current run ──</div>';
+  logState.lastPrev = r.previous;
+  return `${sep}<div class="log-row ${esc(r.level)}${r.previous ? " prev" : ""}"><span class="lt">${t}</span><span class="ll">${esc(r.level)}</span>` +
+    `<span class="lg" title="${esc(r.logger)}">${esc(loggerLabel(r.logger))}</span><span class="lm">${esc(r.message)}</span></div>`;
+}
+async function loadLogs(reset) {
+  if (logState.busy) return;
+  logState.busy = true;
+  try {
+    const view = $("#log-view");
+    if (reset) { logState.after = logState.base; logState.rows = 0; logState.lastPrev = null; view.innerHTML = ""; }
+    const atBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+    const res = await api(logQuery(logState.after));
+    logState.after = Math.max(logState.after, res.last_id);
+    $("#log-debug").textContent = "Debug logging: " + (res.debug ? "ON" : "off");
+    $("#log-debug").classList.toggle("on", res.debug);
+    if (res.records.length) {
+      view.insertAdjacentHTML("beforeend", res.records.map(logRowHtml).join(""));
+      logState.rows += res.records.length;
+      while (logState.rows > MAX_LOG_ROWS && view.firstElementChild) { if (view.firstElementChild.classList.contains("log-row")) logState.rows--; view.firstElementChild.remove(); }
+      if (reset || ($("#log-follow").checked && atBottom)) view.scrollTop = view.scrollHeight;
+    }
+    if (reset && !logState.rows) view.innerHTML = '<p class="muted" style="padding:10px">No log entries match.</p>';
+    $("#log-count").textContent = `${logState.rows} entr${logState.rows === 1 ? "y" : "ies"} shown` + ($("#log-follow").checked ? " · following live" : "");
+  } catch (err) { $("#log-count").textContent = "Cannot load log: " + err.message; }
+  finally { logState.busy = false; }
+}
+function startLogPolling() {
+  stopLogPolling();
+  logState.timer = setInterval(() => { if ($("#log-follow").checked && !document.hidden) loadLogs(false); }, 2000);
+}
+function stopLogPolling() { clearInterval(logState.timer); logState.timer = null; }
+["#log-level", "#log-area", "#log-access"].forEach((s) => $(s).addEventListener("change", () => loadLogs(true)));
+$("#log-follow").addEventListener("change", () => loadLogs(false));
+let logQTimer;
+$("#log-q").addEventListener("input", () => { clearTimeout(logQTimer); logQTimer = setTimeout(() => loadLogs(true), 300); });
+$("#log-clear").addEventListener("click", () => { logState.base = logState.after; loadLogs(true); });
+$("#log-debug").addEventListener("click", async () => {
+  const on = !$("#log-debug").classList.contains("on");
+  try { await api("/api/logs/debug", { method: "POST", body: { enabled: on } }); toast(on ? "Debug logging on until the next restart" : "Debug logging off", "ok"); loadLogs(false); }
+  catch (err) { toast(err.message, "error"); }
+});
+
 // ---------- help ----------
 function initHelp() {
   const o = location.origin;
@@ -822,5 +880,5 @@ document.addEventListener("keydown", (e) => {
   if (state.tvId) refreshPlayer(state.tvId);
   loadUpdates();
   const tab = location.hash.slice(1);
-  showTab(["library", "tvs", "settings", "help"].includes(tab) ? tab : "library");
+  showTab(["library", "tvs", "settings", "help", "logs"].includes(tab) ? tab : "library");
 })();

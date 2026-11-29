@@ -102,6 +102,7 @@ class PlayerManager:
             async with s.lock:
                 await self._start(tv_id, vid, resume)
         except (TargetError, ValueError) as e:
+            log.warning("Play video %s on TV %s failed: %s", vid, tv_id, e)
             self.bus.publish("toast", {"level": "error", "message": str(e)})
             if raise_errors:
                 raise
@@ -138,6 +139,7 @@ class PlayerManager:
         self._close_play(s)
         s.manual_stop, s.seen_playing = False, False
         s.current, s.current_url = None, ""   # don't attribute polls during the switch to any video
+        log.info("TV %s (%s): playing video %s \"%s\" (%s) %s", tv_id, tv["name"], vid, video["title"], kind, req.url)
         await target.play(req)
         s.current, s.current_kind, s.current_url, s.idle_since = vid, kind, req.url, None
         s.play_id = self.db.insert("plays", {"video_id": vid, "tv_id": tv_id, "started_at": now()})
@@ -252,6 +254,7 @@ class PlayerManager:
             except TargetError:
                 fails += 1
                 if fails >= 5:
+                    log.warning("TV %s stopped answering status requests: considered offline", s.tv_id)
                     s.status = {"state": "OFFLINE", "online": False}
                     self._publish(s)
                     return
@@ -268,7 +271,9 @@ class PlayerManager:
             if state == STOPPED and s.manual_stop and s.play_id:
                 self._close_play(s)          # stopped from our UI: keep resume position, close history row
             if ended:
+                ended_vid = s.current
                 reached_end = self._finish_current(s)
+                log.info("TV %s: video %s ended (%s)", s.tv_id, ended_vid, "watched to the end" if reached_end else "stopped")
                 if s.queue and reached_end:  # stop pressed on the TV remote mid-video: don't advance
                     asyncio.create_task(self.play_next(s.tv_id))
             if state == STOPPED and not s.queue:

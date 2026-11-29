@@ -196,6 +196,25 @@ main { padding: 12px 16px; max-width: 1800px; margin: 0 auto; }
 .upd-history div { padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
 .res-ok { color: var(--ok); } .res-bad { color: var(--err); } .res-warn { color: var(--warn); }
 
+/* logs */
+.log-toolbar #log-q { flex: 1; min-width: 180px; }
+.log-view { background: #0a0c10; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 0; margin-top: 6px;
+  height: calc(100vh - 250px); min-height: 300px; overflow-y: auto; font: 12.5px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+.log-row { display: grid; grid-template-columns: 150px 62px 150px 1fr; gap: 10px; padding: 1px 10px; }
+.log-row:hover { background: #151922; }
+.log-row .lt { color: var(--muted); white-space: nowrap; }
+.log-row .ll { font-weight: 700; }
+.log-row .lg { color: #7f8aa3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-row .lm { white-space: pre-wrap; word-break: break-word; }
+.log-row.DEBUG .ll { color: #6b7385; } .log-row.DEBUG .lm { color: #9aa1ae; }
+.log-row.INFO .ll { color: var(--accent); }
+.log-row.WARNING { background: rgba(240,173,78,.06); } .log-row.WARNING .ll { color: var(--warn); }
+.log-row.ERROR, .log-row.CRITICAL { background: rgba(255,93,93,.08); } .log-row.ERROR .ll, .log-row.CRITICAL .ll { color: var(--err); }
+.log-row.prev { opacity: .6; }
+.log-sep { text-align: center; color: var(--muted); padding: 4px; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); margin: 4px 0; }
+#log-debug.on { background: var(--warn); border-color: var(--warn); color: #000; }
+@media (max-width: 800px) { .log-row { grid-template-columns: 1fr; gap: 0; padding: 4px 10px; border-bottom: 1px solid var(--line); } }
+
 /* toasts & dialog */
 .toasts { position: fixed; right: 16px; bottom: 110px; z-index: 60; display: flex; flex-direction: column; gap: 8px; }
 .toast { background: var(--bg3); border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 10px 14px; border-radius: 8px; max-width: 380px; box-shadow: 0 6px 20px rgba(0,0,0,.4); animation: slide .2s; }

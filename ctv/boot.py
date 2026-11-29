@@ -53,6 +53,18 @@ def env_fingerprint() -> str:
     return hashlib.sha1("\n".join(items).encode()).hexdigest()
 
 
+def log_line(msg: str, level: str = "WARNING") -> None:
+    """Print, and append to the CTV log file (same format as ctv.logbuffer) so the web UI shows it."""
+    print(f"[ctv.boot] {msg}", flush=True)
+    try:
+        p = data_dir() / "logs" / "ctv.log"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},000 {level} ctv.boot: {msg}\n")
+    except OSError:
+        pass
+
+
 def add_history(st: dict, entry: dict) -> None:
     st.setdefault("history", []).insert(0, {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **entry})
     del st["history"][30:]
@@ -75,7 +87,7 @@ def install_freeze(lines: list[str], log=print) -> bool:
 
 def rollback_pending(st: dict, reason: str) -> bool:
     pend = st.get("pending") or {}
-    print(f"[ctv.boot] {reason}: rolling back to the versions from before the update…", flush=True)
+    log_line(f"{reason}: rolling back to the versions from before the update…", "ERROR")
     ok = install_freeze(pend.get("freeze", []))
     add_history(st, {"action": "rollback", "auto": True, "result": "ok" if ok else "failed",
                      "packages": pend.get("packages", {}), "detail": reason})
@@ -84,7 +96,7 @@ def rollback_pending(st: dict, reason: str) -> bool:
     st["undo"] = None
     st["restart_needed"] = None
     save_state(st)
-    print(f"[ctv.boot] rollback {'succeeded' if ok else 'FAILED'}", flush=True)
+    log_line(f"rollback {'succeeded' if ok else 'FAILED'}", "WARNING" if ok else "CRITICAL")
     return ok
 
 
@@ -120,6 +132,8 @@ def main() -> None:
     except (KeyboardInterrupt, SystemExit):
         raise
     except BaseException as e:
+        import traceback
+        log_line("CTV crashed during startup:\n" + traceback.format_exc().rstrip(), "CRITICAL")
         if pend:
             rollback_pending(load_state(), f"CTV failed to start after the update ({type(e).__name__}: {e})")
             reexec()

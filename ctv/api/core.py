@@ -113,6 +113,7 @@ async def put_settings(request: Request, values: dict):
     try:
         values = {k: v for k, v in values.items() if not k.startswith("_")}
         out = s.db.set_settings(values)
+        log.info("Settings changed by %s: %s", client_name(request), ", ".join(f"{k}={v}" for k, v in values.items()))
     except (KeyError, ValueError) as e:
         raise HTTPException(400, f"Invalid setting: {e}")
     if "retention_gb" in values:

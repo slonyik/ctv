@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,8 +12,8 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import streaming
-from .api import core, library, tvs, updates
+from . import logbuffer, streaming, system
+from .api import core, library, logs, tvs, updates
 from .config import Config, config
 from .db import DB
 from .events import EventBus
@@ -40,6 +41,8 @@ def create_app(cfg: Config = config) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         cfg.ensure_dirs()
+        logbuffer.install(cfg.data_dir)
+        log.info("──── CTV %s starting (pid %s, %s) ────", system.info()["ctv_version"], os.getpid(), system.runtime_mode())
         db = DB(cfg.db_path)
         bus = EventBus()
         jobs = JobManager(cfg, db, bus)
@@ -72,6 +75,7 @@ def create_app(cfg: Config = config) -> FastAPI:
     app.include_router(library.router)
     app.include_router(tvs.router)
     app.include_router(updates.router)
+    app.include_router(logs.router)
     app.include_router(streaming.router)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     app.mount("/thumbs", StaticFiles(directory=cfg.thumbs_dir, check_dir=False), name="thumbs")
@@ -90,7 +94,7 @@ app = create_app()
 def run() -> None:
     import uvicorn
     from . import system
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=logging.INFO, format=logbuffer.FORMAT)
     # TVs keep media connections open for the whole film: don't wait for them on shutdown.
     server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, log_level="info",
                                            timeout_graceful_shutdown=3))

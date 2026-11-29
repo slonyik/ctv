@@ -206,6 +206,7 @@ class Scanner:
                     fields["tags"] = json.dumps([t.strip() for t in re.split(r"[;,/]", tags["genre"]) if t.strip()])
                 self.db.update("videos", vid, fields)
             except Exception as e:
+                log.warning("Scan: cannot read %s: %s", path, e)
                 self.db.update("videos", vid, {"status": "failed", "error": f"Cannot read file: {e}"})
             self.state["processed"] += 1
             self._emit()

@@ -55,6 +55,7 @@ class LgWebOsTarget(DlnaTarget):
             info = await client.get_system_info()
         except Exception:
             pass
+        log.info("Paired with LG TV %s (%s)", self.tv.get("name"), info.get("modelName", "?"))
         return {"paired": bool(client.client_key), "model": info.get("modelName", "")}
 
     async def wake(self) -> None:

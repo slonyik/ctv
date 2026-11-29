@@ -27,6 +27,7 @@
     <button data-tab="tvs">TVs</button>
     <button data-tab="settings">Settings</button>
     <button data-tab="help">Send from phone</button>
+    <button data-tab="logs">Logs</button>
   </nav>
 </header>
 
@@ -218,6 +219,36 @@
         <button id="restart-open" class="danger-btn">Full restart…</button>
       </div>
     </div>
+  </section>
+
+  <!-- LOGS -->
+  <section id="tab-logs" class="tab" hidden>
+    <div class="toolbar log-toolbar">
+      <label>Level
+        <select id="log-level">
+          <option value="DEBUG">Debug</option><option value="INFO" selected>Info</option>
+          <option value="WARNING">Warnings</option><option value="ERROR">Errors</option>
+        </select>
+      </label>
+      <label>Area
+        <select id="log-area">
+          <option value="">Everything</option>
+          <option value="downloads">Downloads</option>
+          <option value="tv">TVs &amp; playback</option>
+          <option value="library">Library &amp; folder scans</option>
+          <option value="updates">Updates &amp; restarts</option>
+          <option value="server">Server</option>
+        </select>
+      </label>
+      <input id="log-q" type="search" placeholder="Search the log…">
+      <label class="check"><input id="log-access" type="checkbox"> HTTP requests</label>
+      <label class="check"><input id="log-follow" type="checkbox" checked> Follow live</label>
+      <button id="log-debug" title="Log extra detail from CTV until the next restart">Debug logging: off</button>
+      <button id="log-clear">Clear view</button>
+      <a id="log-download" href="/api/logs/download"><button>Download log</button></a>
+    </div>
+    <div class="muted small" id="log-count"></div>
+    <div id="log-view" class="log-view"></div>
   </section>
 
   <!-- HELP -->

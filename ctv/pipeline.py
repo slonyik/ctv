@@ -363,10 +363,11 @@ class JobManager:
         limit_gb = float(self.db.settings()["retention_gb"] or 0)
         if limit_gb <= 0:
             return []
-        rows = self.db.all("SELECT id, filesize FROM videos WHERE status='done' ORDER BY COALESCE(last_played_at, created_at)")
+        # Only downloaded videos count: removing scanned entries would not free any space.
+        rows = self.db.all("SELECT id, filesize FROM videos WHERE status='done' AND external=0 ORDER BY COALESCE(last_played_at, created_at)")
         total = sum(r["filesize"] or 0 for r in rows)
         removable = [r for r in self.db.all(
-            "SELECT id, filesize FROM videos WHERE status='done' AND pinned=0 ORDER BY COALESCE(last_played_at, created_at)")
+            "SELECT id, filesize FROM videos WHERE status='done' AND pinned=0 AND external=0 ORDER BY COALESCE(last_played_at, created_at)")
             if r["id"] != keep_id]
         victims = pick_retention_victims(total, int(limit_gb * 1024**3), removable)
         for vid in victims:
@@ -379,7 +380,7 @@ class JobManager:
         row = self.db.video(vid)
         if not row:
             return
-        if row["path"]:
+        if row["path"] and not row.get("external"):   # scanned files are never deleted, only unlisted
             (self.cfg.media_dir / row["path"]).unlink(missing_ok=True)
         if row["thumb"]:
             (self.cfg.thumbs_dir / row["thumb"]).unlink(missing_ok=True)
@@ -393,7 +394,9 @@ class JobManager:
         row = self.db.video(vid)
         if not row:
             return
-        if row["path"] and row["status"] == "done":
+        if row.get("external"):  # file stays where it is; the folder is only a library label
+            self.db.update("videos", vid, {"folder": folder})
+        elif row["path"] and row["status"] == "done":
             src = self.cfg.media_dir / row["path"]
             dst_dir = self.cfg.media_dir / folder
             dst_dir.mkdir(parents=True, exist_ok=True)
@@ -407,7 +410,10 @@ class JobManager:
 
     def recover_interrupted(self) -> None:
         """On startup: anything left mid-pipeline by a crash/restart is marked failed (retry from UI)."""
-        self.db.run("UPDATE videos SET status='failed', error='Interrupted by server restart' WHERE status IN (?,?,?,?)", ACTIVE)
+        self.db.run("UPDATE videos SET status='failed', error='Interrupted by server restart' "
+                    "WHERE external=0 AND status IN (?,?,?,?)", ACTIVE)
+        # scanned files: the scanner picks 'queued' ones up again
+        self.db.run("UPDATE videos SET status='queued' WHERE external=1 AND status IN (?,?,?,?)", ACTIVE)
         for p in self.cfg.cache_dir.iterdir():
             if p.is_file() or p.is_fifo():
                 p.unlink(missing_ok=True)

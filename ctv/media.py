@@ -18,7 +18,7 @@ async def run(*cmd: str, timeout: float = 600) -> tuple[int, str, str]:
     return proc.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
 
 
-async def probe(path: Path) -> dict:
+async def probe(path: Path, with_tags: bool = False) -> dict:
     rc, out, _ = await run("ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path))
     if rc != 0:
         return {}
@@ -31,7 +31,7 @@ async def probe(path: Path) -> dict:
         fps = round(float(Fraction(v.get("avg_frame_rate") or "0/1")), 2) or None
     except (ValueError, ZeroDivisionError):
         pass
-    return {
+    out = {
         "duration": float(fmt["duration"]) if fmt.get("duration") else None,
         "width": v.get("width"), "height": v.get("height"),
         "vcodec": v.get("codec_name", ""), "acodec": a.get("codec_name", ""),
@@ -39,6 +39,9 @@ async def probe(path: Path) -> dict:
         "bitrate": int(fmt["bit_rate"]) if fmt.get("bit_rate") else None,
         "filesize": path.stat().st_size,
     }
+    if with_tags:
+        out["_tags"] = {k.lower(): str(v) for k, v in (fmt.get("tags") or {}).items()}
+    return out
 
 
 async def remux(src: Path, dst: Path) -> bool:

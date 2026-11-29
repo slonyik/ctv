@@ -13,7 +13,9 @@ from .targets import KINDS, PAUSED, PLAYING, STOPPED, TRANSITIONING, PlayRequest
 
 log = logging.getLogger(__name__)
 
-MIME = {"ts": "video/mp2t", "mkv": "video/x-matroska", "mp4": "video/mp4", "webm": "video/webm"}
+MIME = {"ts": "video/mp2t", "m2ts": "video/mp2t", "mkv": "video/x-matroska", "mp4": "video/mp4", "m4v": "video/mp4",
+        "webm": "video/webm", "mov": "video/quicktime", "avi": "video/x-msvideo", "mpg": "video/mpeg",
+        "mpeg": "video/mpeg", "wmv": "video/x-ms-wmv", "flv": "video/x-flv", "3gp": "video/3gpp"}
 POLL_SECONDS = 2.0
 IDLE_STOP_SECONDS = 600
 

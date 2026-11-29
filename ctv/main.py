@@ -1,6 +1,7 @@
 """FastAPI app: wires DB, event bus, download pipeline, player and HTTP routes."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from .db import DB
 from .events import EventBus
 from .pipeline import JobManager
 from .player import PlayerManager
+from .scanner import Scanner
 
 log = logging.getLogger("ctv")
 STATIC = Path(__file__).parent / "static"
@@ -29,6 +31,7 @@ class Services:
     bus: EventBus
     jobs: JobManager
     player: PlayerManager
+    scanner: Scanner
 
 
 def create_app(cfg: Config = config) -> FastAPI:
@@ -40,9 +43,12 @@ def create_app(cfg: Config = config) -> FastAPI:
         jobs = JobManager(cfg, db, bus)
         jobs.recover_interrupted()
         player = PlayerManager(cfg, db, bus, jobs)
-        app.state.svc = Services(cfg, db, bus, jobs, player)
+        scanner = Scanner(cfg, db, bus, jobs)
+        app.state.svc = Services(cfg, db, bus, jobs, player, scanner)
+        scan_task = asyncio.create_task(scanner.run_forever())
         log.info("CTV ready on http://%s:%s  data=%s", cfg.public_host or "<this-host>", cfg.port, cfg.data_dir)
         yield
+        scan_task.cancel()
         for vid in list(jobs.jobs):
             jobs.cancel(vid)
         await player.close()

@@ -80,6 +80,12 @@ SCHEMA = [
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE folders (name TEXT PRIMARY KEY);
     """,
+    # v2: videos indexed in place from server folders (path is absolute, file is never modified)
+    """
+    ALTER TABLE videos ADD COLUMN external INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE videos ADD COLUMN file_mtime REAL;
+    CREATE INDEX videos_external_path ON videos(external, path);
+    """,
 ]
 
 

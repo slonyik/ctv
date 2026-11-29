@@ -96,6 +96,7 @@ function showTab(name) {
   if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+window.addEventListener("hashchange", () => { const t = location.hash.slice(1); if (["library", "tvs", "settings", "help"].includes(t)) showTab(t); });
 document.addEventListener("click", (e) => { const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); showTab(g.dataset.goto); } });
 
 // ---------- sending links ----------
@@ -287,7 +288,7 @@ async function bulk(action, ids) {
   const body = { action, sort: state.sort, order: state.order, filter: filterObj(), tv_id: state.tvId };
   if (ids) body.ids = ids; else if (!state.allMatching) body.ids = [...state.selected];
   const count = ids ? ids.length : state.allMatching ? state.total : state.selected.size;
-  if (action === "delete" && !confirm(`Delete ${count} video${count === 1 ? "" : "s"} and their files? This cannot be undone.`)) return;
+  if (action === "delete" && !confirm(`Delete ${count} video${count === 1 ? "" : "s"}?\n\nDownloaded videos: the file is deleted.\nVideos from server folders: only removed from the library (the file stays; a rescan adds it back unless you remove the folder in Settings).`)) return;
   if (action === "move") { const folder = await askFolder(); if (folder == null) return; body.folder = folder; }
   try {
     const r = await api("/api/videos/bulk", { method: "POST", body });
@@ -548,9 +549,9 @@ async function openDrawer(id) {
       <button data-d="move">Move…</button>
       <button data-d="pin">${v.pinned ? "☆ Unpin" : "★ Pin"}</button>
       <button data-d="rename">Rename</button>
-      ${v.url ? `<a href="${esc(v.url)}" target="_blank" rel="noopener"><button>Original ↗</button></a>` : ""}
+      ${v.url && !v.external ? `<a href="${esc(v.url)}" target="_blank" rel="noopener"><button>Original ↗</button></a>` : ""}
       ${done ? `<a href="/media/${v.id}" download><button>Download file</button></a>` : ""}
-      <button data-d="delete" class="danger">Delete</button>
+      <button data-d="delete" class="danger">${v.external ? "Remove from library" : "Delete"}</button>
     </div>
     <dl>
       ${row("Status", esc(v.status) + (v.error ? ` — <span style="color:var(--err)">${esc(v.error)}</span>` : ""))}
@@ -561,10 +562,10 @@ async function openDrawer(id) {
       ${row("Codecs", [v.vcodec, v.acodec].filter(Boolean).map(esc).join(" + "))}
       ${row("Bitrate", v.bitrate ? (v.bitrate / 1e6).toFixed(1) + " Mbit/s" : "")}
       ${row("File size", fmt.size(v.filesize))}
-      ${row("Folder", esc(v.folder || "(library root)"))}
-      ${row("File", esc(v.path))}
-      ${row("Added", fmt.datetime(v.created_at))}
-      ${row("Sent by", esc(v.submitted_by))}
+      ${row("Folder", esc(v.folder || "(library root)") + (v.external ? ' <span class="muted">(label only — the file is not moved)</span>' : ""))}
+      ${row(v.external ? "File (on server)" : "File", esc(v.path))}
+      ${row(v.external ? "File date" : "Added", fmt.datetime(v.created_at))}
+      ${row(v.external ? "" : "Sent by", v.external ? "" : esc(v.submitted_by))}
       ${row("Played", `${v.play_count}× · last ${fmt.ago(v.last_played_at)}`)}
       ${row("Resume at", v.resume_position > 0 ? fmt.dur(v.resume_position) : "")}
       ${row("Source", esc(v.source))}
@@ -590,7 +591,7 @@ $("#drawer-body").addEventListener("click", async (e) => {
       case "move": { const folder = await askFolder(); if (folder == null) return; await api(`/api/videos/${id}`, { method: "PATCH", body: { folder } }); break; }
       case "pin": await api(`/api/videos/${id}`, { method: "PATCH", body: { pinned: !v.pinned } }); break;
       case "rename": { const t = prompt("New title", v.title); if (!t) return; await api(`/api/videos/${id}`, { method: "PATCH", body: { title: t } }); break; }
-      case "delete": if (!confirm("Delete this video and its file?")) return; await api(`/api/videos/${id}`, { method: "DELETE" }); closeDrawer(); scheduleReload(); return;
+      case "delete": if (!confirm(v.external ? "Remove from the library? The file on the server is kept (a rescan adds it back)." : "Delete this video and its file?")) return; await api(`/api/videos/${id}`, { method: "DELETE" }); closeDrawer(); scheduleReload(); return;
     }
     if (["move", "pin", "rename", "cancel"].includes(b.dataset.d)) { openDrawer(id); scheduleReload(); }
   } catch (err) { toast(err.message, "error"); }
@@ -602,7 +603,8 @@ async function loadSettings() {
     const [s, st] = await Promise.all([api("/api/settings"), api("/api/stats")]);
     const form = $("#settings");
     for (const sel of ["min_height", "max_height"]) form[sel].innerHTML = [144, 240, ...QUALITIES].map((q) => `<option value="${q}">${q === 2160 ? "4K (2160p)" : q + "p"}</option>`).join("");
-    for (const [k, v] of Object.entries(s)) { const el = form.elements[k]; if (!el) continue; if (el.type === "checkbox") el.checked = !!v; else el.value = v; }
+    for (const [k, v] of Object.entries(s)) { const el = form.elements[k]; if (!el) continue; if (el.type === "checkbox") el.checked = !!v; else el.value = Array.isArray(v) ? v.join("\n") : v; }
+    renderScan(await api("/api/scan"));
     $("#disk").textContent = `Library: ${st.n} videos, ${fmt.size(st.bytes)} (${fmt.dur(st.secs)}) · Disk free: ${fmt.size(st.disk_free)} of ${fmt.size(st.disk_total)} · Data folder: ${s._data_dir}`;
   } catch (err) { toast(err.message, "error"); }
 }
@@ -613,6 +615,33 @@ $("#settings").addEventListener("submit", async (e) => {
   if (Number(body.min_height) > Number(body.max_height)) { toast("Minimum quality is higher than maximum", "error"); return; }
   try { await api("/api/settings", { method: "PUT", body }); $("#settings-saved").hidden = false; setTimeout(() => ($("#settings-saved").hidden = true), 2000); loadSettings(); }
   catch (err) { toast(err.message, "error"); }
+});
+
+// ---------- server folder scan ----------
+function renderScan(st) {
+  const s = $("#scan-status");
+  if (!s) return;
+  s.textContent = st.running
+    ? `Scanning… ${st.processed}/${st.pending} processed · ${st.added} new · ${st.updated} changed · ${st.removed} removed`
+    : st.last_scan ? `Last scan ${fmt.ago(st.last_scan)}: ${st.added} new, ${st.updated} changed, ${st.removed} removed` : "Not scanned yet";
+  $("#scan-roots").innerHTML = (st.roots || []).map((r) =>
+    `<div class="${r.ok ? "" : "bad"}">${r.ok ? "✓" : "⚠"} <code>${esc(r.path)}</code> — ${r.ok ? `${r.files} video file(s)` : esc(r.error)}</div>`).join("");
+}
+let scanWasRunning = false;
+function onScan(st) {
+  renderScan(st);
+  if (scanWasRunning && !st.running && (st.added || st.removed || st.updated))
+    toast(`Folder scan: ${st.added} added, ${st.updated} updated, ${st.removed} removed`, "ok");
+  scanWasRunning = st.running;
+}
+$("#scan-now").addEventListener("click", async () => {
+  try {
+    const form = $("#settings");   // save folder changes first so "Scan now" uses what is on screen
+    await api("/api/settings", { method: "PUT", body: { scan_folders: form.scan_folders.value, scan_interval_minutes: form.scan_interval_minutes.value } });
+    const r = await api("/api/scan", { method: "POST" });
+    onScan(r);
+    if (!r.started) toast("A scan is already running", "info");
+  } catch (err) { toast(err.message, "error"); }
 });
 
 // ---------- help ----------
@@ -639,7 +668,8 @@ function connectEvents() {
     if (m.type === "job") onJob(m);
     else if (m.type === "player") onPlayer(m);
     else if (m.type === "toast") toast(m.message, m.level || "info");
-    else if (m.type === "video_updated" || m.type === "video_removed") { state.videoCache.delete(m.video_id); scheduleReload(); loadFacetsSoon(); }
+    else if (m.type === "scan") onScan(m);
+    else if (m.type === "video_updated" || m.type === "video_removed") { if (m.video_id == null) state.videoCache.clear(); else state.videoCache.delete(m.video_id); scheduleReload(); loadFacetsSoon(); }
   };
 }
 let facetTimer;

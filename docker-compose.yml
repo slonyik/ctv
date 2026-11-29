@@ -10,6 +10,8 @@ services:
     volumes:
       - ./data:/data          # library, database, thumbnails (must be writable by UID 1000)
       - /etc/localtime:/etc/localtime:ro   # local dates for "added/watched" grouping
+      # Server folders to index in place (add the container path, e.g. /videos, in Settings → Server folders):
+      # - /srv/videos:/videos:ro
     environment:
       CTV_PORT: "8000"
       # CTV_PUBLIC_HOST: "192.168.1.10"   # only if auto-detection picks the wrong interface

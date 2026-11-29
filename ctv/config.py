@@ -48,16 +48,27 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "default_folder": "",       # "" = media root
     "resume_playback": True,
     "notify_on_tv": True,       # LG toast "Now playing ..."
+    "scan_folders": [],         # server folders whose videos are indexed in place
+    "scan_interval_minutes": 15,  # automatic rescan (0 = only on "Scan now")
 }
 
 
 def coerce_setting(key: str, value: object) -> object:
     default = DEFAULT_SETTINGS[key]
+    if isinstance(default, list):
+        items = value.splitlines() if isinstance(value, str) else list(value)  # type: ignore[arg-type]
+        return [str(x).strip() for x in items if str(x).strip()]
     if isinstance(default, bool):
         return value if isinstance(value, bool) else str(value).lower() in ("1", "true", "yes", "on")
     if isinstance(default, int):
         return int(value)  # type: ignore[arg-type]
     return str(value)
+
+
+def video_file(cfg: "Config", row: dict) -> Path:
+    """Absolute path of a video's file: library files live under media_dir, scanned ones anywhere."""
+    p = Path(row["path"])
+    return p if row.get("external") else cfg.media_dir / p
 
 
 def local_ip_for(target_ip: str | None) -> str:

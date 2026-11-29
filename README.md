@@ -73,6 +73,21 @@ Bulk actions work on a selection **or on everything matching the current filter*
 advances by itself), add to queue, move to a folder (real subfolders under `data/media/`), pin, delete.
 The detail panel shows full metadata and play history, can play the file in the browser, and offers resume or play-from-start.
 
+## Videos already on the server
+*Settings → Server folders*: list one or more folders, and every video in them (mp4, mkv, webm, mov, avi, ts, …,
+including subfolders) joins the library with metadata, a screenshot and a preview. Files are **indexed in place**:
+CTV never changes, moves or deletes them. "Delete" only removes the library entry, and "Move" only changes the library
+folder label. A rescan runs at startup, every 15 minutes (configurable) and from **Scan now**. It adds new files,
+updates changed ones and unlists files that are gone. A folder that is temporarily unavailable (an unmounted disk, an
+offline NAS) is skipped, never purged. Files modified in the last 30 s are skipped until they finish copying.
+
+With Docker, mount the folder (read-only is fine) and enter the *container* path in Settings:
+```yaml
+    volumes:
+      - /srv/videos:/videos:ro
+```
+TVs play the files as they are (no transcoding), so the codecs must be ones your TV supports. H.264/HEVC in MP4 or MKV is safe on LG.
+
 ## Configuration
 Runtime settings are in the web UI (*Settings*): minimum and maximum quality (default 1080p, also capped per TV),
 buffer seconds, preview format (animated WebP by default, GIF optional), retention limit in GB (oldest unpinned videos are

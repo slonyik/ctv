@@ -13,6 +13,7 @@ import os
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
+from .config import video_file
 from .player import MIME
 from .targets.dlna import FEATURES_SEEKABLE, FEATURES_STREAM
 
@@ -30,7 +31,7 @@ def _final_file(request: Request, vid: int) -> FileResponse:
     v = svc.db.video(vid)
     if not v or v["status"] != "done" or not v["path"]:
         raise HTTPException(404, "Not available")
-    path = svc.cfg.media_dir / v["path"]
+    path = video_file(svc.cfg, v)
     if not path.exists():
         raise HTTPException(404, "File missing")
     ext = path.suffix.lstrip(".").lower()

@@ -89,6 +89,9 @@ async def retry(request: Request, vid: int):
     v = s.db.video(vid)
     if not v or v["status"] not in ("failed", "cancelled"):
         raise HTTPException(400, "Only failed videos can be retried")
+    if v.get("external"):
+        asyncio.create_task(s.scanner.reprocess(vid))
+        return {"video_id": vid, "existing": True}
     s.jobs.delete_video(vid)
     return _submit(request, SubmitBody(url=v["url"], action="download", folder=v["folder"]))
 
@@ -109,7 +112,23 @@ async def put_settings(request: Request, values: dict):
         raise HTTPException(400, f"Invalid setting: {e}")
     if "retention_gb" in values:
         await s.jobs.enforce_retention()
+    if "scan_folders" in values:
+        s.scanner.start()
     return out
+
+
+@router.get("/scan")
+async def scan_status(request: Request):
+    return svc(request).scanner.status()
+
+
+@router.post("/scan")
+async def scan_now(request: Request):
+    s = svc(request)
+    if not s.db.settings()["scan_folders"]:
+        raise HTTPException(400, "No folders configured (Settings → Server folders)")
+    started = s.scanner.start()
+    return {"started": started, **s.scanner.status()}
 
 
 @router.get("/events")

@@ -1,0 +1,480 @@
+"""Download pipeline: resolve → download+merge into a growing cache file → (TV plays it) → finalize.
+
+    yt-dlp (video) ─┐ FIFO
+                    ├─► ffmpeg -c copy ─► cache/<id>.ts|.mkv  (grows at download speed, ~10-20x realtime)
+    yt-dlp (audio) ─┘ FIFO                     │
+                                               └─► GET /stream/<id> follows the file → TV
+    finalize: remux to media/<folder>/<title> [<id>].mp4, ffprobe, screenshot, animated preview.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import media
+from .config import Config
+from .db import DB, now
+from .events import EventBus
+from .sources import Quality, Resolved, SourceError, source_for
+
+log = logging.getLogger(__name__)
+
+ACTIVE = ("queued", "resolving", "downloading", "finalizing")
+
+
+@dataclass
+class Job:
+    video_id: int
+    url: str
+    action: str                      # play | download | queue
+    tv_id: int | None
+    title: str = ""
+    state: str = "queued"
+    container: str = "ts"
+    cache_path: Path | None = None
+    duration: float | None = None
+    out_time: float = 0.0            # seconds of media written so far
+    bytes: int = 0
+    speed: float = 0.0               # x realtime
+    est_size: int | None = None
+    error: str = ""
+    readers: int = 0                 # HTTP clients currently reading the cache file
+    ready: asyncio.Event = field(default_factory=asyncio.Event)     # buffer reached (or failed)
+    finished: asyncio.Event = field(default_factory=asyncio.Event)  # cache file complete (or failed)
+    done: asyncio.Event = field(default_factory=asyncio.Event)      # finalized into library (or failed)
+    procs: list = field(default_factory=list)
+    task: asyncio.Task | None = None
+    cache_obsolete: bool = False     # finalized; delete cache once no reader is left
+
+    @property
+    def failed(self) -> bool:
+        return self.state in ("failed", "cancelled")
+
+    def to_dict(self) -> dict:
+        pct = None
+        if self.duration:
+            pct = min(100.0, round(self.out_time / self.duration * 100, 1))
+        if self.state == "finalizing" or self.state == "done":
+            pct = 100.0
+        return {"video_id": self.video_id, "title": self.title or self.url, "action": self.action,
+                "state": self.state, "progress": pct, "bytes": self.bytes,
+                "speed": round(self.speed, 1), "out_time": round(self.out_time, 1), "duration": self.duration,
+                "error": self.error, "container": self.container}
+
+
+class JobManager:
+    def __init__(self, cfg: Config, db: DB, bus: EventBus):
+        self.cfg, self.db, self.bus = cfg, db, bus
+        self.jobs: dict[int, Job] = {}
+        self._sem = asyncio.Semaphore(cfg.max_parallel_downloads)
+        self.on_ready = None   # async callback(job) -> start playback; set by PlayerManager
+        self.on_resolved = None  # async callback(job, Resolved) for playlists etc.
+
+    # -- public ---------------------------------------------------------------
+    def submit(self, url: str, action: str = "play", tv_id: int | None = None, submitted_by: str = "",
+               folder: str | None = None) -> dict:
+        url = url.strip()
+        if not url.startswith(("http://", "https://")):
+            raise SourceError("Link must start with http:// or https://")
+        existing = self.db.one("SELECT id, status FROM videos WHERE url=? AND status IN ('done','queued','resolving','downloading','finalizing') ORDER BY id DESC LIMIT 1", [url])
+        if existing:
+            return {"video_id": existing["id"], "existing": True}
+        settings = self.db.settings()
+        vid = self.db.insert("videos", {
+            "url": url, "title": url, "status": "queued", "submitted_by": submitted_by,
+            "folder": folder if folder is not None else settings["default_folder"], "created_at": now(),
+        })
+        job = Job(video_id=vid, url=url, action=action, tv_id=tv_id)
+        self.jobs[vid] = job
+        job.task = asyncio.create_task(self._run(job, submitted_by, folder))
+        self._emit(job)
+        return {"video_id": vid, "existing": False}
+
+    def cancel(self, vid: int) -> bool:
+        job = self.jobs.get(vid)
+        if not job or job.state not in ACTIVE:
+            return False
+        job.state = "cancelled"
+        for p in job.procs:
+            if p.returncode is None:
+                p.kill()
+        if job.task:
+            job.task.cancel()
+        return True
+
+    def active(self) -> list[dict]:
+        return [j.to_dict() for j in self.jobs.values() if j.state in ACTIVE]
+
+    def release_reader(self, job: Job) -> None:
+        job.readers -= 1
+        if job.readers <= 0 and job.cache_obsolete:
+            self._drop_cache(job)
+
+    # -- pipeline -----------------------------------------------------------
+    async def _run(self, job: Job, submitted_by: str, folder: str | None) -> None:
+        try:
+            r = await self._resolve(job)
+            if r is None:
+                return
+            if r.playlist is not None:
+                await self._expand_playlist(job, r, submitted_by, folder)
+                return
+            if job.action == "play":           # play-now jumps the download queue
+                await self._download(job, r)
+            else:
+                async with self._sem:
+                    await self._download(job, r)
+            await self._finalize(job, r)
+        except asyncio.CancelledError:
+            self._fail(job, "Cancelled", state="cancelled")
+        except SourceError as e:
+            self._fail(job, str(e))
+        except Exception as e:  # keep the server alive, surface the error in the UI
+            log.exception("job %s failed", job.video_id)
+            self._fail(job, f"{type(e).__name__}: {e}")
+        finally:
+            for ev in (job.ready, job.finished, job.done):
+                ev.set()
+            for p in job.procs:
+                if p.returncode is None:
+                    p.kill()
+            if job.failed and job.cache_path:
+                job.cache_obsolete = True
+                if job.readers <= 0:
+                    self._drop_cache(job)
+            asyncio.get_running_loop().call_later(300, self._forget, job)
+
+    async def _resolve(self, job: Job) -> Resolved | None:
+        self._set_state(job, "resolving")
+        settings = self.db.settings()
+        max_h = int(settings["max_height"])
+        if job.tv_id:
+            tv = self.db.one("SELECT max_height FROM tvs WHERE id=?", [job.tv_id])
+            if tv and tv["max_height"]:
+                max_h = min(max_h, tv["max_height"])
+        q = Quality(min_height=min(int(settings["min_height"]), max_h), max_height=max_h)
+        src = source_for(job.url)
+        r = await asyncio.to_thread(src.resolve, job.url, q, str(self.cfg.cache_dir))
+        if r.playlist is not None:
+            return r
+        # Same video already in the library (different URL form) → reuse it.
+        dup = self.db.one("SELECT id FROM videos WHERE source=? AND source_id=? AND status='done' AND id<>?",
+                          [r.source, r.source_id, job.video_id])
+        if dup:
+            self.db.run("DELETE FROM videos WHERE id=?", [job.video_id])
+            self.bus.publish("video_removed", {"video_id": job.video_id})
+            job.state = "done"
+            if job.action in ("play", "queue") and self.on_ready:
+                job.video_id = dup["id"]
+                asyncio.create_task(self.on_ready(job, existing=True))
+            return None
+        self.db.update("videos", job.video_id, {
+            "source": r.source, "source_id": r.source_id, "url": r.url, "title": r.title or job.url,
+            "channel": r.channel, "channel_url": r.channel_url, "upload_date": r.upload_date,
+            "description": r.description, "tags": json.dumps(r.tags), "duration": r.duration,
+            "height": r.height, "vcodec": r.vcodec, "acodec": r.acodec,
+        })
+        job.duration, job.container, job.est_size, job.title = r.duration, r.container, r.est_size, r.title
+        self.bus.publish("video_updated", {"video_id": job.video_id})
+        return r
+
+    async def _expand_playlist(self, job: Job, r: Resolved, submitted_by: str, folder: str | None) -> None:
+        self.db.run("DELETE FROM videos WHERE id=?", [job.video_id])
+        self.bus.publish("video_removed", {"video_id": job.video_id})
+        job.state = "done"
+        for i, entry in enumerate(r.playlist or []):
+            action = job.action if i == 0 else ("queue" if job.action in ("play", "queue") else job.action)
+            self.submit(entry, action, job.tv_id, submitted_by, folder)
+
+    async def _download(self, job: Job, r: Resolved) -> None:
+        self._set_state(job, "downloading")
+        job.cache_path = self.cfg.cache_dir / f"{job.video_id}.{job.container}"
+        try:
+            await self._mux(job, r, staged=False)
+        except _PipeUnsupported as e:
+            # e.g. a plain MP4 with its index at the end can't be demuxed from a pipe:
+            # download the input(s) to disk first, then merge (playback starts later).
+            log.info("video %s: piping not possible (%s); downloading to disk first", job.video_id, e)
+            await self._mux(job, r, staged=True)
+
+    async def _mux(self, job: Job, r: Resolved, staged: bool) -> None:
+        cache = self.cfg.cache_dir
+        assert job.cache_path
+        job.cache_path.unlink(missing_ok=True)
+        job.procs.clear()
+        buffer_s = float(self.db.settings()["buffer_seconds"])
+        temp: list[Path] = []
+        sources: list[str] = []
+        args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y"]
+
+        if staged:
+            sources = await self._stage_inputs(job, r, temp)
+        for i, inp in enumerate(r.inputs):
+            if staged and inp.cmd:
+                args += ["-i", sources[i]]
+            elif inp.cmd:
+                fifo = cache / f"{job.video_id}.in{i}"
+                fifo.unlink(missing_ok=True)
+                os.mkfifo(fifo)
+                temp.append(fifo)
+                # The shell (not us) blocks opening the FIFO until ffmpeg opens it for reading.
+                p = await asyncio.create_subprocess_exec(
+                    "sh", "-c", 'exec "$@" > "$0"', str(fifo), *inp.cmd,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+                job.procs.append(p)
+                args += ["-i", str(fifo)]
+            else:
+                if inp.headers:
+                    args += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in inp.headers.items())]
+                args += ["-i", inp.url]
+        for i in range(len(r.inputs)):
+            args += ["-map", f"{i}:v:0?", "-map", f"{i}:a:0?"]
+        args += ["-c", "copy"]
+        args += ["-f", "mpegts"] if job.container == "ts" else ["-f", "matroska"]
+        args.append(str(job.cache_path))
+
+        try:
+            ff = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            job.procs.append(ff)
+            stderr_task = asyncio.create_task(ff.stderr.read())
+            last_emit = 0.0
+            loop = asyncio.get_running_loop()
+            assert ff.stdout
+            async for raw in ff.stdout:
+                key, _, val = raw.decode(errors="replace").strip().partition("=")
+                if key == "out_time_us" and val.isdigit():
+                    job.out_time = int(val) / 1e6
+                elif key == "total_size" and val.isdigit():
+                    job.bytes = int(val)
+                elif key == "speed" and val.endswith("x"):
+                    try:
+                        job.speed = float(val[:-1])
+                    except ValueError:
+                        pass
+                elif key == "progress":
+                    wrote = job.out_time > 0
+                    if not job.ready.is_set() and wrote and (job.out_time >= buffer_s or val == "end"):
+                        job.ready.set()
+                        if job.action in ("play", "queue") and self.on_ready:
+                            asyncio.create_task(self.on_ready(job))
+                    if loop.time() - last_emit > 1 or val == "end":
+                        last_emit = loop.time()
+                        self._emit(job)
+            rc = await ff.wait()
+            err = (await stderr_task).decode(errors="replace").strip()
+            sub_errors = []
+            for p in job.procs[:-1]:
+                prc = await p.wait()
+                perr = (await p.stderr.read()).decode(errors="replace").strip() if p.stderr else ""
+                if prc != 0:
+                    sub_errors.append(_last_line(perr) or f"exit {prc}")
+        finally:
+            for t in temp:
+                t.unlink(missing_ok=True)
+        size = job.cache_path.stat().st_size if job.cache_path.exists() else 0
+        if rc != 0 or sub_errors or size == 0:
+            piped = any(inp.cmd for inp in r.inputs)
+            if not staged and piped and job.out_time == 0:
+                raise _PipeUnsupported(_last_line(err) or f"ffmpeg exit {rc}")
+            detail = "; ".join(sub_errors) or _last_line(err) or f"ffmpeg exit {rc}"
+            raise SourceError(f"Download failed: {detail}")
+        job.bytes = size
+        job.finished.set()
+        job.ready.set()
+
+    async def _stage_inputs(self, job: Job, r: Resolved, temp: list[Path]) -> list[str]:
+        """Run every command input into a file on disk (in parallel); returns paths by input index."""
+        paths: list[str] = [""] * len(r.inputs)
+        procs = []
+        for i, inp in enumerate(r.inputs):
+            if not inp.cmd:
+                continue
+            path = self.cfg.cache_dir / f"{job.video_id}.in{i}.part"
+            temp.append(path)
+            paths[i] = str(path)
+            with open(path, "wb") as out:
+                p = await asyncio.create_subprocess_exec(*inp.cmd, stdout=out, stderr=asyncio.subprocess.PIPE)
+            job.procs.append(p)
+            procs.append(p)
+        waiter = asyncio.gather(*(p.wait() for p in procs))
+        while not waiter.done():
+            await asyncio.wait([waiter], timeout=1)
+            job.bytes = sum(Path(x).stat().st_size for x in paths if x and Path(x).exists())
+            self._emit(job)
+        errors = []
+        for p in procs:
+            if p.returncode != 0:
+                errors.append(_last_line((await p.stderr.read()).decode(errors="replace")) or f"exit {p.returncode}")
+        if errors:
+            raise SourceError("Download failed: " + "; ".join(errors))
+        job.procs.clear()
+        return paths
+
+    async def _finalize(self, job: Job, r: Resolved) -> None:
+        self._set_state(job, "finalizing")
+        settings = self.db.settings()
+        row = self.db.video(job.video_id)
+        if row is None:  # deleted while downloading
+            job.cache_obsolete = True
+            return
+        folder = safe_folder(row["folder"])
+        dest_dir = self.cfg.media_dir / folder
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        stem = f"{safe_filename(r.title or 'video')} [{safe_filename(r.source_id)}]"
+        dest = unique_path(dest_dir / f"{stem}.mp4")
+        assert job.cache_path
+        if not await media.remux(job.cache_path, dest):
+            # Unusual codec combination: keep the original container.
+            dest = unique_path(dest_dir / f"{stem}.{job.container}")
+            await asyncio.to_thread(shutil.copyfile, job.cache_path, dest)
+        info = await media.probe(dest)
+        thumb = self.cfg.thumbs_dir / f"{job.video_id}.jpg"
+        pfmt = settings["preview_format"] if settings["preview_format"] in ("gif", "webp") else "webp"
+        prev = self.cfg.previews_dir / f"{job.video_id}.{pfmt}"
+        dur = info.get("duration") or r.duration
+        ok_t = await media.screenshot(dest, thumb, dur)
+        ok_p = await media.preview(dest, prev, dur, int(settings["preview_seconds"]), pfmt)
+        self.db.update("videos", job.video_id, {
+            **{k: v for k, v in info.items() if v not in (None, "")},
+            "path": str(dest.relative_to(self.cfg.media_dir)), "folder": folder,
+            "thumb": thumb.name if ok_t else "", "preview": prev.name if ok_p else "",
+            "status": "done", "error": "",
+        })
+        info_json = self.cfg.cache_dir / f"{r.source}-{r.source_id}.info.json"
+        job.cache_obsolete = True
+        if job.readers <= 0:
+            self._drop_cache(job)
+        job.state = "done"
+        job.done.set()
+        self._emit(job)
+        self.bus.publish("video_updated", {"video_id": job.video_id})
+        for p in self.cfg.cache_dir.glob("*.info.json"):
+            if p.name.lower() == info_json.name.lower():
+                p.unlink(missing_ok=True)
+        await self.enforce_retention(keep_id=job.video_id)
+
+    async def enforce_retention(self, keep_id: int | None = None) -> list[int]:
+        limit_gb = float(self.db.settings()["retention_gb"] or 0)
+        if limit_gb <= 0:
+            return []
+        rows = self.db.all("SELECT id, filesize FROM videos WHERE status='done' ORDER BY COALESCE(last_played_at, created_at)")
+        total = sum(r["filesize"] or 0 for r in rows)
+        removable = [r for r in self.db.all(
+            "SELECT id, filesize FROM videos WHERE status='done' AND pinned=0 ORDER BY COALESCE(last_played_at, created_at)")
+            if r["id"] != keep_id]
+        victims = pick_retention_victims(total, int(limit_gb * 1024**3), removable)
+        for vid in victims:
+            self.delete_video(vid)
+        return victims
+
+    # -- library file ops (used by API) ---------------------------------------
+    def delete_video(self, vid: int) -> None:
+        self.cancel(vid)
+        row = self.db.video(vid)
+        if not row:
+            return
+        if row["path"]:
+            (self.cfg.media_dir / row["path"]).unlink(missing_ok=True)
+        if row["thumb"]:
+            (self.cfg.thumbs_dir / row["thumb"]).unlink(missing_ok=True)
+        if row["preview"]:
+            (self.cfg.previews_dir / row["preview"]).unlink(missing_ok=True)
+        self.db.run("DELETE FROM videos WHERE id=?", [vid])
+        self.bus.publish("video_removed", {"video_id": vid})
+
+    def move_video(self, vid: int, folder: str) -> None:
+        folder = safe_folder(folder)
+        row = self.db.video(vid)
+        if not row:
+            return
+        if row["path"] and row["status"] == "done":
+            src = self.cfg.media_dir / row["path"]
+            dst_dir = self.cfg.media_dir / folder
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            dst = unique_path(dst_dir / src.name) if src.parent != dst_dir else src
+            if src.exists() and src != dst:
+                shutil.move(src, dst)
+            self.db.update("videos", vid, {"folder": folder, "path": str(dst.relative_to(self.cfg.media_dir))})
+        else:  # still downloading: finalize picks the folder up
+            self.db.update("videos", vid, {"folder": folder})
+        self.bus.publish("video_updated", {"video_id": vid})
+
+    def recover_interrupted(self) -> None:
+        """On startup: anything left mid-pipeline by a crash/restart is marked failed (retry from UI)."""
+        self.db.run("UPDATE videos SET status='failed', error='Interrupted by server restart' WHERE status IN (?,?,?,?)", ACTIVE)
+        for p in self.cfg.cache_dir.iterdir():
+            if p.is_file() or p.is_fifo():
+                p.unlink(missing_ok=True)
+
+    # -- helpers ----------------------------------------------------------------
+    def _set_state(self, job: Job, state: str) -> None:
+        job.state = state
+        self.db.update("videos", job.video_id, {"status": state})
+        self._emit(job)
+
+    def _fail(self, job: Job, msg: str, state: str = "failed") -> None:
+        job.state, job.error = state, msg
+        if self.db.one("SELECT 1 FROM videos WHERE id=?", [job.video_id]):
+            self.db.update("videos", job.video_id, {"status": state, "error": msg})
+        self._emit(job)
+        self.bus.publish("video_updated", {"video_id": job.video_id})
+
+    def _emit(self, job: Job) -> None:
+        self.bus.publish("job", job.to_dict())
+
+    def _drop_cache(self, job: Job) -> None:
+        if job.cache_path:
+            job.cache_path.unlink(missing_ok=True)
+
+    def _forget(self, job: Job) -> None:
+        if self.jobs.get(job.video_id) is job and job.state not in ACTIVE and job.readers <= 0:
+            del self.jobs[job.video_id]
+
+
+class _PipeUnsupported(Exception):
+    """ffmpeg could not read the input from a pipe (needs a seekable file)."""
+
+
+def _last_line(text: str) -> str:
+    lines = [l for l in (text or "").strip().splitlines() if l.strip()]
+    return re.sub(r"^ERROR:\s*", "", lines[-1]) if lines else ""
+
+
+# -- pure helpers (unit tested) ----------------------------------------------------
+def pick_retention_victims(total: int, limit: int, candidates: list[dict]) -> list[int]:
+    """candidates ordered oldest-first; remove until total <= limit."""
+    out = []
+    for c in candidates:
+        if total <= limit:
+            break
+        out.append(c["id"])
+        total -= c["filesize"] or 0
+    return out
+
+
+def safe_filename(s: str) -> str:
+    s = re.sub(r'[\x00-\x1f/\\:*?"<>|]+', " ", s)
+    s = re.sub(r"\s+", " ", s).strip(" .")
+    return s[:120] or "video"
+
+
+def safe_folder(s: str) -> str:
+    parts = [safe_filename(p) for p in re.split(r"[/\\]+", s or "") if p.strip() and p.strip() not in (".", "..")]
+    return "/".join(parts)
+
+
+def unique_path(p: Path) -> Path:
+    if not p.exists():
+        return p
+    i = 2
+    while True:
+        cand = p.with_name(f"{p.stem} ({i}){p.suffix}")
+        if not cand.exists():
+            return cand
+        i += 1

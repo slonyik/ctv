@@ -1,0 +1,92 @@
+# CTV: send a link, watch it on the TV
+
+Send a video link (YouTube first, plus ~1800 other sites via yt-dlp) from any phone or PC on the LAN.
+The server fetches the video, **starts playing it on the TV within a few seconds**, keeps the file, and gives
+you a web library with thumbnails, animated previews, search, filters, grouping and bulk actions.
+
+Everything runs on open-source tools: **yt-dlp** (fetch), **ffmpeg** (merge/remux/previews),
+**DLNA/UPnP** (play on the TV), **LG webOS API** (extras), FastAPI + SQLite + plain JS (no build step).
+It does not use the TV's YouTube app.
+
+## Install (Ubuntu/Debian)
+
+```sh
+git clone … ctv && cd ctv
+./deploy/install.sh          # venv, deps, systemd service + daily yt-dlp update timer
+```
+Open `http://<server-ip>:8000`, go to **TVs → Search the network** (or **Add by IP**), and paste a link.
+
+Development run: `.venv/bin/python -m ctv.main`. Tests: `.venv/bin/python -m pytest`.
+
+### LG TV setup (one time)
+* Turn on DLNA playback: *Settings → General → Devices → TV Management → "LG Connect Apps"*
+  (older webOS: *Network → LG Connect Apps*). Without it the TV appears with "DLNA not enabled".
+* Optional: on the TVs page click **Pair** and accept the prompt on the TV. Pairing turns on: auto-detecting 4K panels,
+  a "▶ Now playing" banner, volume through webOS, and **Turn on** (also enable *Settings → General → Devices →
+  "Turn on via Wi-Fi/Mobile"* for wake-on-LAN).
+
+## How it works
+
+```
+phone ─POST /api/submit─► server ─ yt-dlp (video) ─┐ FIFO
+                                  yt-dlp (audio) ─┴► ffmpeg -c copy ─► cache/<id>.ts  (grows ~15× faster than realtime)
+TV ◄── DLNA "play http://server/stream/<id>.ts" ◄─── after ~8 s are buffered          (HTTP response follows the growing file)
+finalize: remux → media/<folder>/<title> [<id>].mp4 · ffprobe · screenshot · 5 s animated preview
+```
+* No re-encoding, so it uses almost no CPU. At 1080p and below the server picks H.264 + AAC, which every TV plays.
+  Above 1080p (4K TVs) it picks VP9 in Matroska. (YouTube serves 4K only as VP9/AV1, and many LGs can't decode AV1.)
+* While a video is still downloading, the TV can't seek (it's a growing stream). As soon as the download finishes, a seek from
+  the web UI switches the TV to the finished file at that position. If a TV can't handle growing streams, set
+  that TV's *Start playing* option to "after download".
+* If a site serves an MP4 that can't be streamed through a pipe, the server downloads it to disk first and then plays it.
+* A link that's already in the library replays the local copy instantly. Links to playlists queue every video in the playlist.
+
+## Sending links
+| From | How |
+|---|---|
+| Any browser | Paste into the box at the top of the web UI (add it to your phone's home screen) |
+| Desktop browser | The **Send to TV** bookmarklet (*Send from phone* tab) |
+| Android | *HTTP Shortcuts* app → POST form `url=` to `http://server:8000/api/submit/form`, shown in the share menu |
+| iPhone | Shortcuts → *Get contents of URL*, POST form `url=` (Share Sheet input) |
+| Shell | `curl -d url='https://youtu.be/…' -d action=play http://server:8000/api/submit/form` |
+
+`action` is `play` (default), `queue` or `download`. The full API is at `http://server:8000/docs`.
+
+## Library
+Grid or list view · animated preview on hover · search across title/channel/description/tags (SQLite FTS5) ·
+sort by date added/watched/uploaded, length, title, channel, size, resolution, play count ·
+group by any of those plus folder, source and sender · filters for folder, channel, source, sender, status, length, date range,
+watched/unwatched, minimum quality, pinned.
+Bulk actions work on a selection **or on everything matching the current filter**: play all in order (the TV
+advances by itself), add to queue, move to a folder (real subfolders under `data/media/`), pin, delete.
+The detail panel shows full metadata and play history, can play the file in the browser, and offers resume or play-from-start.
+
+## Configuration
+Runtime settings are in the web UI (*Settings*): minimum and maximum quality (default 1080p, also capped per TV),
+buffer seconds, preview format (animated WebP by default, GIF optional), retention limit in GB (oldest unpinned videos are
+removed first), default folder, resume playback, TV notifications.
+
+Environment variables (set in `/etc/systemd/system/ctv.service`):
+
+| Variable | Default | |
+|---|---|---|
+| `CTV_DATA_DIR` | `./data` | library, database, thumbnails |
+| `CTV_PORT` | `8000` | |
+| `CTV_PUBLIC_HOST` | auto | IP the TV uses to reach this server (auto-detected per TV) |
+| `CTV_MAX_DOWNLOADS` | `2` | parallel background downloads ("play now" always starts immediately) |
+
+## Extending
+* **New TV type** (Chromecast, Kodi, Samsung Tizen…): subclass `ctv/targets/base.py:Target` and register it in
+  `ctv/targets/__init__.py:KINDS`. Generic DLNA already covers most TVs.
+* **New video source**: implement the `Source` protocol in `ctv/sources/base.py` and add it to
+  `ctv/sources/__init__.py:SOURCES`. yt-dlp already handles most sites.
+
+## Troubleshooting
+* *Video won't play / "Download failed"*: yt-dlp is probably outdated. Run `sudo systemctl start ctv-ytdlp-update`.
+* *TV not found*: the TV must be on, on the same subnet (SSDP multicast), with DLNA enabled. Otherwise add it by IP.
+* *TV found but playback fails after a TV restart*: the server re-discovers the TV's DLNA port automatically. Use *Check* on the TVs page.
+* Logs: `journalctl -u ctv -f`.
+
+## Not included yet (by design)
+No users, authentication or HTTPS. Run it only on a trusted LAN. Downloading may conflict with a site's terms of
+service; this tool is for personal use, and that responsibility is yours.

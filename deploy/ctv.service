@@ -1,0 +1,18 @@
+[Unit]
+Description=CTV - send video links to the TV
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@APP_DIR@
+# Optional overrides (see README):
+# Environment=CTV_DATA_DIR=/srv/ctv
+# Environment=CTV_PORT=8000
+# Environment=CTV_PUBLIC_HOST=192.168.1.10
+ExecStart=@APP_DIR@/.venv/bin/python -m ctv.main
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

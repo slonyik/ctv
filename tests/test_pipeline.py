@@ -1,0 +1,106 @@
+"""End-to-end pipeline test without network: a fake Source feeds a locally generated clip."""
+import subprocess
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ctv import pipeline as pipeline_mod
+from ctv.config import Config
+from ctv.main import create_app
+from ctv.sources.base import Input, Resolved
+
+
+@pytest.fixture(scope="module", params=["fragmented", "moov-at-end"])
+def clip(request, tmp_path_factory):
+    """fragmented MP4 (like YouTube DASH) streams through a pipe; a plain MP4 with the index
+    at the end can't, and exercises the download-to-disk-first fallback."""
+    path = tmp_path_factory.mktemp("src") / "clip.mp4"
+    flags = ["-movflags", "frag_keyframe+empty_moov"] if request.param == "fragmented" else []
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=25:duration=12",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=12", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-c:a", "aac", "-shortest", *flags, str(path)], check=True)
+    return path
+
+
+class FakeSource:
+    name = "fake"
+
+    def __init__(self, clip):
+        self.clip = clip
+
+    def can_handle(self, url):
+        return True
+
+    def resolve(self, url, quality, work_dir):
+        n = url.rsplit("/", 1)[-1]
+        return Resolved(source="fake", source_id=n, url=url, title=f"Test clip {n}", channel="Test channel",
+                        upload_date="20240102", duration=12, height=360, vcodec="avc1", acodec="mp4a",
+                        tags=["testing"], inputs=[Input(cmd=["cat", str(self.clip)])])
+
+
+@pytest.fixture
+def client(tmp_path, clip, monkeypatch):
+    monkeypatch.setattr(pipeline_mod, "source_for", lambda url: FakeSource(clip))
+    cfg = Config(data_dir=tmp_path / "data")
+    with TestClient(create_app(cfg)) as c:
+        yield c
+
+
+def wait_done(c, vid, timeout=60):
+    end = time.time() + timeout
+    while time.time() < end:
+        v = c.get(f"/api/videos/{vid}").json()
+        if v["status"] in ("done", "failed"):
+            return v
+        time.sleep(0.2)
+    raise AssertionError("timeout")
+
+
+def test_download_finalize_and_library_ops(client):
+    c = client
+    r = c.post("/api/submit", json={"url": "https://example.test/v/1", "action": "download", "by": "pytest"}).json()
+    v = wait_done(c, r["video_id"])
+    assert v["status"] == "done", v["error"]
+    assert v["width"] == 640 and v["height"] == 360 and abs(v["duration"] - 12) < 0.5
+    assert v["vcodec"] == "h264" and v["acodec"] == "aac" and v["filesize"] > 0
+    assert v["thumb"] and v["preview"].endswith(".webp")
+    assert v["submitted_by"].startswith("pytest")
+    assert c.get(f"/thumbs/{v['thumb']}").status_code == 200
+    assert c.get(f"/previews/{v['preview']}").status_code == 200
+
+    # library file is served with byte ranges + DLNA headers
+    m = c.get(f"/media/{v['id']}.mp4", headers={"Range": "bytes=0-99"})
+    assert m.status_code == 206 and len(m.content) == 100
+    assert "DLNA.ORG_OP=01" in m.headers["contentfeatures.dlna.org"]
+
+    # same URL again → deduplicated
+    assert c.post("/api/submit", json={"url": "https://example.test/v/1", "action": "download"}).json() == {"video_id": v["id"], "existing": True}
+
+    # search, move, delete
+    assert [x["id"] for x in c.get("/api/videos", params={"q": "clip"}).json()["items"]] == [v["id"]]
+    c.post("/api/videos/bulk", json={"action": "move", "ids": [v["id"]], "folder": "Tests/Unit"})
+    moved = c.get(f"/api/videos/{v['id']}").json()
+    assert moved["folder"] == "Tests/Unit" and moved["path"].startswith("Tests/Unit/")
+    assert c.get("/api/videos", params={"folder": "Tests/Unit"}).json()["total"] == 1
+    assert c.get(f"/media/{v['id']}").status_code == 200
+    c.post("/api/videos/bulk", json={"action": "delete", "filter": {"folder": "Tests/Unit"}})
+    assert c.get("/api/videos").json()["total"] == 0
+    assert c.get(f"/media/{v['id']}").status_code == 404
+
+
+def test_play_without_tv_reports_error(client):
+    r = client.post("/api/videos/bulk", json={"action": "play", "ids": []})
+    assert r.status_code == 409 and "No TV" in r.json()["detail"]
+
+
+def test_failed_download_surfaces_error(client, monkeypatch):
+    class Broken(FakeSource):
+        def resolve(self, url, quality, work_dir):
+            r = super().resolve(url, quality, work_dir)
+            r.inputs = [Input(cmd=["sh", "-c", "echo 'ERROR: video unavailable' >&2; exit 1"])]
+            return r
+    monkeypatch.setattr(pipeline_mod, "source_for", lambda url: Broken(None))
+    r = client.post("/api/submit", json={"url": "https://example.test/v/broken", "action": "download"}).json()
+    v = wait_done(client, r["video_id"])
+    assert v["status"] == "failed" and "video unavailable" in v["error"]

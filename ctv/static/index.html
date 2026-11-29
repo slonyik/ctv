@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>CTV</title>
+<link rel="manifest" href="/static/manifest.json">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand" title="Send a link → watch it on the TV">▶ CTV</div>
+  <form id="send" class="send" autocomplete="off">
+    <input id="send-url" type="url" placeholder="Paste a video link (YouTube, …) and press Enter" required>
+    <select id="send-action" title="What to do">
+      <option value="play">▶ Play now</option>
+      <option value="queue">＋ Queue</option>
+      <option value="download">⤓ Download only</option>
+    </select>
+    <select id="send-tv" class="tv-select" title="TV"></select>
+    <button type="submit" class="primary">Send</button>
+  </form>
+  <nav class="tabs">
+    <button data-tab="library" class="active">Library</button>
+    <button data-tab="tvs">TVs</button>
+    <button data-tab="settings">Settings</button>
+    <button data-tab="help">Send from phone</button>
+  </nav>
+</header>
+
+<section id="jobs" class="jobs" hidden></section>
+
+<main>
+  <!-- LIBRARY -->
+  <section id="tab-library" class="tab">
+    <div class="toolbar">
+      <input id="q" type="search" placeholder="Search title, channel, description, tags…">
+      <label>Sort
+        <select id="sort">
+          <option value="added">Date added</option>
+          <option value="watched">Last watched</option>
+          <option value="uploaded">Upload date</option>
+          <option value="duration">Length</option>
+          <option value="title">Title</option>
+          <option value="channel">Channel</option>
+          <option value="size">File size</option>
+          <option value="resolution">Resolution</option>
+          <option value="plays">Times played</option>
+        </select>
+      </label>
+      <button id="order" class="icon" title="Toggle ascending / descending">↓</button>
+      <label>Group
+        <select id="group">
+          <option value="">None</option>
+          <option value="added">Date added</option>
+          <option value="watched">Date watched</option>
+          <option value="uploaded">Upload month</option>
+          <option value="duration">Length</option>
+          <option value="channel">Channel</option>
+          <option value="folder">Folder</option>
+          <option value="source">Source</option>
+          <option value="submitter">Sent by</option>
+        </select>
+      </label>
+      <button id="filters-toggle">Filters <span id="filter-count" class="pill" hidden></span></button>
+      <div class="seg" role="group" aria-label="View">
+        <button id="view-grid" class="active" title="Grid view">▦</button>
+        <button id="view-list" title="List view">☰</button>
+      </div>
+    </div>
+
+    <div id="filters" class="filters" hidden>
+      <label>Folder <select id="f-folder"><option value="">Any</option></select></label>
+      <label>Channel <select id="f-channel"><option value="">Any</option></select></label>
+      <label>Source <select id="f-source"><option value="">Any</option></select></label>
+      <label>Sent by <select id="f-submitted_by"><option value="">Anyone</option></select></label>
+      <label>Status
+        <select id="f-status">
+          <option value="">Any</option><option value="done">Downloaded</option>
+          <option value="active">In progress</option><option value="failed">Failed</option>
+        </select>
+      </label>
+      <label>Length
+        <select id="f-length">
+          <option value="">Any</option>
+          <option value="0-300">&lt; 5 min</option>
+          <option value="300-1200">5–20 min</option>
+          <option value="1200-3600">20–60 min</option>
+          <option value="3600-">&gt; 1 h</option>
+        </select>
+      </label>
+      <label>Date
+        <select id="f-date_field">
+          <option value="added">added</option><option value="watched">watched</option><option value="uploaded">uploaded</option>
+        </select>
+      </label>
+      <label>from <input id="f-date_from" type="date"></label>
+      <label>to <input id="f-date_to" type="date"></label>
+      <label>Watched
+        <select id="f-watched"><option value="">Any</option><option value="false">Never</option><option value="true">Yes</option></select>
+      </label>
+      <label>Min quality
+        <select id="f-min_height"><option value="">Any</option><option value="720">720p+</option><option value="1080">1080p+</option><option value="2160">4K</option></select>
+      </label>
+      <label class="check"><input id="f-pinned" type="checkbox"> Pinned only</label>
+      <button id="filters-clear" class="link">Clear filters</button>
+    </div>
+
+    <div class="summary">
+      <label class="check"><input id="select-all" type="checkbox"> <span id="summary-text">…</span></label>
+      <div id="bulk" class="bulk" hidden>
+        <span id="bulk-count"></span>
+        <button data-bulk="play" class="primary" title="Play these in order (replaces the TV queue)">▶ Play all</button>
+        <button data-bulk="queue">＋ Queue</button>
+        <button data-bulk="move">Move to folder…</button>
+        <button data-bulk="pin">★ Pin</button>
+        <button data-bulk="unpin">☆ Unpin</button>
+        <button data-bulk="delete" class="danger">Delete</button>
+        <button id="bulk-clear" class="link">Clear selection</button>
+      </div>
+    </div>
+
+    <div id="library" class="grid"></div>
+    <div id="empty" class="empty" hidden>
+      <p>No videos yet.</p>
+      <p>Paste a YouTube link above, or set up <a href="#" data-goto="help">sending from your phone</a>.</p>
+    </div>
+  </section>
+
+  <!-- TVS -->
+  <section id="tab-tvs" class="tab" hidden>
+    <div class="panel">
+      <h2>Your TVs</h2>
+      <div id="tv-list" class="tv-list"></div>
+    </div>
+    <div class="panel">
+      <h2>Add a TV</h2>
+      <p class="muted">The TV must be on. On LG TVs enable <em>Settings → General → Devices → TV Management / "LG Connect Apps"</em> (DLNA) so it accepts video from the network.</p>
+      <div class="row">
+        <button id="discover" class="primary">Search the network</button>
+        <form id="add-ip" class="row">
+          <input id="add-ip-input" placeholder="…or enter the TV's IP, e.g. 192.168.1.50" required pattern="^[0-9.]+$">
+          <button type="submit">Add by IP</button>
+        </form>
+      </div>
+      <div id="discovered" class="tv-list"></div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-settings" class="tab" hidden>
+    <form id="settings" class="panel settings">
+      <h2>Playback quality</h2>
+      <label>Minimum quality <select name="min_height"></select></label>
+      <label>Maximum quality <select name="max_height"></select></label>
+      <p class="muted">The maximum is also capped per TV (TVs page). Up to 1080p videos stream as H.264 (plays on every TV); above that VP9 is used.</p>
+      <label>Start playing after <input name="buffer_seconds" type="number" min="2" max="120"> seconds are buffered</label>
+      <label class="check"><input name="resume_playback" type="checkbox"> Resume videos where they were left off</label>
+      <label class="check"><input name="notify_on_tv" type="checkbox"> Show "Now playing" message on LG TVs</label>
+      <h2>Library</h2>
+      <label>Default folder for new videos <input name="default_folder" placeholder="(library root)"></label>
+      <label>Preview animation <select name="preview_format"><option value="webp">Animated WebP (small)</option><option value="gif">GIF</option></select></label>
+      <label>Preview length <input name="preview_seconds" type="number" min="2" max="15"> seconds</label>
+      <label>Keep library under <input name="retention_gb" type="number" min="0" step="1"> GB <span class="muted">(0 = keep everything; oldest unpinned videos are removed first)</span></label>
+      <p id="disk" class="muted"></p>
+      <div class="row"><button class="primary" type="submit">Save</button><span id="settings-saved" class="muted" hidden>Saved ✓</span></div>
+    </form>
+  </section>
+
+  <!-- HELP -->
+  <section id="tab-help" class="tab" hidden>
+    <div class="panel help">
+      <h2>Ways to send a link</h2>
+      <h3>1 · This page</h3>
+      <p>Paste the link at the top. Add this page to your phone's home screen for one-tap access.</p>
+      <label>Your name (shown as "sent by") <input id="nickname" placeholder="e.g. Miro's phone"></label>
+      <h3>2 · Bookmarklet (desktop browser)</h3>
+      <p>Drag this to your bookmarks bar, then click it on any YouTube page: <a id="bookmarklet" class="bookmarklet" href="#">▶ Send to TV</a></p>
+      <h3>3 · Android share menu</h3>
+      <p>Install the free app <b>HTTP Shortcuts</b> → new shortcut → method <code>POST</code>, URL <code id="android-url"></code>,
+        body type <i>Form data</i> with field <code>url</code> = variable <i>Shared text</i>, and enable “Show in share menu”.
+        Now <i>Share → Send to TV</i> works from the YouTube app.</p>
+      <h3>4 · iPhone / iPad</h3>
+      <p>Shortcuts app → new shortcut → “Show in Share Sheet” (accepts URLs) → action <i>Get contents of URL</i>: <code id="ios-url"></code>
+        method <code>POST</code>, request body <i>Form</i>, field <code>url</code> = <i>Shortcut Input</i>.</p>
+      <h3>5 · Command line</h3>
+      <pre id="curl-example"></pre>
+      <p class="muted">API docs: <a href="/docs">/docs</a></p>
+    </div>
+  </section>
+</main>
+
+<!-- DETAIL DRAWER -->
+<aside id="drawer" class="drawer" hidden>
+  <button class="close icon" id="drawer-close" title="Close">✕</button>
+  <div id="drawer-body"></div>
+</aside>
+
+<!-- NOW PLAYING -->
+<footer id="np" class="np" hidden>
+  <img id="np-thumb" alt="">
+  <div class="np-main">
+    <div class="np-title"><span id="np-title"></span> <span id="np-state" class="pill"></span></div>
+    <div class="np-progress">
+      <span id="np-pos">0:00</span>
+      <input id="np-seek" type="range" min="0" max="100" value="0" step="1">
+      <span id="np-dur">0:00</span>
+    </div>
+  </div>
+  <div class="np-ctl">
+    <button id="np-play" class="icon" title="Pause / resume">⏸</button>
+    <button id="np-stop" class="icon" title="Stop">⏹</button>
+    <button id="np-next" class="icon" title="Next in queue">⏭</button>
+    <label class="vol" title="Volume">🔊 <input id="np-vol" type="range" min="0" max="100"></label>
+    <button id="np-queue" class="link" title="Show queue">Queue <span id="np-qcount" class="pill">0</span></button>
+    <select id="np-tv" class="tv-select" title="TV being controlled"></select>
+  </div>
+  <div id="np-queue-list" class="np-queue" hidden></div>
+</footer>
+
+<div id="toasts" class="toasts"></div>
+<dialog id="move-dialog">
+  <form method="dialog">
+    <h3>Move to folder</h3>
+    <select id="move-folder"></select>
+    <input id="move-new" placeholder="…or new folder name (use / for subfolders)">
+    <menu><button value="cancel">Cancel</button><button value="ok" class="primary">Move</button></menu>
+  </form>
+</dialog>
+<script src="/static/app.js"></script>
+</body>
+</html>

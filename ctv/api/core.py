@@ -1,0 +1,143 @@
+"""Submit links, jobs, settings, live events."""
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, StreamingResponse
+from pydantic import BaseModel
+
+from ..sources import SourceError
+from .deps import client_name, svc
+
+router = APIRouter(prefix="/api")
+
+
+class SubmitBody(BaseModel):
+    url: str
+    action: str = "play"         # play | download | queue
+    tv_id: int | None = None
+    folder: str | None = None
+    by: str | None = None        # optional nickname
+
+
+def _submit(request: Request, body: SubmitBody) -> dict:
+    s = svc(request)
+    if body.action not in ("play", "download", "queue"):
+        raise HTTPException(400, "action must be play, download or queue")
+    try:
+        res = s.jobs.submit(body.url, body.action, body.tv_id, client_name(request, body.by), body.folder)
+    except SourceError as e:
+        raise HTTPException(400, str(e))
+    if res["existing"] and body.action in ("play", "queue"):
+        # Already in the library (or downloading): play/queue it straight away.
+        try:
+            tv_id = s.player.tv(body.tv_id)["id"]
+        except Exception as e:
+            raise HTTPException(409, str(e))
+        if body.action == "play":
+            asyncio.create_task(s.player.play_video(tv_id, res["video_id"], raise_errors=False))
+        else:
+            asyncio.create_task(s.player.enqueue(tv_id, [res["video_id"]]))
+    return res
+
+
+@router.post("/submit")
+async def submit_json(request: Request, body: SubmitBody):
+    return _submit(request, body)
+
+
+@router.post("/submit/form")
+async def submit_form(request: Request, url: str = Form(...), action: str = Form("play"),
+                      tv_id: int | None = Form(None), by: str | None = Form(None)):
+    """For curl -d url=... and phone shortcut apps."""
+    return _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id, by=by))
+
+
+@router.get("/submit", response_class=HTMLResponse)
+async def submit_get(request: Request, url: str = Query(...), action: str = "play", tv_id: int | None = None,
+                     by: str | None = None):
+    """Bookmarklet-friendly: opens a tiny confirmation page."""
+    try:
+        res = _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id, by=by))
+        msg = "Already in library — sent to TV" if res["existing"] else {
+            "play": "Sent to TV ▶", "download": "Downloading ⤓", "queue": "Added to queue"}[action]
+    except HTTPException as e:
+        msg = f"Error: {e.detail}"
+    from html import escape
+    return HTMLResponse(f"""<!doctype html><meta name=viewport content="width=device-width">
+<title>CTV</title><body style="font:16px system-ui;padding:2em;background:#111;color:#eee">
+<p>{escape(msg)}</p><p style="opacity:.6;word-break:break-all">{escape(url)}</p>
+<p><a style="color:#8cf" href="/">Open library</a></p><script>setTimeout(()=>{{history.length>1?history.back():window.close()}},2500)</script>""")
+
+
+@router.get("/jobs")
+async def jobs(request: Request):
+    return svc(request).jobs.active()
+
+
+@router.post("/jobs/{vid}/cancel")
+async def cancel(request: Request, vid: int):
+    if not svc(request).jobs.cancel(vid):
+        raise HTTPException(404, "No active job")
+    return {"ok": True}
+
+
+@router.post("/videos/{vid}/retry")
+async def retry(request: Request, vid: int):
+    s = svc(request)
+    v = s.db.video(vid)
+    if not v or v["status"] not in ("failed", "cancelled"):
+        raise HTTPException(400, "Only failed videos can be retried")
+    s.jobs.delete_video(vid)
+    return _submit(request, SubmitBody(url=v["url"], action="download", folder=v["folder"]))
+
+
+@router.get("/settings")
+async def get_settings(request: Request):
+    s = svc(request)
+    return {**s.db.settings(), "_data_dir": str(s.cfg.data_dir), "_port": s.cfg.port}
+
+
+@router.put("/settings")
+async def put_settings(request: Request, values: dict):
+    s = svc(request)
+    try:
+        values = {k: v for k, v in values.items() if not k.startswith("_")}
+        out = s.db.set_settings(values)
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, f"Invalid setting: {e}")
+    if "retention_gb" in values:
+        await s.jobs.enforce_retention()
+    return out
+
+
+@router.get("/events")
+async def events(request: Request):
+    bus = svc(request).bus
+    q = bus.subscribe()
+
+    async def gen():
+        try:
+            yield "retry: 3000\n\n"
+            while True:
+                try:
+                    msg = await asyncio.wait_for(q.get(), 15)
+                    yield f"data: {msg}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+                if await request.is_disconnected():
+                    break
+        finally:
+            bus.unsubscribe(q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/stats")
+async def stats(request: Request):
+    s = svc(request)
+    import shutil
+    du = shutil.disk_usage(s.cfg.data_dir)
+    row = s.db.one("SELECT COUNT(*) n, COALESCE(SUM(filesize),0) bytes, COALESCE(SUM(duration),0) secs FROM videos WHERE status='done'")
+    return {**row, "disk_free": du.free, "disk_total": du.total}

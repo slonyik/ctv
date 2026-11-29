@@ -1,0 +1,164 @@
+"""TVs (discovery, add by IP, pairing) and remote control."""
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from ..db import now
+from ..targets import KINDS, TargetError, discovery
+from .deps import svc
+
+router = APIRouter(prefix="/api")
+
+TV_FIELDS = ("name", "kind", "ip", "mac", "udn", "dlna_location", "max_height", "stream_mode", "is_default")
+
+
+def _public(tv: dict) -> dict:
+    tv = dict(tv)
+    tv["paired"] = bool(tv.pop("webos_client_key", ""))
+    tv["capabilities"] = sorted(KINDS.get(tv["kind"], KINDS["dlna"]).capabilities)
+    return tv
+
+
+@router.get("/tvs")
+async def list_tvs(request: Request):
+    return [_public(t) for t in svc(request).db.all("SELECT * FROM tvs ORDER BY is_default DESC, name")]
+
+
+@router.post("/tvs/discover")
+async def discover(request: Request):
+    """Scan the LAN. Known TVs get their address refreshed; new ones are returned for the user to add."""
+    s = svc(request)
+    found = await discovery.discover(timeout=4)
+    known = s.db.all("SELECT * FROM tvs")
+    out = []
+    for d in found:
+        match = next((t for t in known if (d["udn"] and t["udn"] == d["udn"]) or (not t["udn"] and t["ip"] == d["ip"])), None)
+        if match:
+            s.db.update("tvs", match["id"], {"ip": d["ip"], "dlna_location": d["dlna_location"] or match["dlna_location"],
+                                             "udn": d["udn"] or match["udn"], "mac": d["mac"] or match["mac"], "last_seen": now()})
+            await s.player.forget_target(match["id"])
+        out.append({**d, "saved_id": match["id"] if match else None})
+    return out
+
+
+class TvBody(BaseModel):
+    name: str | None = None
+    kind: str | None = None
+    ip: str | None = None
+    mac: str | None = None
+    udn: str | None = None
+    dlna_location: str | None = None
+    max_height: int | None = None
+    stream_mode: str | None = None
+    is_default: bool | None = None
+
+
+@router.post("/tvs")
+async def add_tv(request: Request, body: TvBody):
+    """Save a discovered TV (pass its fields) or add one by IP only (we probe it)."""
+    s = svc(request)
+    data = body.model_dump(exclude_none=True)
+    if not data.get("dlna_location") and data.get("ip"):
+        probed = await discovery.probe_ip(data["ip"])
+        if probed is None and not data.get("kind"):
+            raise HTTPException(404, f"No DLNA renderer or LG TV answered at {data['ip']}. Is the TV on and on the same network?")
+        data = {**(probed or {}), **data}
+    if not data.get("ip"):
+        raise HTTPException(400, "ip required")
+    if data.get("kind") not in KINDS:
+        data["kind"] = "dlna"
+    if data.get("udn") and s.db.one("SELECT 1 FROM tvs WHERE udn=?", [data["udn"]]):
+        raise HTTPException(409, "This TV is already saved")
+    row = {k: data[k] for k in TV_FIELDS if k in data}
+    row.setdefault("name", data.get("name") or f"TV {data['ip']}")
+    row["is_default"] = 1 if (data.get("is_default") or not s.db.one("SELECT 1 FROM tvs")) else 0
+    row["last_seen"] = now()
+    if row["is_default"]:
+        s.db.run("UPDATE tvs SET is_default=0")
+    tv_id = s.db.insert("tvs", row)
+    return _public(s.db.one("SELECT * FROM tvs WHERE id=?", [tv_id]))
+
+
+@router.patch("/tvs/{tv_id}")
+async def update_tv(request: Request, tv_id: int, body: TvBody):
+    s = svc(request)
+    if not s.db.one("SELECT 1 FROM tvs WHERE id=?", [tv_id]):
+        raise HTTPException(404)
+    data = body.model_dump(exclude_none=True)
+    if data.get("is_default"):
+        s.db.run("UPDATE tvs SET is_default=0")
+    if "stream_mode" in data and data["stream_mode"] not in ("stream", "wait"):
+        raise HTTPException(400, "stream_mode must be stream or wait")
+    s.db.update("tvs", tv_id, {k: (int(v) if isinstance(v, bool) else v) for k, v in data.items() if k in TV_FIELDS})
+    await s.player.forget_target(tv_id)
+    return _public(s.db.one("SELECT * FROM tvs WHERE id=?", [tv_id]))
+
+
+@router.delete("/tvs/{tv_id}")
+async def delete_tv(request: Request, tv_id: int):
+    s = svc(request)
+    await s.player.forget_target(tv_id)
+    s.db.run("DELETE FROM tvs WHERE id=?", [tv_id])
+    return {"ok": True}
+
+
+@router.post("/tvs/{tv_id}/pair")
+async def pair(request: Request, tv_id: int):
+    """LG: TV shows an 'allow connection' prompt; accept it with the remote within 60 s."""
+    s = svc(request)
+    try:
+        t = s.player.target(tv_id)
+        res = await t.pair()
+        detected = await t.detect_max_height()
+        if detected:
+            s.db.update("tvs", tv_id, {"max_height": detected})
+            res["max_height"] = detected
+        return res
+    except TargetError as e:
+        raise HTTPException(409, str(e))
+
+
+# -- player -----------------------------------------------------------------------
+@router.get("/player/{tv_id}")
+async def player_status(request: Request, tv_id: int):
+    s = svc(request)
+    try:
+        return await s.player.refresh_status(tv_id)
+    except TargetError as e:
+        raise HTTPException(409, str(e))
+
+
+class Control(BaseModel):
+    value: float | None = None
+
+
+@router.post("/player/{tv_id}/play/{vid}")
+async def play(request: Request, tv_id: int, vid: int, from_start: bool = False):
+    s = svc(request)
+    try:
+        await s.player.play_video(tv_id, vid, resume=False if from_start else None)
+    except (TargetError, ValueError) as e:
+        raise HTTPException(409, str(e))
+    return s.player.session(tv_id).to_dict()
+
+
+@router.post("/player/{tv_id}/{action}")
+async def control(request: Request, tv_id: int, action: str, body: Control | None = None):
+    s = svc(request)
+    try:
+        return await s.player.control(tv_id, action, body.value if body else None)
+    except TargetError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/player/{tv_id}/queue/remove/{vid}")
+async def queue_remove(request: Request, tv_id: int, vid: int):
+    s = svc(request).player
+    sess = s.session(tv_id)
+    if vid in sess.queue:
+        sess.queue.remove(vid)
+    s._publish(sess)
+    return sess.to_dict()

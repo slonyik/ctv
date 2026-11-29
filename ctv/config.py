@@ -1,0 +1,74 @@
+"""Static (process) configuration from environment + runtime settings stored in the DB."""
+from __future__ import annotations
+
+import os
+import socket
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class Config:
+    data_dir: Path = field(default_factory=lambda: Path(os.environ.get("CTV_DATA_DIR", Path(__file__).resolve().parent.parent / "data")))
+    host: str = os.environ.get("CTV_HOST", "0.0.0.0")
+    port: int = int(os.environ.get("CTV_PORT", "8000"))
+    # Address the TV uses to reach this server. Empty = auto-detect per TV (route lookup).
+    public_host: str = os.environ.get("CTV_PUBLIC_HOST", "")
+    max_parallel_downloads: int = int(os.environ.get("CTV_MAX_DOWNLOADS", "2"))
+    discovery_on_start: bool = os.environ.get("CTV_DISCOVER_ON_START", "1") == "1"
+
+    @property
+    def db_path(self) -> Path: return self.data_dir / "ctv.db"
+    @property
+    def media_dir(self) -> Path: return self.data_dir / "media"
+    @property
+    def thumbs_dir(self) -> Path: return self.data_dir / "thumbs"
+    @property
+    def previews_dir(self) -> Path: return self.data_dir / "previews"
+    @property
+    def cache_dir(self) -> Path: return self.data_dir / "cache"
+
+    def ensure_dirs(self) -> None:
+        for d in (self.data_dir, self.media_dir, self.thumbs_dir, self.previews_dir, self.cache_dir):
+            d.mkdir(parents=True, exist_ok=True)
+
+    def base_url_for(self, target_ip: str | None) -> str:
+        """URL prefix reachable from the given TV IP."""
+        return f"http://{self.public_host or local_ip_for(target_ip)}:{self.port}"
+
+
+# Runtime settings editable from the UI (stored in the `settings` table).
+DEFAULT_SETTINGS: dict[str, object] = {
+    "min_height": 360,          # refuse anything worse
+    "max_height": 1080,         # cap; additionally capped by the TV's own max_height
+    "buffer_seconds": 8,        # seconds of video buffered before the TV is told to play
+    "preview_format": "webp",   # webp | gif
+    "preview_seconds": 5,
+    "retention_gb": 0,          # 0 = keep everything
+    "default_folder": "",       # "" = media root
+    "resume_playback": True,
+    "notify_on_tv": True,       # LG toast "Now playing ..."
+}
+
+
+def coerce_setting(key: str, value: object) -> object:
+    default = DEFAULT_SETTINGS[key]
+    if isinstance(default, bool):
+        return value if isinstance(value, bool) else str(value).lower() in ("1", "true", "yes", "on")
+    if isinstance(default, int):
+        return int(value)  # type: ignore[arg-type]
+    return str(value)
+
+
+def local_ip_for(target_ip: str | None) -> str:
+    """Pick the local interface address that routes to target_ip (no packets are sent)."""
+    probe = target_ip or "8.8.8.8"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((probe, 9))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+config = Config()

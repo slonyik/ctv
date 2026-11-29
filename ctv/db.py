@@ -1,0 +1,162 @@
+"""Tiny SQLite layer (no ORM). One shared connection guarded by a lock; WAL mode."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+from .config import DEFAULT_SETTINGS, coerce_setting
+
+SCHEMA = [
+    # v1
+    """
+    CREATE TABLE videos (
+        id INTEGER PRIMARY KEY,
+        source TEXT NOT NULL DEFAULT '',
+        source_id TEXT NOT NULL DEFAULT '',
+        url TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        channel TEXT NOT NULL DEFAULT '',
+        channel_url TEXT NOT NULL DEFAULT '',
+        upload_date TEXT NOT NULL DEFAULT '',      -- YYYYMMDD
+        description TEXT NOT NULL DEFAULT '',
+        tags TEXT NOT NULL DEFAULT '[]',
+        duration REAL,
+        width INTEGER, height INTEGER,
+        vcodec TEXT NOT NULL DEFAULT '', acodec TEXT NOT NULL DEFAULT '',
+        fps REAL, bitrate INTEGER,
+        filesize INTEGER,
+        path TEXT NOT NULL DEFAULT '',             -- relative to media dir
+        folder TEXT NOT NULL DEFAULT '',
+        thumb TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'queued',     -- queued|resolving|downloading|finalizing|done|failed|cancelled
+        error TEXT NOT NULL DEFAULT '',
+        submitted_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        last_played_at TEXT,
+        play_count INTEGER NOT NULL DEFAULT 0,
+        resume_position REAL NOT NULL DEFAULT 0,
+        pinned INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX videos_source ON videos(source, source_id);
+    CREATE INDEX videos_created ON videos(created_at);
+    CREATE VIRTUAL TABLE videos_fts USING fts5(title, channel, description, tags, content='videos', content_rowid='id');
+    CREATE TRIGGER videos_ai AFTER INSERT ON videos BEGIN
+        INSERT INTO videos_fts(rowid, title, channel, description, tags) VALUES (new.id, new.title, new.channel, new.description, new.tags);
+    END;
+    CREATE TRIGGER videos_ad AFTER DELETE ON videos BEGIN
+        INSERT INTO videos_fts(videos_fts, rowid, title, channel, description, tags) VALUES ('delete', old.id, old.title, old.channel, old.description, old.tags);
+    END;
+    CREATE TRIGGER videos_au AFTER UPDATE OF title, channel, description, tags ON videos BEGIN
+        INSERT INTO videos_fts(videos_fts, rowid, title, channel, description, tags) VALUES ('delete', old.id, old.title, old.channel, old.description, old.tags);
+        INSERT INTO videos_fts(rowid, title, channel, description, tags) VALUES (new.id, new.title, new.channel, new.description, new.tags);
+    END;
+    CREATE TABLE plays (
+        id INTEGER PRIMARY KEY,
+        video_id INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        tv_id INTEGER,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        position REAL NOT NULL DEFAULT 0
+    );
+    CREATE INDEX plays_video ON plays(video_id);
+    CREATE TABLE tvs (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'dlna',         -- dlna | lg_webos
+        ip TEXT NOT NULL DEFAULT '',
+        mac TEXT NOT NULL DEFAULT '',
+        udn TEXT NOT NULL DEFAULT '',
+        dlna_location TEXT NOT NULL DEFAULT '',
+        webos_client_key TEXT NOT NULL DEFAULT '',
+        max_height INTEGER NOT NULL DEFAULT 1080,
+        stream_mode TEXT NOT NULL DEFAULT 'stream', -- stream | wait (play only after download)
+        is_default INTEGER NOT NULL DEFAULT 0,
+        last_seen TEXT
+    );
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE folders (name TEXT PRIMARY KEY);
+    """,
+]
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class DB:
+    def __init__(self, path: Path | str):
+        self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self.conn.row_factory = sqlite3.Row
+        self.lock = threading.RLock()
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self._migrate()
+
+    def _migrate(self) -> None:
+        ver = self.conn.execute("PRAGMA user_version").fetchone()[0]
+        for i, script in enumerate(SCHEMA[ver:], start=ver + 1):
+            with self.lock:
+                self.conn.executescript("BEGIN;" + script + f"PRAGMA user_version={i}; COMMIT;")
+
+    # -- generic helpers -------------------------------------------------
+    def all(self, sql: str, args: Iterable[Any] = ()) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.conn.execute(sql, tuple(args)).fetchall()]
+
+    def one(self, sql: str, args: Iterable[Any] = ()) -> dict | None:
+        with self.lock:
+            r = self.conn.execute(sql, tuple(args)).fetchone()
+            return dict(r) if r else None
+
+    def run(self, sql: str, args: Iterable[Any] = ()) -> int:
+        """Execute; returns lastrowid (INSERT) or rowcount."""
+        with self.lock:
+            cur = self.conn.execute(sql, tuple(args))
+            return cur.lastrowid if sql.lstrip().upper().startswith("INSERT") else cur.rowcount
+
+    def insert(self, table: str, row: dict) -> int:
+        cols = ", ".join(row)
+        qs = ", ".join("?" for _ in row)
+        return self.run(f"INSERT INTO {table} ({cols}) VALUES ({qs})", row.values())
+
+    def update(self, table: str, id_: int, fields: dict) -> None:
+        if not fields:
+            return
+        sets = ", ".join(f"{k}=?" for k in fields)
+        self.run(f"UPDATE {table} SET {sets} WHERE id=?", [*fields.values(), id_])
+
+    # -- videos ------------------------------------------------------------
+    def video(self, vid: int) -> dict | None:
+        return decode_video(self.one("SELECT * FROM videos WHERE id=?", [vid]))
+
+    # -- settings ------------------------------------------------------------
+    def settings(self) -> dict:
+        out = dict(DEFAULT_SETTINGS)
+        for r in self.all("SELECT key, value FROM settings"):
+            if r["key"] in out:
+                out[r["key"]] = json.loads(r["value"])
+        return out
+
+    def set_settings(self, values: dict) -> dict:
+        for k, v in values.items():
+            if k not in DEFAULT_SETTINGS:
+                raise KeyError(k)
+            v = coerce_setting(k, v)
+            self.run("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                     [k, json.dumps(v)])
+        return self.settings()
+
+
+def decode_video(row: dict | None) -> dict | None:
+    if row is None:
+        return None
+    try:
+        row["tags"] = json.loads(row.get("tags") or "[]")
+    except ValueError:
+        row["tags"] = []
+    row["pinned"] = bool(row.get("pinned"))
+    return row

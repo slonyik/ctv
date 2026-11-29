@@ -1,0 +1,96 @@
+"""LG webOS TV: playback over DLNA (most robust for arbitrary files) + webOS extras.
+
+Extras via the webOS second-screen API (aiowebostv): pairing, toast notifications,
+volume, power-on, model/resolution detection. Wake-on-LAN for a fully-off TV.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+
+from aiowebostv import WebOsClient
+from wakeonlan import send_magic_packet
+
+from .base import TargetError
+from .dlna import DlnaTarget
+
+log = logging.getLogger(__name__)
+
+# Model-name hints for UHD panels (OLED, NanoCell, QNED, UHD "UN/UP/UQ/UR/US/UT" series).
+_UHD_MODEL = re.compile(r"(OLED|NANO|QNED|^\d{2}(UN|UP|UQ|UR|US|UT|UM|UK|UJ|SM|SK|NANO))", re.I)
+
+
+class LgWebOsTarget(DlnaTarget):
+    capabilities = frozenset({"pause", "seek", "volume", "wake", "notify", "pair"})
+
+    def __init__(self, tv: dict, on_location_change=None, on_paired=None):
+        super().__init__(tv, on_location_change)
+        self._client: WebOsClient | None = None
+        self._on_paired = on_paired
+
+    async def _webos(self, allow_pairing: bool = False) -> WebOsClient:
+        if self._client and self._client.is_connected():
+            return self._client
+        key = self.tv.get("webos_client_key") or None
+        if not key and not allow_pairing:
+            raise TargetError("TV not paired yet (TVs page → Pair)")
+        client = WebOsClient(self.tv["ip"], key)
+        try:
+            await asyncio.wait_for(client.connect(), 60 if allow_pairing else 5)
+        except Exception as e:  # aiowebostv raises a variety of websocket/OS errors
+            raise TargetError(f"webOS connection to {self.tv['ip']} failed: {e}") from None
+        if client.client_key and client.client_key != key:
+            self.tv["webos_client_key"] = client.client_key
+            if self._on_paired:
+                self._on_paired(self.tv["id"], client.client_key)
+        self._client = client
+        return client
+
+    async def pair(self) -> dict:
+        """Connect without a key: the TV shows an 'Allow?' prompt (accept it within 60 s)."""
+        client = await self._webos(allow_pairing=True)
+        info = {}
+        try:
+            info = await client.get_system_info()
+        except Exception:
+            pass
+        return {"paired": bool(client.client_key), "model": info.get("modelName", "")}
+
+    async def wake(self) -> None:
+        if self.tv.get("mac"):
+            send_magic_packet(self.tv["mac"])
+        try:  # TV in "quick start" standby: webOS can turn the screen on
+            await (await self._webos()).power_on()
+        except Exception:
+            if not self.tv.get("mac"):
+                raise TargetError("No MAC address known for wake-on-LAN (re-discover while the TV is on)")
+
+    async def notify(self, message: str) -> None:
+        try:
+            await (await self._webos()).send_message(message)
+        except Exception as e:
+            log.debug("webOS notify failed: %s", e)
+
+    async def set_volume(self, level: int) -> None:
+        try:
+            await (await self._webos()).set_volume(max(0, min(100, level)))
+        except TargetError:
+            await super().set_volume(level)
+
+    async def detect_max_height(self) -> int | None:
+        try:
+            info = await (await self._webos()).get_system_info()
+        except Exception:
+            return None
+        if info.get("UHD") or _UHD_MODEL.search(info.get("modelName", "")):
+            return 2160
+        return 1080
+
+    async def close(self) -> None:
+        if self._client:
+            try:
+                await self._client.disconnect()
+            except Exception:
+                pass
+            self._client = None

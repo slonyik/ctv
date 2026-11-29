@@ -1,0 +1,126 @@
+"""Generic DLNA/UPnP MediaRenderer target (LG, Samsung, Sony, Kodi, gmediarender, ...)."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import timedelta
+
+from async_upnp_client.aiohttp import AiohttpRequester
+from async_upnp_client.client_factory import UpnpFactory
+from async_upnp_client.exceptions import UpnpError
+from async_upnp_client.profiles.dlna import DmrDevice, TransportState
+
+from . import discovery
+from .base import PAUSED, PLAYING, STOPPED, TRANSITIONING, UNKNOWN, PlayRequest, Target, TargetError
+
+log = logging.getLogger(__name__)
+
+# DLNA.ORG_OP: 01 = byte-range seek supported, 00 = none (growing stream).
+# FLAGS: streaming transfer mode + background transfer + DLNA 1.5.
+_FLAGS = "DLNA.ORG_FLAGS=01700000000000000000000000000000"
+FEATURES_SEEKABLE = f"DLNA.ORG_OP=01;DLNA.ORG_CI=0;{_FLAGS}"
+FEATURES_STREAM = f"DLNA.ORG_OP=00;DLNA.ORG_CI=0;{_FLAGS}"
+
+_STATE = {
+    TransportState.PLAYING: PLAYING,
+    TransportState.PAUSED_PLAYBACK: PAUSED,
+    TransportState.PAUSED_RECORDING: PAUSED,
+    TransportState.STOPPED: STOPPED,
+    TransportState.NO_MEDIA_PRESENT: STOPPED,
+    TransportState.TRANSITIONING: TRANSITIONING,
+}
+
+
+class DlnaTarget(Target):
+    capabilities = frozenset({"pause", "seek", "volume"})
+
+    def __init__(self, tv: dict, on_location_change=None):
+        super().__init__(tv)
+        self._dmr: DmrDevice | None = None
+        self._lock = asyncio.Lock()
+        self._on_location_change = on_location_change
+
+    async def _device(self, refresh: bool = False) -> DmrDevice:
+        async with self._lock:
+            if self._dmr is not None and not refresh:
+                return self._dmr
+            location = self.tv.get("dlna_location")
+            if refresh or not location:
+                # TVs (LG especially) change their DLNA port after a restart: look it up again.
+                found = await discovery.locate(self.tv)
+                if not found:
+                    raise TargetError(f"TV '{self.tv['name']}' not found on the network as a DLNA renderer "
+                                      "(is it on? On LG enable 'LG Connect Apps' / DLNA).")
+                location = found["dlna_location"]
+                if location != self.tv.get("dlna_location"):
+                    self.tv["dlna_location"] = location
+                    if self._on_location_change:
+                        self._on_location_change(self.tv["id"], found)
+            try:
+                factory = UpnpFactory(AiohttpRequester(timeout=8), non_strict=True)
+                device = await factory.async_create_device(location)
+            except (UpnpError, OSError, asyncio.TimeoutError) as e:
+                self._dmr = None
+                raise TargetError(f"Cannot reach TV '{self.tv['name']}': {e}") from None
+            self._dmr = DmrDevice(device, None)
+            return self._dmr
+
+    async def _call(self, fn):
+        """Run fn(dmr); on connection failure re-discover the renderer once and retry."""
+        try:
+            return await fn(await self._device())
+        except (UpnpError, OSError, asyncio.TimeoutError, TargetError) as e:
+            log.info("DLNA call failed (%s); re-discovering %s", e, self.tv.get("name"))
+            try:
+                return await fn(await self._device(refresh=True))
+            except (UpnpError, OSError, asyncio.TimeoutError) as e2:
+                raise TargetError(f"TV '{self.tv['name']}': {e2}") from None
+
+    async def play(self, req: PlayRequest) -> None:
+        async def go(dmr: DmrDevice):
+            await dmr.async_update(do_ping=False)
+            if dmr.transport_state in (TransportState.PLAYING, TransportState.PAUSED_PLAYBACK, TransportState.TRANSITIONING):
+                try:
+                    await dmr.async_stop()
+                except UpnpError:
+                    pass
+            meta = await dmr.construct_play_media_metadata(
+                req.url, req.title,
+                override_mime_type=req.mime,
+                override_upnp_class="object.item.videoItem",
+                override_dlna_features=FEATURES_SEEKABLE if req.seekable else FEATURES_STREAM,
+            )
+            await dmr.async_set_transport_uri(req.url, req.title, meta)
+            try:
+                await dmr.async_wait_for_can_play(10)
+            except asyncio.TimeoutError:
+                pass
+            await dmr.async_play()
+        await self._call(go)
+
+    async def pause(self) -> None:
+        await self._call(lambda d: d.async_pause())
+
+    async def resume(self) -> None:
+        await self._call(lambda d: d.async_play())
+
+    async def stop(self) -> None:
+        await self._call(lambda d: d.async_stop())
+
+    async def seek(self, seconds: float) -> None:
+        await self._call(lambda d: d.async_seek_rel_time(timedelta(seconds=max(0, int(seconds)))))
+
+    async def set_volume(self, level: int) -> None:
+        await self._call(lambda d: d.async_set_volume_level(max(0, min(100, level)) / 100))
+
+    async def status(self) -> dict:
+        async def get(dmr: DmrDevice):
+            await dmr.async_update(do_ping=False)
+            return {
+                "state": _STATE.get(dmr.transport_state, UNKNOWN),
+                "position": dmr.media_position,
+                "duration": dmr.media_duration,
+                "volume": round(dmr.volume_level * 100) if dmr.volume_level is not None else None,
+                "uri": dmr.current_track_uri or dmr.av_transport_uri,
+            }
+        return await self._call(get)

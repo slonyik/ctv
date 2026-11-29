@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
+from .. import system
 from ..sources import SourceError
 from .deps import client_name, svc
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
 
 
 class SubmitBody(BaseModel):
@@ -151,6 +154,34 @@ async def events(request: Request):
             bus.unsubscribe(q)
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/system")
+async def system_info(request: Request):
+    s = svc(request)
+    playing = [sess.tv_id for sess in s.player.sessions.values()
+               if sess.current is not None and sess.status.get("state") in ("PLAYING", "PAUSED", "TRANSITIONING")]
+    return {**system.info(), "active_downloads": len(s.jobs.active()), "playing_tvs": len(playing),
+            "scan_running": s.scanner.status()["running"], "confirm_word": system.CONFIRM_WORD}
+
+
+class RestartBody(BaseModel):
+    confirm: str
+    update_ytdlp: bool = False
+
+
+@router.post("/system/restart")
+async def restart(request: Request, body: RestartBody):
+    """Full restart of the CTV process. Cancels downloads and can interrupt playback."""
+    if body.confirm.strip() != system.CONFIRM_WORD:
+        raise HTTPException(400, f'Type {system.CONFIRM_WORD} to confirm')
+    s = svc(request)
+    log.warning("FULL RESTART requested by %s (update_ytdlp=%s)", client_name(request), body.update_ytdlp)
+    s.bus.publish("toast", {"level": "error", "message": f"CTV is restarting (requested by {client_name(request)})…"})
+    s.bus.publish("restarting", {})
+    # respond first, then shut down
+    asyncio.get_running_loop().call_later(0.5, system.control.request, body.update_ytdlp)
+    return {"restarting": True, "mode": system.runtime_mode(), "boot_id": system.BOOT_ID}
 
 
 @router.get("/stats")

@@ -92,7 +92,7 @@ function showTab(name) {
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + name));
   if (name === "tvs") loadTvs(true);
-  if (name === "settings") loadSettings();
+  if (name === "settings") { loadSettings(); loadSystem(); }
   if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -644,6 +644,63 @@ $("#scan-now").addEventListener("click", async () => {
   } catch (err) { toast(err.message, "error"); }
 });
 
+// ---------- full restart (danger zone) ----------
+const MODE_TEXT = {
+  docker: "Running in <b>Docker</b>: the CTV process restarts inside the container (the container itself keeps running). If CTV fails to come back, Docker's restart policy restarts the container; check with <code>docker compose logs ctv</code>.",
+  systemd: "Running as a <b>systemd service</b>: the service process restarts in place. If CTV fails to come back, systemd restarts it; check with <code>journalctl -u ctv</code>.",
+  manual: "Running <b>manually</b> (no Docker/systemd): the process restarts in the same terminal. If it fails to come back, nothing restarts it; start it again by hand.",
+};
+const fmtUptime = (s) => (s >= 86400 ? `${Math.floor(s / 86400)} d ` : "") + fmt.dur(s % 86400);
+async function loadSystem() {
+  try {
+    const i = await api("/api/system");
+    $("#sys-info").textContent = `CTV ${i.ctv_version} · yt-dlp ${i.ytdlp_version} · Python ${i.python} · up ${fmtUptime(i.uptime_seconds)} · PID ${i.pid}`;
+    $("#restart-mode").innerHTML = MODE_TEXT[i.mode] || "";
+    return i;
+  } catch (err) { $("#sys-info").textContent = "System info unavailable: " + err.message; return null; }
+}
+$("#restart-open").addEventListener("click", async () => {
+  const i = await loadSystem();
+  if (!i) return;
+  const items = [
+    i.active_downloads ? `<li><b>Cancel ${i.active_downloads} download(s) in progress</b> (they can be retried afterwards)</li>` : "<li>No downloads in progress</li>",
+    i.playing_tvs ? `<li><b>Possibly interrupt playback on ${i.playing_tvs} TV(s)</b></li>` : "<li>Nothing is playing</li>",
+    i.scan_running ? "<li>Stop the running folder scan (it resumes after restart)</li>" : "",
+    "<li>Disconnect everyone using the web UI for a few seconds</li>",
+  ];
+  $("#restart-impact").innerHTML = items.join("");
+  $("#restart-word").textContent = i.confirm_word;
+  $("#restart-confirm").value = "";
+  $("#restart-go").disabled = true;
+  const dlg = $("#restart-dialog");
+  dlg.showModal();
+  $("#restart-confirm").focus();
+  dlg.addEventListener("close", () => { if (dlg.returnValue === "ok") doRestart(i); }, { once: true });
+});
+$("#restart-confirm").addEventListener("input", (e) => { $("#restart-go").disabled = e.target.value.trim() !== $("#restart-word").textContent; });
+async function doRestart(before) {
+  try {
+    await api("/api/system/restart", { method: "POST", body: { confirm: $("#restart-confirm").value, update_ytdlp: $("#restart-ytdlp").checked } });
+  } catch (err) { toast("Restart refused: " + err.message, "error"); return; }
+  showRestartOverlay(before.boot_id);
+}
+function showRestartOverlay(oldBoot) {
+  if (!$("#restart-overlay").hidden) return;   // already waiting (event and POST response can race)
+  $("#restart-overlay").hidden = false;
+  const t0 = Date.now();
+  const poll = async () => {
+    const secs = Math.round((Date.now() - t0) / 1000);
+    try {
+      const r = await fetch("/api/system", { cache: "no-store" });
+      if (r.ok && (await r.json()).boot_id !== oldBoot) { $("#restart-msg").textContent = "Back up — reloading…"; setTimeout(() => location.reload(), 500); return; }
+    } catch {}
+    $("#restart-msg").textContent = secs < 90 ? `Waiting for the server… ${secs}s` :
+      `Still not back after ${secs}s. Check the logs (docker compose logs ctv / journalctl -u ctv). This page keeps trying.`;
+    setTimeout(poll, 1500);
+  };
+  setTimeout(poll, 1500);
+}
+
 // ---------- help ----------
 function initHelp() {
   const o = location.origin;
@@ -669,6 +726,7 @@ function connectEvents() {
     else if (m.type === "player") onPlayer(m);
     else if (m.type === "toast") toast(m.message, m.level || "info");
     else if (m.type === "scan") onScan(m);
+    else if (m.type === "restarting" && $("#restart-overlay").hidden) api("/api/system").then((i) => showRestartOverlay(i.boot_id)).catch(() => showRestartOverlay(null));
     else if (m.type === "video_updated" || m.type === "video_removed") { if (m.video_id == null) state.videoCache.clear(); else state.videoCache.delete(m.video_id); scheduleReload(); loadFacetsSoon(); }
   };
 }

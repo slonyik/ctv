@@ -74,9 +74,15 @@ app = create_app()
 
 def run() -> None:
     import uvicorn
+    from . import system
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     # TVs keep media connections open for the whole film: don't wait for them on shutdown.
-    uvicorn.run(app, host=config.host, port=config.port, log_level="info", timeout_graceful_shutdown=3)
+    server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, log_level="info",
+                                           timeout_graceful_shutdown=3))
+    system.control.server = server
+    server.run()
+    if system.control.requested is not None:   # "full restart" from the UI
+        system.perform_restart(system.control.requested["update_ytdlp"])
 
 
 if __name__ == "__main__":

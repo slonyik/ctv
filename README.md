@@ -108,6 +108,14 @@ Environment variables (set in `/etc/systemd/system/ctv.service`):
 * **New video source**: implement the `Source` protocol in `ctv/sources/base.py` and add it to
   `ctv/sources/__init__.py:SOURCES`. yt-dlp already handles most sites.
 
+## Full restart
+*Settings → Danger zone → Full restart…* restarts the whole CTV server. It cancels downloads in progress (retry them
+afterwards), may interrupt playback, and requires typing `RESTART`. Optionally it updates yt-dlp first.
+It works the same everywhere: CTV shuts down gracefully and then replaces its own process (same PID). The Docker
+container and the systemd service therefore stay up, and a manual run restarts in its terminal. If the new process fails to
+start, Docker's restart policy or systemd's `Restart=on-failure` brings it back (a manual run stays stopped).
+Same via API: `curl -X POST -H 'content-type: application/json' -d '{"confirm":"RESTART"}' http://server:8000/api/system/restart`.
+
 ## Troubleshooting
 * *Video won't play / "Download failed"*: yt-dlp is probably outdated. Run `sudo systemctl start ctv-ytdlp-update`.
 * *TV not found*: the TV must be on, on the same subnet (SSDP multicast), with DLNA enabled. Otherwise add it by IP.

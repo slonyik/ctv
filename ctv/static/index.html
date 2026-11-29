@@ -174,6 +174,20 @@
       <div id="scan-roots" class="muted"></div>
       <div class="row"><button class="primary" type="submit">Save</button><span id="settings-saved" class="muted" hidden>Saved ✓</span></div>
     </form>
+
+    <div class="panel danger-zone">
+      <h2>⚠ Danger zone</h2>
+      <p id="sys-info" class="muted"></p>
+      <div class="danger-row">
+        <div>
+          <b>Full restart of CTV</b>
+          <p class="muted">Stops and restarts the whole CTV server. <b>Downloads in progress are cancelled</b> (retry them afterwards),
+            <b>playback on the TV may stop</b>, and the server is unreachable for a few seconds. Use it when something is stuck.</p>
+          <p id="restart-mode" class="muted"></p>
+        </div>
+        <button id="restart-open" class="danger-btn">Full restart…</button>
+      </div>
+    </div>
   </section>
 
   <!-- HELP -->
@@ -228,6 +242,20 @@
 </footer>
 
 <div id="toasts" class="toasts"></div>
+<dialog id="restart-dialog" class="danger-dialog">
+  <form method="dialog">
+    <h3>⚠ Full restart of CTV</h3>
+    <p>This will immediately:</p>
+    <ul id="restart-impact"></ul>
+    <label class="check"><input id="restart-ytdlp" type="checkbox" checked> Also update yt-dlp before starting again (recommended, adds ~10–30 s)</label>
+    <label class="block"><span>Type <b id="restart-word">RESTART</b> to confirm</span>
+      <input id="restart-confirm" autocomplete="off" spellcheck="false"></label>
+    <menu><button value="cancel" class="primary">Cancel</button><button id="restart-go" value="ok" class="danger-btn" disabled>Restart now</button></menu>
+  </form>
+</dialog>
+<div id="restart-overlay" class="overlay" hidden>
+  <div><div class="spinner"></div><h2>CTV is restarting…</h2><p id="restart-msg" class="muted">The page reloads automatically when the server is back.</p></div>
+</div>
 <dialog id="move-dialog">
   <form method="dialog">
     <h3>Move to folder</h3>

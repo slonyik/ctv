@@ -175,6 +175,36 @@
       <div class="row"><button class="primary" type="submit">Save</button><span id="settings-saved" class="muted" hidden>Saved ✓</span></div>
     </form>
 
+    <div class="panel" id="updates-panel">
+      <h2>Updates</h2>
+      <div id="upd-restart" class="upd-banner" hidden>
+        <span id="upd-restart-text">New versions are installed and self-tested. Restart CTV to start using them.</span>
+        <button id="upd-restart-btn" class="danger-btn">Restart now…</button>
+      </div>
+      <label>Automatic updates
+        <select id="upd-policy">
+          <option value="auto_ytdlp">Check daily · install yt-dlp automatically · restart when idle</option>
+          <option value="notify">Check daily · I install updates myself</option>
+          <option value="manual">Only when I press "Check for updates"</option>
+        </select>
+      </label>
+      <div class="row upd-actions">
+        <button id="upd-check">Check for updates</button>
+        <button id="upd-all" class="primary" disabled>Update all</button>
+        <button id="upd-undo" disabled title="Reinstall the versions from before the last update">Undo last update</button>
+        <span id="upd-status" class="muted"></span>
+      </div>
+      <table class="upd-table">
+        <thead><tr><th>Component</th><th>Installed</th><th>Available</th><th></th></tr></thead>
+        <tbody id="upd-rows"></tbody>
+      </table>
+      <p class="muted small">Every update is fail-safe. CTV saves the current versions, installs the update, then checks it works:
+        yt-dlp must still read a test video, and a temporary copy of CTV must start. If either fails, it rolls back automatically.
+        If CTV can't start after a restart, the previous versions come back automatically too.</p>
+      <details id="upd-log-box"><summary>Update log</summary><pre id="upd-log"></pre></details>
+      <details><summary>History</summary><div id="upd-history" class="upd-history"></div></details>
+    </div>
+
     <div class="panel danger-zone">
       <h2>⚠ Danger zone</h2>
       <p id="sys-info" class="muted"></p>
@@ -247,7 +277,6 @@
     <h3>⚠ Full restart of CTV</h3>
     <p>This will immediately:</p>
     <ul id="restart-impact"></ul>
-    <label class="check"><input id="restart-ytdlp" type="checkbox" checked> Also update yt-dlp before starting again (recommended, adds ~10–30 s)</label>
     <label class="block"><span>Type <b id="restart-word">RESTART</b> to confirm</span>
       <input id="restart-confirm" autocomplete="off" spellcheck="false"></label>
     <menu><button value="cancel" class="primary">Cancel</button><button id="restart-go" value="ok" class="danger-btn" disabled>Restart now</button></menu>

@@ -108,6 +108,8 @@ async def get_settings(request: Request):
 @router.put("/settings")
 async def put_settings(request: Request, values: dict):
     s = svc(request)
+    if values.get("update_policy") not in (None, "manual", "notify", "auto_ytdlp"):
+        raise HTTPException(400, "update_policy must be manual, notify or auto_ytdlp")
     try:
         values = {k: v for k, v in values.items() if not k.startswith("_")}
         out = s.db.set_settings(values)
@@ -167,7 +169,6 @@ async def system_info(request: Request):
 
 class RestartBody(BaseModel):
     confirm: str
-    update_ytdlp: bool = False
 
 
 @router.post("/system/restart")
@@ -176,11 +177,11 @@ async def restart(request: Request, body: RestartBody):
     if body.confirm.strip() != system.CONFIRM_WORD:
         raise HTTPException(400, f'Type {system.CONFIRM_WORD} to confirm')
     s = svc(request)
-    log.warning("FULL RESTART requested by %s (update_ytdlp=%s)", client_name(request), body.update_ytdlp)
+    log.warning("FULL RESTART requested by %s", client_name(request))
     s.bus.publish("toast", {"level": "error", "message": f"CTV is restarting (requested by {client_name(request)})…"})
     s.bus.publish("restarting", {})
     # respond first, then shut down
-    asyncio.get_running_loop().call_later(0.5, system.control.request, body.update_ytdlp)
+    asyncio.get_running_loop().call_later(0.5, system.control.request)
     return {"restarting": True, "mode": system.runtime_mode(), "boot_id": system.BOOT_ID}
 
 

@@ -10,11 +10,13 @@ command -v ffmpeg >/dev/null || sudo apt-get install -y ffmpeg
 .venv/bin/pip install --quiet --upgrade pip
 .venv/bin/pip install --quiet --upgrade -e . yt-dlp
 
-for f in ctv.service ctv-ytdlp-update.service ctv-ytdlp-update.timer; do
-  sed -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@USER@|$USER_NAME|g" "deploy/$f" | sudo tee "/etc/systemd/system/$f" >/dev/null
-done
+# Older versions updated yt-dlp blindly with a timer; CTV now does it itself, self-tested (Settings → Updates).
+if [ -f /etc/systemd/system/ctv-ytdlp-update.timer ]; then
+  sudo systemctl disable --now ctv-ytdlp-update.timer || true
+  sudo rm -f /etc/systemd/system/ctv-ytdlp-update.timer /etc/systemd/system/ctv-ytdlp-update.service
+fi
+sed -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@USER@|$USER_NAME|g" deploy/ctv.service | sudo tee /etc/systemd/system/ctv.service >/dev/null
 sudo systemctl daemon-reload
-sudo systemctl enable --now ctv-ytdlp-update.timer
 sudo systemctl enable ctv.service
 sudo systemctl restart ctv.service
 

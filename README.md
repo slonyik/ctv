@@ -15,7 +15,7 @@ duplicate downloads: see **[docs/FAQ.md](docs/FAQ.md)**.
 
 ```sh
 git clone … ctv && cd ctv
-./deploy/install.sh          # venv, deps, systemd service + daily yt-dlp update timer
+./deploy/install.sh          # venv, deps, systemd service
 ```
 Open `http://<server-ip>:8000`, go to **TVs → Search the network** (or **Add by IP**), and paste a link.
 
@@ -28,8 +28,8 @@ docker compose up -d --build     # http://<server-ip>:8000 · logs: docker compo
 * Uses **host networking**, which is required: TV discovery uses SSDP multicast, and the TV must reach the server's LAN IP.
 * The library lives in `./data` (bind mount). It must be writable by UID 1000; build with
   `--build-arg UID=$(id -u) --build-arg GID=$(id -g)` to match a different host user.
-* yt-dlp is upgraded on every container start (`CTV_YTDLP_AUTOUPDATE=1`). To stay current, restart nightly, e.g. with a host cron job:
-  `0 4 * * * docker restart ctv`.
+* yt-dlp and the other components are updated by CTV itself (see [Updates](#updates)). Updates live in the container
+  until it is recreated (`docker compose up --build`); after that CTV updates again from the image's versions.
 * Use either Docker or the systemd service (`deploy/install.sh`), not both: they share port 8000.
   To switch from systemd to Docker: `sudo systemctl disable --now ctv.service ctv-ytdlp-update.timer`.
 
@@ -113,14 +113,44 @@ Environment variables (set in `/etc/systemd/system/ctv.service`):
 
 ## Full restart
 *Settings → Danger zone → Full restart…* restarts the whole CTV server. It cancels downloads in progress (retry them
-afterwards), may interrupt playback, and requires typing `RESTART`. Optionally it updates yt-dlp first.
+afterwards), may interrupt playback, and requires typing `RESTART`.
 It works the same everywhere: CTV shuts down gracefully and then replaces its own process (same PID). The Docker
 container and the systemd service therefore stay up, and a manual run restarts in its terminal. If the new process fails to
 start, Docker's restart policy or systemd's `Restart=on-failure` brings it back (a manual run stays stopped).
 Same via API: `curl -X POST -H 'content-type: application/json' -d '{"confirm":"RESTART"}' http://server:8000/api/system/restart`.
 
+## Updates
+*Settings → Updates* shows the version of every component: yt-dlp, the Python libraries, ffmpeg, Python and CTV.
+**Check for updates** asks pip what it would install, respecting compatibility. **Update** or **Update all**
+installs the updates, and **Undo last update** puts the previous versions back.
+
+Every update is **fail-safe**:
+1. CTV records the exact installed versions (`pip freeze`).
+2. For yt-dlp, it first tests whether the *current* version can read a short public video (the baseline).
+3. It installs the update.
+4. It self-tests the new versions in separate processes: yt-dlp starts, yt-dlp still reads the test video (this
+   counts only if the baseline passed), and a temporary copy of CTV starts on a spare port and answers.
+5. If anything fails, it reinstalls the recorded versions automatically.
+6. On success, CTV asks for a restart. After the restart, `ctv.boot` keeps watching: if CTV can't import or start
+   (or crashes 3 times), it reinstalls the previous versions and starts again. Once CTV has run healthily for 20 s,
+   the update counts as verified.
+
+Versions that had to be rolled back are never installed again automatically.
+
+**Automatic updates** (setting):
+
+| Policy | Behaviour |
+|---|---|
+| Check daily · install yt-dlp automatically (default) | yt-dlp is updated, self-tested and loaded with a restart once nothing is playing or downloading. Other components are only shown. |
+| Check daily · I install updates myself | Only shows what is available, with a ● badge on the Settings tab |
+| Manual | Checks only when you press the button |
+
+ffmpeg, Python and CTV itself are updated outside CTV: rebuild the Docker image (`docker compose build --pull`) or use
+the OS (`apt upgrade`, `git pull`). API: `GET /api/updates`, `POST /api/updates/check`, `POST /api/updates/install`,
+`POST /api/updates/undo`.
+
 ## Troubleshooting
-* *Video won't play / "Download failed"*: yt-dlp is probably outdated. Run `sudo systemctl start ctv-ytdlp-update`.
+* *Video won't play / "Download failed"*: yt-dlp is probably outdated. Go to *Settings → Updates → Check for updates*.
 * *TV not found*: the TV must be on, on the same subnet (SSDP multicast), with DLNA enabled. Otherwise add it by IP.
 * *TV found but playback fails after a TV restart*: the server re-discovers the TV's DLNA port automatically. Use *Check* on the TVs page.
 * Logs: `journalctl -u ctv -f`.

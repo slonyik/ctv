@@ -92,7 +92,7 @@ function showTab(name) {
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + name));
   if (name === "tvs") loadTvs(true);
-  if (name === "settings") { loadSettings(); loadSystem(); }
+  if (name === "settings") { loadSettings(); loadSystem(); loadUpdates(); }
   if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -680,7 +680,7 @@ $("#restart-open").addEventListener("click", async () => {
 $("#restart-confirm").addEventListener("input", (e) => { $("#restart-go").disabled = e.target.value.trim() !== $("#restart-word").textContent; });
 async function doRestart(before) {
   try {
-    await api("/api/system/restart", { method: "POST", body: { confirm: $("#restart-confirm").value, update_ytdlp: $("#restart-ytdlp").checked } });
+    await api("/api/system/restart", { method: "POST", body: { confirm: $("#restart-confirm").value } });
   } catch (err) { toast("Restart refused: " + err.message, "error"); return; }
   showRestartOverlay(before.boot_id);
 }
@@ -700,6 +700,73 @@ function showRestartOverlay(oldBoot) {
   };
   setTimeout(poll, 1500);
 }
+
+// ---------- updates ----------
+let updState = null;
+async function loadUpdates() {
+  try { renderUpdates(await api("/api/updates")); } catch (err) { $("#upd-status").textContent = "Unavailable: " + err.message; }
+}
+function renderUpdates(st) {
+  updState = { ...(updState || {}), ...st };
+  st = updState;
+  const busy = st.busy;
+  const comps = st.components || [];
+  const avail = comps.filter((c) => c.update_available);
+  $("#upd-policy").value = st.policy;
+  $("#upd-check").disabled = !!busy;
+  $("#upd-all").disabled = !!busy || !avail.length;
+  $("#upd-all").textContent = avail.length ? `Update all (${avail.length})` : "Update all";
+  $("#upd-undo").disabled = !!busy || !st.can_undo;
+  $("#upd-status").innerHTML = busy ? `<b>${{ check: "Checking for updates…", update: "Updating — see log below…", rollback: "Rolling back…" }[busy]}</b>`
+    : (st.check_error ? `<span class="res-bad">Check failed: ${esc(st.check_error)}</span>` : "") +
+      (st.last_check ? ` Last checked ${fmt.ago(st.last_check)}.` : " Never checked.") +
+      (st.pending_verification ? " Waiting to confirm the last update works after a restart." : "");
+  if (busy) $("#upd-log-box").open = true;
+  const rn = st.restart_needed;
+  $("#upd-restart").hidden = !rn;
+  if (rn) $("#upd-restart-text").textContent = rn.reason === "rollback"
+    ? "The previous versions are reinstalled. Restart CTV to use them."
+    : `New versions are installed and self-tested. Restart CTV to start using them${rn.auto && st.policy === "auto_ytdlp" ? " (happens automatically when nothing is playing or downloading)" : ""}.`;
+  $("#upd-rows").innerHTML = comps.map((c) => `<tr>
+      <td><b>${esc(c.name)}</b>${c.critical ? ' <span class="pill">important</span>' : ""}<div class="desc">${esc(c.description)}</div></td>
+      <td>${esc(c.installed || "–")}</td>
+      <td>${!c.updatable ? `<span class="desc">${esc(c.hint || "")}</span>` : c.update_available ? `<span class="new">${esc(c.latest)}</span>${c.blocked ? '<div class="desc res-warn">rolled back before: not installed automatically</div>' : ""}` : c.latest ? "up to date" : "–"}</td>
+      <td>${c.updatable && c.update_available ? `<button data-upd="${esc(c.name)}" ${busy ? "disabled" : ""}>Update</button>` : ""}</td></tr>`).join("");
+  const resCls = { ok: "res-ok", rolled_back: "res-warn", failed: "res-bad" };
+  $("#upd-history").innerHTML = (st.history || []).map((h) => {
+    const pk = Object.entries(h.packages || {}).map(([n, [a, b]]) => `${esc(n)} ${esc(a || "?")}${b && b !== a ? " → " + esc(b) : ""}`).join(", ");
+    return `<div>${fmt.datetime(h.time)} · ${esc(h.action)}${h.auto ? " (automatic)" : ""} · <span class="${resCls[h.result] || ""}">${esc(h.result)}</span> · ${pk}<div class="muted">${esc(h.detail || "")}</div></div>`;
+  }).join("") || '<p class="muted">No updates yet.</p>';
+  if (st.log) $("#upd-log").textContent = st.log.join("\n");
+  const tab = $('.tabs [data-tab="settings"]');
+  tab.innerHTML = "Settings" + (avail.length || rn ? ' <span class="pill" title="Updates">●</span>' : "");
+}
+$("#upd-policy").addEventListener("change", async (e) => {
+  try { await api("/api/settings", { method: "PUT", body: { update_policy: e.target.value } }); toast("Saved", "ok", 1500); loadUpdates(); }
+  catch (err) { toast(err.message, "error"); }
+});
+$("#upd-check").addEventListener("click", async () => {
+  try { renderUpdates(await api("/api/updates/check", { method: "POST" })); } catch (err) { toast(err.message, "error"); }
+});
+async function startUpdate(packages) {
+  const names = packages ? packages.join(", ") : "all components with an update";
+  if (!confirm(`Update ${names}?\n\nCTV checks the new versions work, and rolls back automatically if they don't. Takes a few minutes. Playback and downloads continue; a restart is needed afterwards.`)) return;
+  try { await api("/api/updates/install", { method: "POST", body: { packages } }); $("#upd-log").textContent = ""; $("#upd-log-box").open = true; }
+  catch (err) { toast(err.message, "error"); }
+}
+$("#upd-all").addEventListener("click", () => startUpdate(null));
+$("#upd-rows").addEventListener("click", (e) => { const b = e.target.closest("[data-upd]"); if (b) startUpdate([b.dataset.upd]); });
+$("#upd-undo").addEventListener("click", async () => {
+  if (!confirm("Reinstall the versions from before the last update? A restart is needed afterwards.")) return;
+  try { await api("/api/updates/undo", { method: "POST" }); $("#upd-log-box").open = true; } catch (err) { toast(err.message, "error"); }
+});
+$("#upd-restart-btn").addEventListener("click", async () => {
+  const i = await loadSystem(); if (!i) return;
+  const impact = [i.active_downloads ? `• ${i.active_downloads} download(s) in progress will be cancelled` : "", i.playing_tvs ? `• playback on ${i.playing_tvs} TV(s) may stop` : ""].filter(Boolean).join("\n");
+  if (!confirm(`Restart CTV now to use the new versions?\n\n${impact || "Nothing is playing or downloading."}\nThe web UI reconnects automatically.`)) return;
+  try { await api("/api/system/restart", { method: "POST", body: { confirm: i.confirm_word } }); showRestartOverlay(i.boot_id); }
+  catch (err) { toast(err.message, "error"); }
+});
 
 // ---------- help ----------
 function initHelp() {
@@ -726,6 +793,8 @@ function connectEvents() {
     else if (m.type === "player") onPlayer(m);
     else if (m.type === "toast") toast(m.message, m.level || "info");
     else if (m.type === "scan") onScan(m);
+    else if (m.type === "update") renderUpdates(m);
+    else if (m.type === "update_log") { const l = $("#upd-log"); l.textContent += (l.textContent ? "\n" : "") + m.line; l.scrollTop = l.scrollHeight; if (updState) updState.log = null; }
     else if (m.type === "restarting" && $("#restart-overlay").hidden) api("/api/system").then((i) => showRestartOverlay(i.boot_id)).catch(() => showRestartOverlay(null));
     else if (m.type === "video_updated" || m.type === "video_removed") { if (m.video_id == null) state.videoCache.clear(); else state.videoCache.delete(m.video_id); scheduleReload(); loadFacetsSoon(); }
   };
@@ -751,6 +820,7 @@ document.addEventListener("keydown", (e) => {
   loadFacets();
   await loadLibrary();
   if (state.tvId) refreshPlayer(state.tvId);
+  loadUpdates();
   const tab = location.hash.slice(1);
   showTab(["library", "tvs", "settings", "help"].includes(tab) ? tab : "library");
 })();

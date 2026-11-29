@@ -1,8 +1,8 @@
 """Runtime info and the "full restart" of the CTV process.
 
 A restart is the same in every deployment: uvicorn shuts down gracefully (downloads are
-cancelled, TV connections closed), optionally yt-dlp is upgraded, then the process replaces
-itself with a fresh one via exec. The PID stays the same, so:
+cancelled, TV connections closed), then the process replaces itself with a fresh one via exec
+(through ctv.boot, which rolls back a component update that prevents CTV from starting). The PID stays the same, so:
 
 * Docker: the container keeps running (tini stays PID 1, no restart policy needed);
 * systemd: the service stays "active", no unit restart involved;
@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 import os
-import subprocess
 import sys
 import time
 import uuid
@@ -35,13 +34,13 @@ class RestartControl:
         self.server = None                # uvicorn.Server when started via run()
         self.requested: dict | None = None
 
-    def request(self, update_ytdlp: bool) -> None:
-        self.requested = {"update_ytdlp": update_ytdlp}
+    def request(self, *_ignored) -> None:
+        self.requested = {}
         if self.server is not None:
             self.server.should_exit = True    # graceful shutdown, then run() execs
         else:                                 # launched some other way (e.g. `uvicorn ctv.main:app`)
             log.warning("restart requested but no managed server: restarting immediately")
-            perform_restart(update_ytdlp)
+            perform_restart()
 
 
 control = RestartControl()
@@ -64,20 +63,15 @@ def info() -> dict:
     return {
         "mode": runtime_mode(), "pid": os.getpid(), "boot_id": BOOT_ID,
         "uptime_seconds": round(time.time() - STARTED), "python": sys.version.split()[0],
-        "ctv_version": ver("ctv"), "ytdlp_version": ver("yt-dlp"),
+        "ctv_version": ver("ctv"),
+        # the version this process has loaded (an update on disk only takes effect after a restart)
+        "ytdlp_version": getattr(sys.modules.get("yt_dlp.version"), "__version__", None) or ver("yt-dlp"),
     }
 
 
-def perform_restart(update_ytdlp: bool) -> None:
-    """Never returns: optionally upgrade yt-dlp, then exec a fresh interpreter."""
-    if update_ytdlp:
-        try:
-            log.info("restart: upgrading yt-dlp…")
-            subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "yt-dlp"],
-                           timeout=180, check=False)
-        except (OSError, subprocess.SubprocessError) as e:
-            log.warning("yt-dlp upgrade failed (%s); restarting anyway", e)
-    log.info("restart: exec %s -m ctv.main", sys.executable)
+def perform_restart() -> None:
+    """Never returns: exec a fresh interpreter through ctv.boot (which guards component updates)."""
+    log.info("restart: exec %s -m ctv.boot", sys.executable)
     for h in logging.getLogger().handlers:
         h.flush()
-    os.execv(sys.executable, [sys.executable, "-m", "ctv.main", *sys.argv[1:]])
+    os.execv(sys.executable, [sys.executable, "-m", "ctv.boot", *sys.argv[1:]])

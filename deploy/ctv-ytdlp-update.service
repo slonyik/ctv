@@ -1,9 +1,0 @@
-[Unit]
-Description=CTV - update yt-dlp (YouTube changes often break older versions)
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-User=@USER@
-ExecStart=@APP_DIR@/.venv/bin/pip install --quiet --upgrade yt-dlp

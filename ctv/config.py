@@ -50,6 +50,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "notify_on_tv": True,       # LG toast "Now playing ..."
     "scan_folders": [],         # server folders whose videos are indexed in place
     "scan_interval_minutes": 15,  # automatic rescan (0 = only on "Scan now")
+    "update_policy": "auto_ytdlp",  # manual | notify | auto_ytdlp (see updater.py)
 }
 
 

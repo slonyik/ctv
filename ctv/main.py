@@ -12,13 +12,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import streaming
-from .api import core, library, tvs
+from .api import core, library, tvs, updates
 from .config import Config, config
 from .db import DB
 from .events import EventBus
 from .pipeline import JobManager
 from .player import PlayerManager
 from .scanner import Scanner
+from .updater import Updater
 
 log = logging.getLogger("ctv")
 STATIC = Path(__file__).parent / "static"
@@ -32,6 +33,7 @@ class Services:
     jobs: JobManager
     player: PlayerManager
     scanner: Scanner
+    updater: Updater
 
 
 def create_app(cfg: Config = config) -> FastAPI:
@@ -44,11 +46,23 @@ def create_app(cfg: Config = config) -> FastAPI:
         jobs.recover_interrupted()
         player = PlayerManager(cfg, db, bus, jobs)
         scanner = Scanner(cfg, db, bus, jobs)
-        app.state.svc = Services(cfg, db, bus, jobs, player, scanner)
+        updater = Updater(cfg, db, bus)
+        updater.clear_restart_flag_on_boot()
+        updater.is_idle = lambda: (not jobs.active() and not scanner.status()["running"] and not any(
+            s.current is not None and s.status.get("state") in ("PLAYING", "PAUSED", "TRANSITIONING")
+            for s in player.sessions.values()))
+        app.state.svc = Services(cfg, db, bus, jobs, player, scanner, updater)
         scan_task = asyncio.create_task(scanner.run_forever())
+        update_task = asyncio.create_task(updater.run_forever())
+
+        async def confirm_healthy():   # after an update: tell ctv.boot the new versions work
+            await asyncio.sleep(20)
+            updater.mark_boot_ok()
+        health_task = asyncio.create_task(confirm_healthy())
         log.info("CTV ready on http://%s:%s  data=%s", cfg.public_host or "<this-host>", cfg.port, cfg.data_dir)
         yield
-        scan_task.cancel()
+        for t in (scan_task, update_task, health_task):
+            t.cancel()
         for vid in list(jobs.jobs):
             jobs.cancel(vid)
         await player.close()
@@ -57,6 +71,7 @@ def create_app(cfg: Config = config) -> FastAPI:
     app.include_router(core.router)
     app.include_router(library.router)
     app.include_router(tvs.router)
+    app.include_router(updates.router)
     app.include_router(streaming.router)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     app.mount("/thumbs", StaticFiles(directory=cfg.thumbs_dir, check_dir=False), name="thumbs")
@@ -81,8 +96,11 @@ def run() -> None:
                                            timeout_graceful_shutdown=3))
     system.control.server = server
     server.run()
-    if system.control.requested is not None:   # "full restart" from the UI
-        system.perform_restart(system.control.requested["update_ytdlp"])
+    if system.control.requested is not None:   # "full restart" (UI or after an update)
+        system.perform_restart()
+    if not server.started:
+        # lets ctv.boot roll back a component update that broke startup
+        raise RuntimeError("CTV failed to start (see the log above)")
 
 
 if __name__ == "__main__":

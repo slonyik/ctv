@@ -9,7 +9,7 @@ from ctv.main import create_app
 
 def test_restart_requires_confirmation(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(system.control, "request", lambda update: calls.append(update))
+    monkeypatch.setattr(system.control, "request", lambda *a: calls.append("restart"))
     with TestClient(create_app(Config(data_dir=tmp_path))) as c:
         info = c.get("/api/system").json()
         assert info["mode"] in ("docker", "systemd", "manual") and info["confirm_word"] == "RESTART"
@@ -20,10 +20,10 @@ def test_restart_requires_confirmation(tmp_path, monkeypatch):
         time.sleep(0.8)
         assert calls == []
 
-        r = c.post("/api/system/restart", json={"confirm": "RESTART", "update_ytdlp": True})
+        r = c.post("/api/system/restart", json={"confirm": "RESTART"})
         assert r.status_code == 200 and r.json()["restarting"] is True
         time.sleep(0.8)   # the restart is scheduled after the response
-        assert calls == [True]
+        assert calls == ["restart"]
 
 
 def test_runtime_mode(monkeypatch):

@@ -16,5 +16,4 @@ services:
       CTV_PORT: "8000"
       # CTV_PUBLIC_HOST: "192.168.1.10"   # only if auto-detection picks the wrong interface
       # CTV_MAX_DOWNLOADS: "2"
-      # CTV_YTDLP_AUTOUPDATE: "1"
     stop_grace_period: 10s

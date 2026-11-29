@@ -7,6 +7,7 @@ The **Send from phone** tab in the web UI shows the same instructions with your 
 - [Set up the Share button on Android / iPhone](#set-up-the-share-button-on-android--iphone)
 - [Does CTV download a video twice?](#does-ctv-download-a-video-twice)
 - [Start, stop or restart CTV](#start-stop-or-restart-ctv)
+- [Update yt-dlp and the other components](#update-yt-dlp-and-the-other-components)
 
 ---
 
@@ -109,3 +110,16 @@ sudo systemctl disable --now ctv.service ctv-ytdlp-update.timer
 **From the web UI:** *Settings → Danger zone → Full restart…* restarts CTV in any setup.
 It cancels downloads in progress and may interrupt playback, so you must type `RESTART` to confirm.
 Use it when something is stuck.
+
+## Update yt-dlp and the other components
+
+*Settings → Updates* lists every component with its installed and available version.
+1. Press **Check for updates**.
+2. Press **Update** on a row, or **Update all**.
+3. Wait about 10–60 s while CTV installs and self-tests the update (the log shows each step).
+4. If a test fails, CTV puts the previous version back by itself. Otherwise a banner asks you to **Restart now**.
+5. Changed your mind? **Undo last update**.
+
+By default CTV checks daily and keeps yt-dlp current by itself, restarting only when nothing is playing or
+downloading. Change this under *Automatic updates*. If videos suddenly fail to download, check for updates first:
+YouTube changes often break older yt-dlp versions.

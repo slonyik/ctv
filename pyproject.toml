@@ -21,7 +21,7 @@ dependencies = [
 dev = ["pytest", "httpx"]
 
 [project.scripts]
-ctv = "ctv.main:run"
+ctv = "ctv.boot:main"
 
 [tool.setuptools]
 packages = ["ctv", "ctv.sources", "ctv.targets", "ctv.api"]

@@ -1,0 +1,111 @@
+# CTV — How do I…?
+
+`<server>` below means your CTV address, e.g. `192.168.50.226:8000`. Your phone must be on the same network.
+The **Send from phone** tab in the web UI shows the same instructions with your address filled in.
+
+- [Play, queue or just download a video from my phone](#play-queue-or-just-download-a-video-from-my-phone)
+- [Set up the Share button on Android / iPhone](#set-up-the-share-button-on-android--iphone)
+- [Does CTV download a video twice?](#does-ctv-download-a-video-twice)
+- [Start, stop or restart CTV](#start-stop-or-restart-ctv)
+
+---
+
+## Play, queue or just download a video from my phone
+
+Every link is sent with one of three **actions**:
+
+| Action | What happens | Web UI dropdown | `action=` |
+|---|---|---|---|
+| Play now | Starts on the TV after a few seconds of buffering (replaces what is playing) | ▶ Play now | `play` |
+| Queue | Plays after the current video (immediately if the TV is idle) | ＋ Queue | `queue` |
+| Download only | Saved to the library and nothing is sent to the TV; play it later from the library | ⤓ Download only | `download` |
+
+**Without any setup:** open `http://<server>` on the phone, paste the link at the top, pick the action in the
+dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser menu gives you a one-tap icon.
+
+**Good to know**
+- **Queue:** the queue is shown in the **Queue** panel of the now-playing bar at the bottom, where you can remove
+  items or play one now. The TV moves to the next item when a video ends. Pressing stop on the TV remote does not skip ahead.
+- **Download only:** at most two background downloads run at a time (`CTV_MAX_DOWNLOADS`), and the rest wait their
+  turn. *Play now* always starts immediately. Pressing Play on a video that is still downloading streams what has arrived so far.
+- **Playlists:** a playlist link with *play* plays the first video and queues the rest. With *queue* or *download*
+  it queues or downloads every video.
+
+## Set up the Share button on Android / iPhone
+
+Use this to send a video straight from the YouTube app (or any app) with **Share**. Create one shortcut per action
+you want, for example "Play on TV", "Queue on TV" and "Save to CTV". They differ only in the `action` field.
+
+**Android:** install the free app **HTTP Shortcuts**, then create a new shortcut:
+- **Method:** `POST`
+- **URL:** `http://<server>/api/submit/form`
+- **Request body:** *Form data*, with the fields
+  - `url` = variable *Shared text*
+  - `action` = `play`, `queue` or `download`
+- turn on **Show in share menu**
+
+**iPhone / iPad:** open the **Shortcuts** app and create a new shortcut:
+- enable **Show in Share Sheet** (accepts URLs)
+- add the action **Get contents of URL** with URL `http://<server>/api/submit/form`, method `POST`, and request body *Form*:
+  - `url` = *Shortcut Input*
+  - `action` = `play`, `queue` or `download`
+
+Then in YouTube: **Share → *your shortcut***.
+
+The same works from a computer:
+```sh
+curl -d url='https://youtu.be/VIDEO_ID' -d action=queue http://<server>/api/submit/form
+```
+
+## Does CTV download a video twice?
+
+No. CTV checks twice:
+
+1. **Same link:** if exactly that link is already in the library, or is downloading right now, CTV reuses it immediately.
+2. **Same video, different link:** after reading the video's details (about 1–2 s), CTV compares the site and video ID.
+   So these all count as one video:
+   - `youtu.be/ID`
+   - `m.youtube.com/watch?v=ID`
+   - `…&t=42s`
+   - `…&list=…`
+
+   This also works while the first copy is still downloading: the new request attaches to the running download.
+   *Play* waits for its buffer, and *queue* adds it to the queue. The UI shows "Already in the library" or "Already downloading".
+
+**When it does download again**
+- The earlier attempt **failed or was cancelled**; sending the link again counts as a retry.
+- You **deleted** the video from the library.
+
+**Limitations**
+- An existing copy is reused even if your quality settings are now higher; it is not upgraded.
+  Delete it and send the link again to get the new quality.
+- Files indexed from **server folders** are not matched against links.
+
+## Start, stop or restart CTV
+
+**Docker** (run in the `ctv` folder; add `sudo` if your user is not in the `docker` group):
+
+| Task | Command |
+|---|---|
+| Start, or update after code changes | `docker compose up -d --build` |
+| Stop | `docker compose stop` |
+| Logs | `docker compose logs -f` |
+| Status | `docker ps --filter name=ctv` |
+
+A container you stopped by hand stays stopped after a reboot. Otherwise it starts automatically.
+
+**systemd** (installed with `deploy/install.sh`):
+
+| Task | Command |
+|---|---|
+| Start, stop, restart | `sudo systemctl start ctv`, `sudo systemctl stop ctv`, `sudo systemctl restart ctv` |
+| Logs | `journalctl -u ctv -f` |
+
+Use either Docker or systemd, not both: they share port 8000. To switch to Docker:
+```sh
+sudo systemctl disable --now ctv.service ctv-ytdlp-update.timer
+```
+
+**From the web UI:** *Settings → Danger zone → Full restart…* restarts CTV in any setup.
+It cancels downloads in progress and may interrupt playback, so you must type `RESTART` to confirm.
+Use it when something is stuck.

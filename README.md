@@ -8,6 +8,9 @@ Everything runs on open-source tools: **yt-dlp** (fetch), **ffmpeg** (merge/remu
 **DLNA/UPnP** (play on the TV), **LG webOS API** (extras), FastAPI + SQLite + plain JS (no build step).
 It does not use the TV's YouTube app.
 
+**How do I…?** Play, queue or just download from your phone, set up the Share button, start and stop CTV, and avoid
+duplicate downloads: see **[docs/FAQ.md](docs/FAQ.md)**.
+
 ## Install (Ubuntu/Debian)
 
 ```sh

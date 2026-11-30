@@ -9,6 +9,7 @@ The **Send from phone** tab in the web UI shows the same instructions with your 
 - [Start, stop or restart CTV](#start-stop-or-restart-ctv)
 - [Update yt-dlp and the other components](#update-yt-dlp-and-the-other-components)
 - [See what CTV is doing, or why something failed](#see-what-ctv-is-doing-or-why-something-failed)
+- [Back up my settings, or move CTV to another server](#back-up-my-settings-or-move-ctv-to-another-server)
 
 ---
 
@@ -136,3 +137,19 @@ Open the **Logs** tab. It follows live by default.
 - **Why did CTV restart, or roll back an update?** Set *Area* to **Updates & restarts**. Entries from before the restart are
   shown above the "current run" marker.
 - **Sharing a problem?** Use **Download log** to get the whole log file (`data/logs/ctv.log`, plus older rotated files).
+
+## Back up my settings, or move CTV to another server
+
+**Back up:** *Settings → Backup & restore configuration → Export configuration*. The browser downloads
+`ctv-config-<date>.json` with your settings, TVs and library folder names.
+
+**Restore or copy to another server:** on the target CTV, press **Import configuration…** and pick the file. A preview
+lists the settings that change, the TVs that are added or updated, and any warnings. Nothing changes until you press **Import**.
+
+**Good to know**
+- **Pairing keys:** with *Include LG pairing keys* ticked (the default), the new server controls the LG TV without pairing
+  again. Anyone with the file can then control your TV, so keep it private. Untick it to leave the keys out and pair again after the import.
+- **TVs already saved** are updated, not duplicated. Tick *Remove saved TVs that are not in the file* to make the TV list match the file exactly.
+- **Server folders** in the file must exist on the new server (with Docker: mounted into the container). The preview warns if one is missing.
+- **Not included:** videos, play history and resume positions, and environment settings such as the port. To move everything,
+  copy the whole `data/` folder while CTV is stopped instead.

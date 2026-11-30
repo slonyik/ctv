@@ -645,6 +645,45 @@ $("#scan-now").addEventListener("click", async () => {
   } catch (err) { toast(err.message, "error"); }
 });
 
+// ---------- configuration export / import ----------
+$("#cfg-export").addEventListener("click", () => { location.href = `/api/config/export?keys=${$("#cfg-keys").checked}`; });
+$("#cfg-import").addEventListener("click", () => { $("#cfg-file").value = ""; $("#cfg-file").click(); });
+let cfgData = null;
+const CFG_LABELS = { min_height: "Minimum quality", max_height: "Maximum quality", buffer_seconds: "Buffer (s)", preview_format: "Preview animation",
+  preview_seconds: "Preview length (s)", retention_gb: "Keep library under (GB)", default_folder: "Default folder", resume_playback: "Resume videos",
+  notify_on_tv: "\"Now playing\" message", scan_folders: "Server folders", scan_interval_minutes: "Rescan every (min)", update_policy: "Automatic updates" };
+const cfgVal = (v) => esc(Array.isArray(v) ? (v.join(", ") || "(none)") : v === "" ? "(empty)" : String(v));
+async function cfgPreview() {
+  const r = await api(`/api/config/import?dry_run=true&replace_tvs=${$("#cfg-replace").checked}`, { method: "POST", body: cfgData });
+  const list = (title, items) => items.length ? `<p><b>${title}:</b> ${items.map(esc).join(", ")}</p>` : "";
+  const ch = Object.entries(r.settings_changed);
+  $("#cfg-summary").innerHTML =
+    `<p class="muted">File exported ${esc(r.exported_at ? fmt.ago(r.exported_at) : "at an unknown time")}${r.ctv_version ? ` from CTV ${esc(r.ctv_version)}` : ""}.</p>` +
+    (ch.length ? `<p><b>Settings that change:</b></p><ul>${ch.map(([k, d]) => `<li>${esc(CFG_LABELS[k] || k)}: ${cfgVal(d.from)} → <b>${cfgVal(d.to)}</b></li>`).join("")}</ul>` : "<p>No settings change.</p>") +
+    list("New TVs", r.tvs_added) + list("Updated TVs", r.tvs_updated) + list("Unchanged TVs", r.tvs_unchanged) +
+    (r.tvs_removed.length ? `<p class="bad"><b>Removed TVs:</b> ${r.tvs_removed.map(esc).join(", ")}</p>` : "") +
+    list("New library folders", r.folders_added) +
+    (r.pairing_keys ? `<p class="muted">Includes ${r.pairing_keys} LG pairing key(s).</p>` : "") +
+    r.warnings.map((w) => `<p class="bad">⚠ ${esc(w)}</p>`).join("");
+}
+$("#cfg-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try { cfgData = JSON.parse(await file.text()); } catch { toast("This file is not valid JSON", "error"); return; }
+  $("#cfg-replace").checked = false;
+  try { await cfgPreview(); $("#cfg-dialog").showModal(); } catch (err) { toast(err.message, "error"); }
+});
+$("#cfg-replace").addEventListener("change", () => cfgPreview().catch((err) => toast(err.message, "error")));
+$("#cfg-dialog").addEventListener("close", async () => {
+  if ($("#cfg-dialog").returnValue !== "ok" || !cfgData) return;
+  try {
+    const r = await api(`/api/config/import?replace_tvs=${$("#cfg-replace").checked}`, { method: "POST", body: cfgData });
+    toast(`Configuration imported: ${Object.keys(r.settings_changed).length} setting(s), ${r.tvs_added.length + r.tvs_updated.length} TV(s) added or updated`, "ok");
+    cfgData = null;
+    loadSettings(); loadUpdates(); loadTvs(true);
+  } catch (err) { toast(err.message, "error"); }
+});
+
 // ---------- full restart (danger zone) ----------
 const MODE_TEXT = {
   docker: "Running in <b>Docker</b>: the CTV process restarts inside the container (the container itself keeps running). If CTV fails to come back, Docker's restart policy restarts the container; check with <code>docker compose logs ctv</code>.",

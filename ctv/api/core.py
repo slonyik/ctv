@@ -5,10 +5,10 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .. import system
+from .. import configio, system
 from ..sources import SourceError
 from .deps import client_name, svc
 
@@ -108,10 +108,8 @@ async def get_settings(request: Request):
 @router.put("/settings")
 async def put_settings(request: Request, values: dict):
     s = svc(request)
-    if values.get("update_policy") not in (None, "manual", "notify", "auto_ytdlp"):
-        raise HTTPException(400, "update_policy must be manual, notify or auto_ytdlp")
     try:
-        values = {k: v for k, v in values.items() if not k.startswith("_")}
+        values = configio.validate_settings({k: v for k, v in values.items() if not k.startswith("_")})
         out = s.db.set_settings(values)
         log.info("Settings changed by %s: %s", client_name(request), ", ".join(f"{k}={v}" for k, v in values.items()))
     except (KeyError, ValueError) as e:
@@ -121,6 +119,46 @@ async def put_settings(request: Request, values: dict):
     if "scan_folders" in values:
         s.scanner.start()
     return out
+
+
+# -- configuration export / import ----------------------------------------------
+@router.get("/config/export")
+async def config_export(request: Request, keys: bool = True):
+    """Settings, TVs and folder names as a downloadable JSON file (keys=false leaves out LG pairing keys)."""
+    s = svc(request)
+    data = configio.export_config(s.db, include_keys=keys)
+    log.info("Configuration exported by %s (%d TV(s)%s)", client_name(request), len(data["tvs"]),
+             ", with pairing keys" if keys else "")
+    name = f"ctv-config-{data['exported_at'][:10]}.json"
+    return JSONResponse(data, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/config/import")
+async def config_import(request: Request, data: dict, dry_run: bool = False, replace_tvs: bool = False):
+    """Check (dry_run) or apply a configuration file. All or nothing."""
+    s = svc(request)
+    before = s.db.settings()
+    try:
+        res = configio.import_config(s.db, data, replace_tvs=replace_tvs, dry_run=dry_run)
+    except (configio.ConfigError, KeyError) as e:
+        raise HTTPException(400, str(e))
+    if dry_run:
+        return res
+    log.info("Configuration imported by %s: %d setting(s) changed, TVs +%d ~%d -%d, %d folder(s) added",
+             client_name(request), len(res["settings_changed"]), len(res["tvs_added"]), len(res["tvs_updated"]),
+             len(res["tvs_removed"]), len(res["folders_added"]))
+    for w in res["warnings"]:
+        log.warning("Configuration import: %s", w)
+    for f in res["folders_added"]:
+        (s.cfg.media_dir / f).mkdir(parents=True, exist_ok=True)
+    for tv_id in res.pop("removed_tv_ids") + res.pop("touched_tv_ids"):
+        await s.player.forget_target(tv_id)
+    changed = res["settings_changed"]
+    if "retention_gb" in changed:
+        await s.jobs.enforce_retention()
+    if "scan_folders" in changed or ("scan_interval_minutes" in changed and before["scan_folders"]):
+        s.scanner.start()
+    return res
 
 
 @router.get("/scan")

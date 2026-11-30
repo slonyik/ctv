@@ -158,6 +158,15 @@ The log is kept in `data/logs/ctv.log`, rotated at 4 × 2 MB, and shown across r
 last restart appear above a "current run" marker. That includes the boot guard's messages when it rolls back an update.
 The process also logs to stdout, so `docker compose logs` and `journalctl -u ctv` still work.
 
+## Backup and restore of the configuration
+*Settings → Backup & restore configuration* saves the settings, the TVs (with LG pairing keys unless you untick the box)
+and the library folder names to `ctv-config-<date>.json`. **Import configuration…** shows what would change before
+anything is applied, and applies all of it or nothing. TVs are matched by their UPnP UDN, then by IP; a matched TV is
+updated and keeps its pairing key unless the file brings one. Saved TVs missing from the file are only removed if you
+tick that option. Videos, play history and environment variables are not part of the file; back up `data/` for those.
+
+API: `GET /api/config/export[?keys=false]`, `POST /api/config/import[?dry_run=true&replace_tvs=true]` with the file as the JSON body.
+
 ## Troubleshooting
 * *Video won't play / "Download failed"*: yt-dlp is probably outdated. Go to *Settings → Updates → Check for updates*.
 * *TV not found*: the TV must be on, on the same subnet (SSDP multicast), with DLNA enabled. Otherwise add it by IP.

@@ -231,3 +231,7 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; ma
 .card .quick, .card .state { z-index: 1; }
 #add-ip-input { min-width: 280px; }
 @media (max-width: 700px) { .top { position: static; } #add-ip-input { min-width: 0; flex: 1; } }
+#cfg-dialog { max-width: 560px; }
+#cfg-dialog ul { margin: 4px 0 10px; padding-left: 20px; }
+#cfg-dialog .bad { color: var(--err); }
+#cfg-dialog label { display: flex; margin: 10px 0; }

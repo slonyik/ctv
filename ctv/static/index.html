@@ -206,6 +206,22 @@
       <details><summary>History</summary><div id="upd-history" class="upd-history"></div></details>
     </div>
 
+    <div class="panel" id="config-panel">
+      <h2>Backup &amp; restore configuration</h2>
+      <p class="muted">Saves the settings on this page, your TVs and the library folder names to one file. Use it as a backup, or to
+        set up CTV on another server. Videos, play history and environment settings (port, data folder) are not included.</p>
+      <div class="row">
+        <button id="cfg-export">Export configuration</button>
+        <label class="check"><input id="cfg-keys" type="checkbox" checked> Include LG pairing keys</label>
+      </div>
+      <p class="muted small">With pairing keys, the restored server controls the LG TV without pairing again. Anyone with the file can
+        then control the TV, so keep it private.</p>
+      <div class="row">
+        <button id="cfg-import">Import configuration…</button>
+        <input id="cfg-file" type="file" accept=".json,application/json" hidden>
+      </div>
+    </div>
+
     <div class="panel danger-zone">
       <h2>⚠ Danger zone</h2>
       <p id="sys-info" class="muted"></p>
@@ -303,6 +319,15 @@
 </footer>
 
 <div id="toasts" class="toasts"></div>
+<dialog id="cfg-dialog">
+  <form method="dialog">
+    <h3>Import configuration</h3>
+    <div id="cfg-summary"></div>
+    <label class="check"><input id="cfg-replace" type="checkbox"> Remove saved TVs that are not in the file</label>
+    <menu><button value="cancel">Cancel</button><button id="cfg-apply" value="ok" class="primary">Import</button></menu>
+  </form>
+</dialog>
+
 <dialog id="restart-dialog" class="danger-dialog">
   <form method="dialog">
     <h3>⚠ Full restart of CTV</h3>

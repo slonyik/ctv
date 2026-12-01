@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 *.egg-info/
+
+# Claude Code conversation exports
+ctv.cc.*.md

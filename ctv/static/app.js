@@ -614,6 +614,7 @@ async function openDrawer(id) {
       ${v.status === "failed" || v.status === "cancelled" ? '<button data-d="retry" class="primary">Retry download</button>' : `<button data-d="play" class="primary">▶ Play on TV${v.resume_position > 30 && done ? ` (resume ${fmt.dur(v.resume_position)})` : ""}</button>`}
       ${v.resume_position > 30 && done ? '<button data-d="start">⏮ From start</button>' : ""}
       <button data-d="queue">＋ Queue</button>
+      ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
       ${ACTIVE.includes(v.status) ? '<button data-d="cancel">Cancel download</button>' : ""}
       <button data-d="move">Move…</button>
       <button data-d="pin">${v.pinned ? "☆ Unpin" : "★ Pin"}</button>
@@ -655,6 +656,7 @@ $("#drawer-body").addEventListener("click", async (e) => {
       case "play": await playOnTv(id); break;
       case "start": await playOnTv(id, true); break;
       case "queue": await bulk("queue", [id]); break;
+      case "browser": browserPlay([id]); return;
       case "cancel": await api(`/api/jobs/${id}/cancel`, { method: "POST" }); break;
       case "retry": await api(`/api/videos/${id}/retry`, { method: "POST" }); closeDrawer(); toast("Retrying", "ok"); return;
       case "move": { const folder = await askFolder(); if (folder == null) return; await api(`/api/videos/${id}`, { method: "PATCH", body: { folder } }); break; }

@@ -77,6 +77,7 @@ const state = {
   q: "",
   items: [], total: 0,
   selected: new Set(),
+  browserWait: new Set(),   // links sent with "Play in browser" that are still downloading
   allMatching: false,
   collapsed: new Set(),
   tvs: [],
@@ -106,8 +107,10 @@ $("#send").addEventListener("submit", async (e) => {
   const url = $("#send-url").value.trim();
   const action = $("#send-action").value;
   try {
-    const r = await api("/api/submit", { method: "POST", body: { url, action, tv_id: tvIdOrNull($("#send-tv").value) } });
+    // "Play in browser": download (browsers can't play the growing TV stream), then open the player when finished
+    const r = await api("/api/submit", { method: "POST", body: { url, action: action === "browser" ? "download" : action, tv_id: tvIdOrNull($("#send-tv").value) } });
     $("#send-url").value = "";
+    if (action === "browser") { browserWhenDone(r.video_id); return; }
     toast(r.existing ? "Already in the library" + (action === "download" ? "" : " — sending to TV") :
       { play: "Sent — will start on the TV in a few seconds", queue: "Added to queue", download: "Downloading" }[action], "ok");
   } catch (err) { toast(err.message, "error"); }
@@ -386,6 +389,11 @@ $("#jobs").addEventListener("click", async (e) => {
 });
 function onJob(j) {
   const prev = state.jobs.get(j.video_id);
+  if (state.browserWait.has(j.video_id) && ["done", "failed", "cancelled"].includes(j.state)) {
+    state.browserWait.delete(j.video_id);
+    state.videoCache.delete(j.video_id);
+    if (j.state === "done") browserPlay([j.video_id]);
+  }
   state.jobs.set(j.video_id, j);
   if (j.state === "done" || j.state === "cancelled") setTimeout(() => { state.jobs.delete(j.video_id); renderJobs(); }, 1500);
   if (j.state === "failed" && prev?.state !== "failed") toast(`Failed: ${j.title}\n${j.error}`, "error", 8000);
@@ -566,6 +574,15 @@ async function bpGo(i) {
   const titles = await Promise.all(bp.ids.map(videoInfo));
   $("#bp-list").innerHTML = bp.ids.map((x, k) => `<li data-bpi="${k}" class="${k === i ? "cur" : ""}">${esc(titles[k] ? titles[k].title : "#" + x)}${titles[k]?.duration ? ` <span class="muted">${fmt.dur(titles[k].duration)}</span>` : ""}</li>`).join("");
   $("#bp-list .cur")?.scrollIntoView({ block: "nearest" });
+}
+async function browserWhenDone(id) {
+  state.browserWait.add(id);   // before the lookup, so a "done" event arriving meanwhile is not missed
+  state.videoCache.delete(id);
+  const v = await videoInfo(id);
+  if (!state.browserWait.has(id)) return;   // the job event already handled it
+  if (v && v.status === "done") { state.browserWait.delete(id); browserPlay([id]); return; }
+  if (v && ["failed", "cancelled"].includes(v.status)) { state.browserWait.delete(id); toast(`Can't play: ${v.error || v.status}`, "error"); return; }
+  toast("Downloading — the browser player opens when the download is finished", "ok");
 }
 function bpNext() { if ($("#bp-auto").checked && bp.i < bp.ids.length - 1) bpGo(bp.i + 1); }
 $("#bp-video").addEventListener("ended", bpNext);

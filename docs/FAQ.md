@@ -22,6 +22,7 @@ Every link is sent with one of three **actions**:
 | Play now | Starts on the TV after a few seconds of buffering (replaces what is playing) | ▶ Play now | `play` |
 | Queue | Plays after the current video (immediately if the TV is idle) | ＋ Queue | `queue` |
 | Download only | Saved to the library and nothing is sent to the TV; play it later from the library | ⤓ Download only | `download` |
+| Play in browser | Downloads it, then plays it in the web page once the download is finished (the TV is not used) | ▶ Play in browser | web UI only |
 
 **Without any setup:** open `http://<server>` on the phone, paste the link at the top, pick the action in the
 dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser menu gives you a one-tap icon.

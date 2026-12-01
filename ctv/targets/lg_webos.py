@@ -13,12 +13,26 @@ from aiowebostv import WebOsClient
 from wakeonlan import send_magic_packet
 
 from .base import TargetError
+from .discovery import wol_route
 from .dlna import DlnaTarget
 
 log = logging.getLogger(__name__)
 
 # Model-name hints for UHD panels (OLED, NanoCell, QNED, UHD "UN/UP/UQ/UR/US/UT" series).
 _UHD_MODEL = re.compile(r"(OLED|NANO|QNED|^\d{2}(UN|UP|UQ|UR|US|UT|UM|UK|UJ|SM|SK|NANO))", re.I)
+
+
+def send_wol(mac: str, tv_ip: str) -> None:
+    """Magic packet bound to the interface that routes to the TV: subnet broadcast, global broadcast, unicast."""
+    local, bcast, ifname = wol_route(tv_ip)
+    dests = list(dict.fromkeys([bcast, "255.255.255.255", tv_ip]))
+    bind = None if local.startswith("127.") else local   # no route found: let the OS choose
+    for dest in dests:
+        try:
+            send_magic_packet(mac, ip_address=dest, interface=bind)
+        except OSError as e:
+            log.debug("Wake-on-LAN to %s failed: %s", dest, e)
+    log.info("Wake-on-LAN for %s sent via %s%s to %s", mac, local, f" ({ifname})" if ifname else "", ", ".join(dests))
 
 
 class LgWebOsTarget(DlnaTarget):
@@ -60,7 +74,7 @@ class LgWebOsTarget(DlnaTarget):
 
     async def wake(self) -> None:
         if self.tv.get("mac"):
-            send_magic_packet(self.tv["mac"])
+            send_wol(self.tv["mac"], self.tv["ip"])
         try:  # TV in "quick start" standby: webOS can turn the screen on
             await (await self._webos()).power_on()
         except Exception:

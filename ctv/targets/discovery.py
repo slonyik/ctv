@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import socket
@@ -18,14 +19,35 @@ ST_RENDERER = "urn:schemas-upnp-org:device:MediaRenderer:1"
 ST_WEBOS = "urn:lge-com:service:webos-second-screen:1"
 
 
-def local_ipv4s() -> list[str]:
+def _ipv4_addrs() -> list[dict]:
+    """[{ifname, local, prefixlen, broadcast?}] from `ip -j -4 addr`."""
     try:
         out = subprocess.run(["ip", "-j", "-4", "addr"], capture_output=True, text=True, timeout=5).stdout
-        ips = [a["local"] for i in json.loads(out) for a in i.get("addr_info", [])
-               if not a["local"].startswith("127.")]
-        return ips or ["0.0.0.0"]
-    except (OSError, ValueError, KeyError):
-        return ["0.0.0.0"]
+        return [{"ifname": i.get("ifname", ""), **a} for i in json.loads(out) for a in i.get("addr_info", []) if "local" in a]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def local_ipv4s() -> list[str]:
+    ips = [a["local"] for a in _ipv4_addrs() if not a["local"].startswith("127.")]
+    return ips or ["0.0.0.0"]
+
+
+def wol_route(tv_ip: str) -> tuple[str, str, str]:
+    """(local_ip, broadcast, ifname) of the interface the TV is reached through.
+
+    Wake-on-LAN must leave through that interface: a plain 255.255.255.255 broadcast follows the
+    default route, which on a server with several network cards may be a different network.
+    """
+    from ..config import local_ip_for
+    local = local_ip_for(tv_ip)
+    for a in _ipv4_addrs():
+        if a["local"] == local and not local.startswith("127."):
+            bcast = a.get("broadcast") or ""
+            if not bcast and a.get("prefixlen") is not None:
+                bcast = str(ipaddress.ip_interface(f"{local}/{a['prefixlen']}").network.broadcast_address)
+            return local, bcast or "255.255.255.255", a.get("ifname", "")
+    return local, "255.255.255.255", ""
 
 
 def mac_for(ip: str) -> str:

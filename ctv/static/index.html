@@ -115,6 +115,7 @@
         <span id="bulk-count"></span>
         <button data-bulk="play" class="primary" title="Play these in order (replaces the TV queue)">▶ Play all</button>
         <button data-bulk="queue">＋ Queue</button>
+        <button data-bulk="browser" title="Play these in order here in the browser (the TV is not affected)">▶ Play in browser</button>
         <button data-bulk="move">Move to folder…</button>
         <button data-bulk="pin">★ Pin</button>
         <button data-bulk="unpin">☆ Unpin</button>
@@ -341,6 +342,21 @@
 <div id="restart-overlay" class="overlay" hidden>
   <div><div class="spinner"></div><h2>CTV is restarting…</h2><p id="restart-msg" class="muted">The page reloads automatically when the server is back.</p></div>
 </div>
+<dialog id="bp" class="bp">
+  <div class="bp-head">
+    <span id="bp-title" class="bp-title"></span>
+    <span id="bp-count" class="muted"></span>
+    <button id="bp-close" class="icon" title="Close (Esc)">✕</button>
+  </div>
+  <video id="bp-video" controls autoplay playsinline></video>
+  <div id="bp-error" class="bp-error" hidden></div>
+  <div class="bp-ctl">
+    <button id="bp-prev" class="icon" title="Previous">⏮</button>
+    <button id="bp-next" class="icon" title="Next">⏭</button>
+    <label class="check"><input id="bp-auto" type="checkbox" checked> Play next automatically</label>
+  </div>
+  <ol id="bp-list" class="bp-list"></ol>
+</dialog>
 <dialog id="move-dialog">
   <form method="dialog">
     <h3>Move to folder</h3>

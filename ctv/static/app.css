@@ -235,3 +235,16 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; ma
 #cfg-dialog ul { margin: 4px 0 10px; padding-left: 20px; }
 #cfg-dialog .bad { color: var(--err); }
 #cfg-dialog label { display: flex; margin: 10px 0; }
+
+/* browser player */
+dialog.bp { width: min(1100px, calc(100vw - 32px)); max-width: none; max-height: calc(100vh - 32px); padding: 12px; overflow-y: auto; }
+.bp-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.bp-title { flex: 1; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bp video { display: block; width: 100%; max-height: 62vh; background: #000; border-radius: 8px; }
+.bp-error { margin: 8px 0; color: var(--err); }
+.bp-ctl { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.bp-ctl label { margin-left: auto; }
+.bp-list { margin: 0; padding-left: 28px; max-height: 24vh; overflow-y: auto; font-size: 13px; }
+.bp-list li { padding: 3px 4px; cursor: pointer; border-radius: 6px; }
+.bp-list li:hover { background: var(--bg3); }
+.bp-list li.cur { color: var(--accent); font-weight: 600; }

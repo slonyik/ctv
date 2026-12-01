@@ -77,6 +77,11 @@ def test_download_finalize_and_library_ops(client):
     # same URL again → deduplicated
     assert c.post("/api/submit", json={"url": "https://example.test/v/1", "action": "download"}).json() == {"video_id": v["id"], "existing": True}
 
+    # browser player list: finished files only, nothing changes; unknown/unfinished ids are counted as skipped
+    b = c.post("/api/videos/bulk", json={"action": "browser", "ids": [999999, v["id"]]}).json()
+    assert b["ids"] == [v["id"]] and b["skipped"] == 1
+    assert c.post("/api/videos/bulk", json={"action": "browser", "filter": {}}).json()["ids"] == [v["id"]]
+
     # search, move, delete
     assert [x["id"] for x in c.get("/api/videos", params={"q": "clip"}).json()["items"]] == [v["id"]]
     c.post("/api/videos/bulk", json={"action": "move", "ids": [v["id"]], "folder": "Tests/Unit"})

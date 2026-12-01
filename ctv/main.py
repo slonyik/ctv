@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import logbuffer, streaming, system
@@ -24,6 +24,15 @@ from .updater import Updater
 
 log = logging.getLogger("ctv")
 STATIC = Path(__file__).parent / "static"
+
+
+def _index_html() -> str:
+    """index.html with ?v=<mtime> on app.js/app.css, so browsers fetch them again after every update
+    instead of running a cached old copy against the new page."""
+    html = (STATIC / "index.html").read_text()
+    for name in ("app.js", "app.css"):
+        html = html.replace(f"/static/{name}\"", f"/static/{name}?v={int((STATIC / name).stat().st_mtime)}\"")
+    return html
 
 
 @dataclass
@@ -83,7 +92,7 @@ def create_app(cfg: Config = config) -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     async def index():
-        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+        return HTMLResponse(_index_html(), headers={"Cache-Control": "no-cache"})
 
     return app
 

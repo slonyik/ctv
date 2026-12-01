@@ -293,6 +293,7 @@ async function bulk(action, ids) {
   if (action === "move") { const folder = await askFolder(); if (folder == null) return; body.folder = folder; }
   try {
     const r = await api("/api/videos/bulk", { method: "POST", body });
+    if (action === "browser") { browserPlay(r.ids, r.skipped); return; }
     toast({ play: `Playing ${r.count} video(s) in order`, queue: `Queued ${r.count}`, delete: `Deleted ${r.count}`, move: `Moved ${r.count}`, pin: `Pinned ${r.count}`, unpin: `Unpinned ${r.count}` }[action], "ok");
     if (["delete", "move"].includes(action)) { state.selected.clear(); state.allMatching = false; }
     scheduleReload();
@@ -510,7 +511,7 @@ async function renderPlayer() {
 async function renderQueue() {
   const p = state.player[state.tvId] || {};
   const rows = await Promise.all((p.queue || []).map(async (id, i) => { const v = await videoInfo(id); return `<div class="qi"><span>${i + 1}. ${esc(v ? v.title : "#" + id)}</span><button class="link" data-qplay="${id}">Play now</button><button class="link" data-qrm="${id}">Remove</button></div>`; }));
-  $("#np-queue-list").innerHTML = (rows.join("") || '<p class="muted">Queue is empty.</p>') + (rows.length ? '<button class="link" data-qclear>Clear queue</button>' : "");
+  $("#np-queue-list").innerHTML = (rows.join("") || '<p class="muted">Queue is empty.</p>') + (rows.length ? '<button class="link" data-qbrowser>▶ Play queue in browser</button><button class="link" data-qclear>Clear queue</button>' : "");
 }
 async function ctl(action, value) {
   if (!state.tvId) return;
@@ -529,8 +530,58 @@ $("#np-queue-list").addEventListener("click", async (e) => {
   if (rm) onPlayer(await api(`/api/player/${state.tvId}/queue/remove/${rm.dataset.qrm}`, { method: "POST" }));
   if (pl) { await api(`/api/player/${state.tvId}/queue/remove/${pl.dataset.qplay}`, { method: "POST" }); playOnTv(Number(pl.dataset.qplay)); }
   if (e.target.closest("[data-qclear]")) ctl("clear_queue");
+  if (e.target.closest("[data-qbrowser]")) {
+    const ids = state.player[state.tvId]?.queue || [];
+    const infos = await Promise.all(ids.map(videoInfo));
+    const done = ids.filter((id, i) => infos[i] && infos[i].status === "done");
+    browserPlay(done, ids.length - done.length);
+    return;
+  }
   renderQueue();
 });
+
+// ---------- browser player: a list of finished videos, played in order here (the TV is not touched) ----------
+const bp = { ids: [], i: 0 };
+function browserPlay(ids, skipped = 0) {
+  const note = skipped ? ` (${skipped} not downloaded yet, skipped)` : "";
+  if (!ids.length) { toast("Nothing to play in the browser" + note + ": only finished downloads can play here", "error"); return; }
+  if (skipped) toast(`Playing ${ids.length} in the browser${note}`, "info");
+  closeDrawer();
+  bp.ids = ids;
+  $("#bp").showModal();
+  bpGo(0);
+}
+async function bpGo(i) {
+  if (i < 0 || i >= bp.ids.length) return;
+  bp.i = i;
+  const id = bp.ids[i], v = await videoInfo(id), video = $("#bp-video");
+  $("#bp-error").hidden = true;
+  $("#bp-title").textContent = v ? v.title : `#${id}`;
+  $("#bp-count").textContent = `${i + 1} / ${bp.ids.length}`;
+  $("#bp-prev").disabled = i === 0;
+  $("#bp-next").disabled = i === bp.ids.length - 1;
+  video.poster = v ? thumbUrl(v) : "";
+  video.src = `/media/${id}`;
+  video.play().catch(() => {});   // autoplay may be blocked until the user presses play
+  const titles = await Promise.all(bp.ids.map(videoInfo));
+  $("#bp-list").innerHTML = bp.ids.map((x, k) => `<li data-bpi="${k}" class="${k === i ? "cur" : ""}">${esc(titles[k] ? titles[k].title : "#" + x)}${titles[k]?.duration ? ` <span class="muted">${fmt.dur(titles[k].duration)}</span>` : ""}</li>`).join("");
+  $("#bp-list .cur")?.scrollIntoView({ block: "nearest" });
+}
+function bpNext() { if ($("#bp-auto").checked && bp.i < bp.ids.length - 1) bpGo(bp.i + 1); }
+$("#bp-video").addEventListener("ended", bpNext);
+$("#bp-video").addEventListener("error", () => {
+  if (!$("#bp-video").getAttribute("src")) return;
+  const last = bp.i === bp.ids.length - 1;
+  $("#bp-error").textContent = "This browser can't play this file (probably its video codec). Use ▶ Play on TV or Download file." +
+    (!last && $("#bp-auto").checked ? " Skipping to the next one…" : "");
+  $("#bp-error").hidden = false;
+  if (!last && $("#bp-auto").checked) { const at = bp.i; setTimeout(() => { if (bp.i === at && $("#bp").open) bpGo(at + 1); }, 3000); }
+});
+$("#bp-prev").addEventListener("click", () => bpGo(bp.i - 1));
+$("#bp-next").addEventListener("click", () => bpGo(bp.i + 1));
+$("#bp-list").addEventListener("click", (e) => { const li = e.target.closest("[data-bpi]"); if (li) bpGo(Number(li.dataset.bpi)); });
+$("#bp-close").addEventListener("click", () => $("#bp").close());
+$("#bp").addEventListener("close", () => { const v = $("#bp-video"); v.pause(); v.removeAttribute("src"); v.load(); });
 
 // ---------- detail drawer ----------
 async function openDrawer(id) {
@@ -901,6 +952,7 @@ const loadFacetsSoon = () => { clearTimeout(facetTimer); facetTimer = setTimeout
 
 // ---------- keyboard ----------
 document.addEventListener("keydown", (e) => {
+  if (document.querySelector("dialog[open]")) return;   // Esc closes the dialog itself
   if (e.key === "Escape") { if (!$("#drawer").hidden) closeDrawer(); else if (state.selected.size || state.allMatching) { state.selected.clear(); state.allMatching = false; renderLibrary(); } }
   if (e.key === "/" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) { e.preventDefault(); showTab("library"); $("#q").focus(); }
 });

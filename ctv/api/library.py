@@ -73,7 +73,7 @@ async def delete_video(request: Request, vid: int):
 
 
 class Bulk(BaseModel):
-    action: str                        # delete | move | play | queue | pin | unpin
+    action: str                        # delete | move | play | queue | pin | unpin | browser
     ids: list[int] | None = None       # explicit selection ...
     filter: dict | None = None         # ... or "everything matching this filter"
     sort: str = "added"
@@ -87,7 +87,7 @@ async def bulk(request: Request, body: Bulk):
     s = svc(request)
     if body.ids is not None:
         ids = body.ids
-        if body.action in ("play", "queue"):  # keep the order the user sees
+        if body.action in ("play", "queue", "browser"):  # keep the order the user sees
             order = library.matching_ids(s.db, library.Filter.from_dict(body.filter or {}), body.sort, body.order)
             pos = {v: i for i, v in enumerate(order)}
             ids = sorted(ids, key=lambda i: pos.get(i, len(pos)))
@@ -116,6 +116,11 @@ async def bulk(request: Request, body: Bulk):
             await s.player.enqueue(tv_id, ids, play_now=body.action == "play", replace=body.action == "play")
         except TargetError as e:
             raise HTTPException(409, str(e))
+    elif body.action == "browser":   # nothing changes: the finished files, in order, for the browser player
+        done = {r["id"] for r in s.db.all(
+            f"SELECT id FROM videos WHERE id IN ({','.join('?' * len(ids))}) AND status='done'", ids)} if ids else set()
+        playable = [i for i in ids if i in done]
+        return {"ok": True, "count": len(playable), "ids": playable, "skipped": len(ids) - len(playable)}
     else:
         raise HTTPException(400, f"Unknown action {body.action}")
     return {"ok": True, "count": len(ids)}

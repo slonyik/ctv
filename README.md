@@ -75,6 +75,9 @@ watched/unwatched, minimum quality, pinned.
 Bulk actions work on a selection **or on everything matching the current filter**: play all in order (the TV
 advances by itself), add to queue, move to a folder (real subfolders under `data/media/`), pin, delete.
 The detail panel shows full metadata and play history, can play the file in the browser, and offers resume or play-from-start.
+**▶ Play in browser** (selection bar, and *Play queue in browser* in the TV queue panel) plays the list in order right in the
+web page, with previous/next and automatic advance; the TV and its queue are not touched. Only finished downloads play there,
+and the browser must support the codec (4K VP9-in-MKV files may not play in every browser).
 
 ## Videos already on the server
 *Settings → Server folders*: list one or more folders, and every video in them (mp4, mkv, webm, mov, avi, ts, …,

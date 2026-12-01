@@ -31,6 +31,8 @@ dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser m
   items or play one now. The TV moves to the next item when a video ends. Pressing stop on the TV remote does not skip ahead.
 - **Download only:** at most two background downloads run at a time (`CTV_MAX_DOWNLOADS`), and the rest wait their
   turn. *Play now* always starts immediately. Pressing Play on a video that is still downloading streams what has arrived so far.
+- **Watch on the phone or PC instead:** select videos in the library (or open the TV's **Queue** panel) and press
+  **▶ Play in browser**. They play in order in the web page; the TV is not affected. Videos still downloading are skipped.
 - **Playlists:** a playlist link with *play* plays the first video and queues the rest. With *queue* or *download*
   it queues or downloads every video.
 

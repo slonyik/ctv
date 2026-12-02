@@ -5,6 +5,7 @@ The **Send from phone** tab in the web UI shows the same instructions with your 
 
 - [Play, queue or just download a video from my phone](#play-queue-or-just-download-a-video-from-my-phone)
 - [Set up the Share button on Android / iPhone](#set-up-the-share-button-on-android--iphone)
+- [Turn the TV on or off from my phone](#turn-the-tv-on-or-off-from-my-phone)
 - [Does CTV download a video twice?](#does-ctv-download-a-video-twice)
 - [Start, stop or restart CTV](#start-stop-or-restart-ctv)
 - [Update yt-dlp and the other components](#update-yt-dlp-and-the-other-components)
@@ -66,6 +67,22 @@ The same works from a computer:
 ```sh
 curl -d url='https://youtu.be/VIDEO_ID' -d action=queue http://<server>/api/submit/form
 ```
+
+## Turn the TV on or off from my phone
+
+Two addresses do it with one tap. They act on the default TV; add `?tv_id=N` for another one (the ID is in the TVs page API, `/api/tvs`).
+
+| | Address |
+|---|---|
+| Turn on | `http://<server>/api/tv/on` |
+| Turn off | `http://<server>/api/tv/off` |
+
+- **No app:** open the address in the phone's browser and *Add to Home screen*. Tapping the icon shows "Turning on …" or the error.
+- **Android, HTTP Shortcuts:** new shortcut, method `POST`, that address, no body. Place it on the home screen as a widget.
+- **iPhone, Shortcuts:** *Get contents of URL* with that address and method `POST`. Add it to the home screen.
+
+Turn on needs the TV's MAC address (found by *Search the network* while the TV is on) and, on LG, *Turn on via Wi-Fi*
+enabled on the TV. Turn off needs a paired LG TV. You usually don't need *Turn on* before playing: CTV turns the TV on by itself.
 
 ## Does CTV download a video twice?
 

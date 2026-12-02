@@ -68,7 +68,8 @@ finalize: remux → media/<folder>/<title> [<id>].mp4 · ffprobe · screenshot �
 | iPhone | Shortcuts → *Get contents of URL*, POST form `url=` (Share Sheet input) |
 | Shell | `curl -d url='https://youtu.be/…' -d action=play http://server:8000/api/submit/form` |
 
-`action` is `play` (default), `queue` or `download`. The full API is at `http://server:8000/docs`.
+`action` is `play` (default), `queue` or `download`.
+To turn the TV on or off with one tap from a phone, use `http://server:8000/api/tv/on` and `/api/tv/off` (GET or POST; default TV, or `?tv_id=`). The full API is at `http://server:8000/docs`.
 
 ## Library
 Grid or list view · animated preview on hover · search across title/channel/description/tags (SQLite FTS5) ·

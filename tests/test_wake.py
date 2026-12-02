@@ -137,3 +137,33 @@ def test_power_off_when_idle_just_turns_off():
 def test_plain_dlna_tv_cannot_be_turned_off():
     with pytest.raises(TargetError, match="not supported"):
         asyncio.run(DlnaTarget({"id": 1, "name": "x", "ip": "1.2.3.4"}).power_off())
+
+
+# -- one-tap power URLs for phone shortcuts ----------------------------------------------------------
+from fastapi.testclient import TestClient
+
+from ctv.config import Config
+from ctv.main import create_app
+
+
+def test_power_shortcut_urls(tmp_path, monkeypatch):
+    with TestClient(create_app(Config(data_dir=tmp_path / "data"))) as c:
+        r = c.post("/api/tv/on")
+        assert r.status_code == 409 and "No TV" in r.json()["detail"]
+        page = c.get("/api/tv/on", headers={"accept": "text/html"})
+        assert page.status_code == 409 and "No TV" in page.text and "<p" in page.text
+
+        c.post("/api/config/import", json={"format": "ctv-config", "version": 1,
+                                           "tvs": [{"name": "Den", "ip": "192.0.2.1", "is_default": True},
+                                                   {"name": "Bed", "ip": "192.0.2.2"}]})
+        calls = []
+
+        async def control(tv_id, action, value=None):
+            calls.append((tv_id, action))
+        from ctv.player import PlayerManager
+        monkeypatch.setattr(PlayerManager, "control", lambda self, tv_id, action, value=None: control(tv_id, action))
+        tvs = {t["name"]: t["id"] for t in c.get("/api/tvs").json()}
+        assert c.get("/api/tv/on").json() == {"ok": True, "message": "Turning on Den…"}
+        assert c.post(f"/api/tv/off?tv_id={tvs['Bed']}").json()["message"] == "Bed turned off"
+        assert "Turning on Den" in c.get("/api/tv/on", headers={"accept": "text/html"}).text
+        assert calls == [(tvs["Den"], "wake"), (tvs["Bed"], "power_off"), (tvs["Den"], "wake")]

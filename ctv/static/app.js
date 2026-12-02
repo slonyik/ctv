@@ -952,7 +952,10 @@ function initHelp() {
   $("#bookmarklet").href = `javascript:(()=>{window.open('${o}/api/submit?url='+encodeURIComponent(location.href),'ctv','width=460,height=240')})()`;
   $("#android-url").textContent = `${o}/api/submit/form`;
   $("#ios-url").textContent = `${o}/api/submit/form`;
-  $("#curl-example").textContent = `curl -d url='https://youtu.be/VIDEO_ID' ${o}/api/submit/form\ncurl -d url='https://youtu.be/VIDEO_ID' -d action=download ${o}/api/submit/form\n# action = play | queue | download`;
+  $("#curl-example").textContent = `curl -d url='https://youtu.be/VIDEO_ID' ${o}/api/submit/form\ncurl -d url='https://youtu.be/VIDEO_ID' -d action=download ${o}/api/submit/form\n# action = play | queue | download\ncurl -X POST ${o}/api/tv/on     # or /api/tv/off`;
+  for (const [id, path, label] of [["#tv-on-url", "/api/tv/on", "⏻ Turn TV on"], ["#tv-off-url", "/api/tv/off", "⏻ Turn TV off"]]) {
+    $(id).href = o + path; $(id).textContent = `${label} · ${o}${path}`; $(id).target = "_blank";
+  }
   const nick = $("#nickname");
   nick.value = localStorage.getItem("ctv.name") || "";
   nick.addEventListener("change", () => {

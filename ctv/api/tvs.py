@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import logging
 
+from html import escape
+
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from ..db import now
 from ..targets import KINDS, TargetError, discovery
-from .deps import svc
+from .deps import client_name, svc
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
@@ -167,3 +170,35 @@ async def queue_remove(request: Request, tv_id: int, vid: int):
         sess.queue.remove(vid)
     s._publish(sess)
     return sess.to_dict()
+
+
+# -- one-tap power for phone shortcuts and bookmarks ----------------------------------------------
+async def _power(request: Request, action: str, tv_id: int | None):
+    """GET or POST, for the default TV or ?tv_id=. Browsers get a small page, shortcut apps get JSON."""
+    s = svc(request)
+    try:
+        tv = s.player.tv(tv_id)
+        await s.player.control(tv["id"], action)
+        ok, msg = True, (f"Turning on {tv['name']}…" if action == "wake" else f"{tv['name']} turned off")
+        log.info("%s via shortcut by %s", msg, client_name(request))
+    except (TargetError, ValueError) as e:
+        ok, msg = False, str(e)
+        log.warning("Shortcut %s failed: %s", action, msg)
+    if "text/html" in request.headers.get("accept", ""):
+        return HTMLResponse(f"""<!doctype html><meta name=viewport content="width=device-width">
+<title>CTV</title><body style="font:18px system-ui;padding:2em;background:#111;color:#eee">
+<p style="color:{'#8f8' if ok else '#f88'}">{escape(msg)}</p><p><a style="color:#8cf" href="/">Open CTV</a></p>""",
+                            status_code=200 if ok else 409)
+    if not ok:
+        raise HTTPException(409, msg)
+    return {"ok": True, "message": msg}
+
+
+@router.api_route("/tv/on", methods=["GET", "POST"])
+async def tv_on(request: Request, tv_id: int | None = None):
+    return await _power(request, "wake", tv_id)
+
+
+@router.api_route("/tv/off", methods=["GET", "POST"])
+async def tv_off(request: Request, tv_id: int | None = None):
+    return await _power(request, "power_off", tv_id)

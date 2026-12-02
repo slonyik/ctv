@@ -254,6 +254,14 @@ class PlayerManager:
             s.queue.clear()
         elif action == "wake":
             await t.wake()
+        elif action == "power_off":
+            if s.current is not None:   # stop first so the resume position is kept and the queue does not advance
+                s.manual_stop = True
+                try:
+                    await t.stop()
+                except TargetError:
+                    pass
+            await t.power_off()
         else:
             raise ValueError(f"Unknown action {action}")
         self._ensure_monitor(s)

@@ -426,6 +426,7 @@ function renderTvList() {
       <div class="acts">
         ${t.capabilities.includes("pair") ? `<button data-tv-act="pair" title="Shows a prompt on the TV — accept it with the remote">${t.paired ? "Re-pair" : "Pair"}</button>` : ""}
         ${t.capabilities.includes("wake") ? '<button data-tv-act="wake">Turn on</button>' : ""}
+        ${t.capabilities.includes("power_off") ? `<button data-tv-act="off"${t.paired ? "" : ' disabled title="Pair the TV first"'}>Turn off</button>` : ""}
         <button data-tv-act="test">Check</button>
         ${t.is_default ? "" : '<button data-tv-act="default">Make default</button>'}
         <button data-tv-act="delete" class="danger">Remove</button>
@@ -451,6 +452,7 @@ $("#tv-list").addEventListener("click", async (e) => {
   try {
     if (act === "pair") { b.disabled = true; b.textContent = "Accept on TV…"; const r = await api(`/api/tvs/${id}/pair`, { method: "POST" }); toast(`Paired${r.model ? " with " + r.model : ""}${r.max_height ? ` (max ${r.max_height}p)` : ""}`, "ok"); }
     if (act === "wake") { await api(`/api/player/${id}/wake`, { method: "POST" }); toast("Wake signal sent", "ok"); }
+    if (act === "off") await powerOff(id);
     if (act === "test") { const p = await refreshPlayer(id); toast(p.online ? `Online — ${p.state}` : `Offline: ${p.error || ""}`, p.online ? "ok" : "error"); }
     if (act === "default") await api(`/api/tvs/${id}`, { method: "PATCH", body: { is_default: true } });
     if (act === "delete") { if (!confirm("Remove this TV?")) return; await api(`/api/tvs/${id}`, { method: "DELETE" }); }
@@ -514,12 +516,20 @@ async function renderPlayer() {
   $("#np-play").textContent = p.state === "PLAYING" ? "⏸" : "▶";
   if (p.volume != null && document.activeElement !== $("#np-vol")) $("#np-vol").value = p.volume;
   $("#np-qcount").textContent = (p.queue || []).length;
+  const tv = state.tvs.find((t) => t.id === state.tvId);
+  $("#np-off").hidden = !(tv && tv.capabilities.includes("power_off") && tv.paired);
   if (!$("#np-queue-list").hidden) renderQueue();
 }
 async function renderQueue() {
   const p = state.player[state.tvId] || {};
   const rows = await Promise.all((p.queue || []).map(async (id, i) => { const v = await videoInfo(id); return `<div class="qi"><span>${i + 1}. ${esc(v ? v.title : "#" + id)}</span><button class="link" data-qplay="${id}">Play now</button><button class="link" data-qrm="${id}">Remove</button></div>`; }));
   $("#np-queue-list").innerHTML = (rows.join("") || '<p class="muted">Queue is empty.</p>') + (rows.length ? '<button class="link" data-qbrowser>▶ Play queue in browser</button><button class="link" data-qclear>Clear queue</button>' : "");
+}
+async function powerOff(tvId) {
+  const p = state.player[tvId], tv = state.tvs.find((t) => t.id === tvId);
+  if (p && p.current && ["PLAYING", "PAUSED"].includes(p.state) && !confirm(`Stop playback and turn off ${tv ? tv.name : "the TV"}?`)) return;
+  onPlayer(await api(`/api/player/${tvId}/power_off`, { method: "POST" }));
+  toast(`${tv ? tv.name : "TV"} turned off`, "ok");
 }
 async function ctl(action, value) {
   if (!state.tvId) return;
@@ -528,6 +538,7 @@ async function ctl(action, value) {
 }
 $("#np-play").addEventListener("click", () => ctl(state.player[state.tvId]?.state === "PLAYING" ? "pause" : "resume"));
 $("#np-stop").addEventListener("click", () => ctl("stop"));
+$("#np-off").addEventListener("click", () => powerOff(state.tvId).catch((err) => toast(err.message, "error")));
 $("#np-next").addEventListener("click", () => ctl("next"));
 $("#np-seek").addEventListener("input", (e) => { seeking = true; $("#np-pos").textContent = fmt.dur(Number(e.target.value)); });
 $("#np-seek").addEventListener("change", async (e) => { await ctl("seek", Number(e.target.value)); seeking = false; });

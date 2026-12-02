@@ -37,7 +37,7 @@ docker compose up -d --build     # http://<server-ip>:8000 · logs: docker compo
 * Turn on DLNA playback: *Settings → General → Devices → TV Management → "LG Connect Apps"*
   (older webOS: *Network → LG Connect Apps*). Without it the TV appears with "DLNA not enabled".
 * Optional: on the TVs page click **Pair** and accept the prompt on the TV. Pairing turns on: auto-detecting 4K panels,
-  a "▶ Now playing" banner, volume through webOS, and **Turn on** (also enable *Settings → General → Devices →
+  a "▶ Now playing" banner, volume through webOS, **Turn off** (TVs page, or ⏻ in the now-playing bar; stops playback first and keeps the resume position), and **Turn on** (also enable *Settings → General → Devices →
   "Turn on via Wi-Fi/Mobile"* for wake-on-LAN).
 * **Automatic turn-on:** when playback starts and the TV is off, CTV turns it on first and starts the video once the TV
   is up (about 10–30 s). A paired LG reports whether it is off; other TVs are woken after a failed play attempt. Needs the

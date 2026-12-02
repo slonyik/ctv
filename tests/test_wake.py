@@ -106,3 +106,34 @@ def test_gives_up_when_the_tv_never_comes_on():
     with pytest.raises(TargetError, match="did not come on"):
         run(t)
     assert t.wakes == 1
+
+
+# -- turning the TV off ------------------------------------------------------------------------------
+from ctv.player import Session
+from ctv.targets.dlna import DlnaTarget
+
+
+def control(target, current):
+    calls = []
+    s = Session(1)
+    s.current = current
+    target.stop = lambda: calls.append("stop") or asyncio.sleep(0)
+    target.power_off = lambda: calls.append("off") or asyncio.sleep(0)
+    pm = SimpleNamespace(target=lambda i: target, session=lambda i: s, _ensure_monitor=lambda s: None, _publish=lambda s: None)
+    asyncio.run(PlayerManager.control(pm, 1, "power_off"))
+    return calls, s
+
+
+def test_power_off_stops_playback_first_and_keeps_the_queue():
+    calls, s = control(FakeTv(on=True), current=7)
+    assert calls == ["stop", "off"] and s.manual_stop
+
+
+def test_power_off_when_idle_just_turns_off():
+    calls, _ = control(FakeTv(on=True), current=None)
+    assert calls == ["off"]
+
+
+def test_plain_dlna_tv_cannot_be_turned_off():
+    with pytest.raises(TargetError, match="not supported"):
+        asyncio.run(DlnaTarget({"id": 1, "name": "x", "ip": "1.2.3.4"}).power_off())

@@ -36,7 +36,7 @@ def send_wol(mac: str, tv_ip: str) -> None:
 
 
 class LgWebOsTarget(DlnaTarget):
-    capabilities = frozenset({"pause", "seek", "volume", "wake", "notify", "pair"})
+    capabilities = frozenset({"pause", "seek", "volume", "wake", "power_off", "notify", "pair"})
 
     def __init__(self, tv: dict, on_location_change=None, on_paired=None):
         super().__init__(tv, on_location_change)
@@ -80,6 +80,18 @@ class LgWebOsTarget(DlnaTarget):
         except Exception:
             if not self.tv.get("mac"):
                 raise TargetError("No MAC address known for wake-on-LAN (re-discover while the TV is on)")
+
+    async def power_off(self) -> None:
+        """Standby via webOS (needs pairing). An unreachable TV is treated as already off."""
+        try:
+            client = await self._webos()
+        except TargetError:
+            if not self.tv.get("webos_client_key"):
+                raise
+            raise TargetError(f"TV '{self.tv.get('name')}' is not answering (already off?)") from None
+        await client.power_off()
+        await self.close()   # the connection dies with the TV; reconnect fresh next time
+        log.info("Turned off LG TV %s", self.tv.get("name"))
 
     async def is_on(self) -> bool | None:
         """Paired LG: on = webOS answers and the screen is on. Unpaired: unknown."""

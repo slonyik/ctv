@@ -230,6 +230,6 @@ Use one or the other. Both listen on port 8000.
 ## 8. Deliberate limits
 
 - **Security:** no users, authentication or HTTPS. Anyone on the LAN can use the API, including turning the TV on and off.
-  Run it only on a trusted network.
+  Run it only on a trusted network. HTTPS can be added in front with a reverse proxy: see [HTTPS.md](HTTPS.md).
 - **Storage and state:** single process with one SQLite file. Downloads in progress and the play queue are lost on restart.
 - **No transcoding:** the TV must support the file's codecs. CTV picks H.264/AAC up to 1080p, and VP9 in MKV for 4K.

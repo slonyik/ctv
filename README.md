@@ -181,5 +181,5 @@ API: `GET /api/config/export[?keys=false]`, `POST /api/config/import[?dry_run=tr
 * Logs: the **Logs** tab (filter *Warnings*), or `docker compose logs -f` / `journalctl -u ctv -f`.
 
 ## Not included yet (by design)
-No users, authentication or HTTPS. Run it only on a trusted LAN. Downloading may conflict with a site's terms of
+No users or authentication, and plain HTTP by default. Run it only on a trusted LAN. To add HTTPS (your own local CA or a certificate from a public CA), see **[docs/HTTPS.md](docs/HTTPS.md)**. Downloading may conflict with a site's terms of
 service; this tool is for personal use, and that responsibility is yours.

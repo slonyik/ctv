@@ -58,6 +58,10 @@ class Target(ABC):
     async def notify(self, message: str) -> None:
         pass
 
+    async def is_on(self) -> bool | None:
+        """True/False if the TV can tell whether it is on (screen on); None if unknown."""
+        return None
+
     async def pair(self) -> dict:
         raise TargetError("Pairing is not needed for this TV")
 

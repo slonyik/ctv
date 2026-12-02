@@ -48,6 +48,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "default_folder": "",       # "" = media root
     "resume_playback": True,
     "notify_on_tv": True,       # LG toast "Now playing ..."
+    "auto_wake": True,          # turn the TV on (wake-on-LAN / webOS) when playback starts
     "scan_folders": [],         # server folders whose videos are indexed in place
     "scan_interval_minutes": 15,  # automatic rescan (0 = only on "Scan now")
     "update_policy": "auto_ytdlp",  # manual | notify | auto_ytdlp (see updater.py)

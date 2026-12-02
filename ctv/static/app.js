@@ -721,7 +721,7 @@ $("#cfg-import").addEventListener("click", () => { $("#cfg-file").value = ""; $(
 let cfgData = null;
 const CFG_LABELS = { min_height: "Minimum quality", max_height: "Maximum quality", buffer_seconds: "Buffer (s)", preview_format: "Preview animation",
   preview_seconds: "Preview length (s)", retention_gb: "Keep library under (GB)", default_folder: "Default folder", resume_playback: "Resume videos",
-  notify_on_tv: "\"Now playing\" message", scan_folders: "Server folders", scan_interval_minutes: "Rescan every (min)", update_policy: "Automatic updates" };
+  notify_on_tv: "\"Now playing\" message", auto_wake: "Turn TV on automatically", scan_folders: "Server folders", scan_interval_minutes: "Rescan every (min)", update_policy: "Automatic updates" };
 const cfgVal = (v) => esc(Array.isArray(v) ? (v.join(", ") || "(none)") : v === "" ? "(empty)" : String(v));
 async function cfgPreview() {
   const r = await api(`/api/config/import?dry_run=true&replace_tvs=${$("#cfg-replace").checked}`, { method: "POST", body: cfgData });

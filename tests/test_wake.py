@@ -31,3 +31,78 @@ def test_no_route_falls_back_to_os_choice(monkeypatch):
     monkeypatch.setattr(lg_webos, "send_magic_packet", lambda mac, **kw: calls.append(kw))
     lg_webos.send_wol("02:00:00:00:00:01", "10.1.1.1")
     assert all(kw["interface"] is None for kw in calls)
+
+
+# -- turning the TV on automatically when playback starts ------------------------------------------
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from ctv import player as player_mod
+from ctv.player import PlayerManager
+from ctv.targets import PlayRequest, TargetError
+
+
+class FakeTv:
+    capabilities = frozenset({"wake"})
+
+    def __init__(self, on, fail_first=0):
+        self.on, self.fail_first, self.plays, self.wakes = on, fail_first, 0, 0
+
+    async def is_on(self):
+        return self.on
+
+    async def wake(self):
+        self.wakes += 1
+
+    async def play(self, req):
+        self.plays += 1
+        if self.plays <= self.fail_first:
+            raise TargetError("not reachable")
+
+
+def run(target, auto_wake=True):
+    toasts = []
+    pm = SimpleNamespace(db=SimpleNamespace(settings=lambda: {"auto_wake": auto_wake}),
+                         bus=SimpleNamespace(publish=lambda kind, data: toasts.append(data["message"])))
+    pm._wake = lambda tv, t: PlayerManager._wake(pm, tv, t)
+    tv = {"id": 1, "name": "LG"}
+    asyncio.run(PlayerManager._play_waking(pm, tv, target, PlayRequest(url="http://x/1.mp4", title="t", mime="video/mp4", seekable=True)))
+    return toasts
+
+
+@pytest.fixture(autouse=True)
+def fast(monkeypatch):
+    monkeypatch.setattr(player_mod, "WAKE_RETRY", 0)
+    monkeypatch.setattr(player_mod, "WAKE_TIMEOUT", 0.2)
+
+
+def test_tv_on_plays_without_waking():
+    t = FakeTv(on=True)
+    assert run(t) == [] and (t.wakes, t.plays) == (0, 1)
+
+
+def test_tv_reported_off_is_woken_first_and_retried_while_booting():
+    t = FakeTv(on=False, fail_first=2)
+    assert run(t) == ["Turning on LG…"] and (t.wakes, t.plays) == (1, 3)
+
+
+def test_unknown_state_wakes_after_a_failed_attempt():
+    t = FakeTv(on=None, fail_first=1)
+    run(t)
+    assert (t.wakes, t.plays) == (1, 2)
+
+
+def test_setting_off_never_wakes():
+    t = FakeTv(on=False, fail_first=1)
+    with pytest.raises(TargetError, match="not reachable"):
+        run(t, auto_wake=False)
+    assert t.wakes == 0
+
+
+def test_gives_up_when_the_tv_never_comes_on():
+    t = FakeTv(on=False, fail_first=10**6)
+    with pytest.raises(TargetError, match="did not come on"):
+        run(t)
+    assert t.wakes == 1

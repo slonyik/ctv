@@ -39,6 +39,9 @@ docker compose up -d --build     # http://<server-ip>:8000 · logs: docker compo
 * Optional: on the TVs page click **Pair** and accept the prompt on the TV. Pairing turns on: auto-detecting 4K panels,
   a "▶ Now playing" banner, volume through webOS, and **Turn on** (also enable *Settings → General → Devices →
   "Turn on via Wi-Fi/Mobile"* for wake-on-LAN).
+* **Automatic turn-on:** when playback starts and the TV is off, CTV turns it on first and starts the video once the TV
+  is up (about 10–30 s). A paired LG reports whether it is off; other TVs are woken after a failed play attempt. Needs the
+  TV's MAC address (found by *Search the network* while the TV is on). Switch it off in *Settings → Turn the TV on automatically*.
 
 ## How it works
 
@@ -96,7 +99,7 @@ TVs play the files as they are (no transcoding), so the codecs must be ones your
 
 ## Configuration
 Runtime settings are in the web UI (*Settings*): minimum and maximum quality (default 1080p, also capped per TV),
-buffer seconds, preview format (animated WebP by default, GIF optional), retention limit in GB (oldest unpinned videos are
+buffer seconds, turning the TV on automatically when playback starts, preview format (animated WebP by default, GIF optional), retention limit in GB (oldest unpinned videos are
 removed first), default folder, resume playback, TV notifications.
 
 Environment variables (set in `/etc/systemd/system/ctv.service`):

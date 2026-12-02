@@ -34,6 +34,8 @@ dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser m
   turn. *Play now* always starts immediately. Pressing Play on a video that is still downloading streams what has arrived so far.
 - **Watch on the phone or PC instead:** select videos in the library (or open the TV's **Queue** panel) and press
   **▶ Play in browser**. They play in order in the web page; the TV is not affected. Videos still downloading are skipped.
+- **TV is off?** *Play now* turns it on first (wake-on-LAN) and starts the video once it is up, typically 10–30 s later.
+  On LG, enable *Settings → General → Devices → "Turn on via Wi-Fi"* on the TV. You can switch this off in CTV's Settings.
 - **Playlists:** a playlist link with *play* plays the first video and queues the rest. With *queue* or *download*
   it queues or downloads every video.
 

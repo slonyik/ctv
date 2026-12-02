@@ -81,6 +81,18 @@ class LgWebOsTarget(DlnaTarget):
             if not self.tv.get("mac"):
                 raise TargetError("No MAC address known for wake-on-LAN (re-discover while the TV is on)")
 
+    async def is_on(self) -> bool | None:
+        """Paired LG: on = webOS answers and the screen is on. Unpaired: unknown."""
+        if not self.tv.get("webos_client_key"):
+            return None
+        try:
+            client = await self._webos()
+            state = (await client.get_power_state()).get("state")
+        except Exception:   # webOS not answering: the TV is off (or in deep standby)
+            return False
+        log.debug("LG %s power state: %s", self.tv.get("name"), state)
+        return state not in ("Power Off", "Suspend", "Active Standby", "Screen Off")
+
     async def notify(self, message: str) -> None:
         try:
             await (await self._webos()).send_message(message)

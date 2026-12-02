@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 
 from .config import Config
@@ -17,6 +18,8 @@ MIME = {"ts": "video/mp2t", "m2ts": "video/mp2t", "mkv": "video/x-matroska", "mp
         "webm": "video/webm", "mov": "video/quicktime", "avi": "video/x-msvideo", "mpg": "video/mpeg",
         "mpeg": "video/mpeg", "wmv": "video/x-ms-wmv", "flv": "video/x-flv", "3gp": "video/3gpp"}
 POLL_SECONDS = 2.0
+WAKE_TIMEOUT = 60      # seconds to keep retrying playback while a TV turns on
+WAKE_RETRY = 3
 IDLE_STOP_SECONDS = 600
 
 
@@ -140,7 +143,7 @@ class PlayerManager:
         s.manual_stop, s.seen_playing = False, False
         s.current, s.current_url = None, ""   # don't attribute polls during the switch to any video
         log.info("TV %s (%s): playing video %s \"%s\" (%s) %s", tv_id, tv["name"], vid, video["title"], kind, req.url)
-        await target.play(req)
+        await self._play_waking(tv, target, req)
         s.current, s.current_kind, s.current_url, s.idle_since = vid, kind, req.url, None
         s.play_id = self.db.insert("plays", {"video_id": vid, "tv_id": tv_id, "started_at": now()})
         self.db.run("UPDATE videos SET play_count=play_count+1, last_played_at=? WHERE id=?", [now(), vid])
@@ -155,6 +158,35 @@ class PlayerManager:
             asyncio.create_task(self._seek_when_playing(tv_id, pos))
         self._ensure_monitor(s)
         self._publish(s)
+
+    async def _play_waking(self, tv: dict, target: Target, req: PlayRequest) -> None:
+        """Play; with auto_wake, turn the TV on first if it says it is off, or after a failed attempt,
+        then keep retrying while it boots (its DLNA renderer appears some seconds after the screen)."""
+        can_wake = self.db.settings()["auto_wake"] and "wake" in target.capabilities
+        if can_wake and await target.is_on() is False:
+            await self._wake(tv, target)
+        else:
+            try:
+                return await target.play(req)
+            except TargetError as e:
+                if not can_wake:
+                    raise
+                log.info("TV %s did not accept playback (%s); turning it on", tv["name"], e)
+                await self._wake(tv, target)
+        deadline = time.monotonic() + WAKE_TIMEOUT
+        while True:
+            try:
+                return await target.play(req)
+            except TargetError as e:
+                if time.monotonic() >= deadline:
+                    raise TargetError(f"TV '{tv['name']}' did not come on within {WAKE_TIMEOUT} s: {e}") from None
+                await asyncio.sleep(WAKE_RETRY)
+
+    async def _wake(self, tv: dict, target: Target) -> None:
+        self.bus.publish("toast", {"level": "info", "message": f"Turning on {tv['name']}…"})
+        log.info("TV %s (%s): turning on before playback", tv["id"], tv["name"])
+        await target.wake()
+        await asyncio.sleep(WAKE_RETRY)
 
     async def _seek_when_playing(self, tv_id: int, pos: float) -> None:
         for _ in range(15):

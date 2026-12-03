@@ -105,6 +105,14 @@ SCHEMA = [
     );
     CREATE INDEX sessions_user ON sessions(user_id);
     """,
+    # v4: video owners, private videos (stored in media/.private/<user id>/) and per-user private quota
+    """
+    ALTER TABLE videos ADD COLUMN owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE videos ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE videos ADD COLUMN media_key TEXT NOT NULL DEFAULT '';  -- secret in the TV's URL and file names
+    CREATE INDEX videos_owner ON videos(owner_id, private);
+    ALTER TABLE users ADD COLUMN private_quota_mb INTEGER;              -- NULL = the private_quota_gb setting
+    """,
 ]
 
 
@@ -184,4 +192,5 @@ def decode_video(row: dict | None) -> dict | None:
     except ValueError:
         row["tags"] = []
     row["pinned"] = bool(row.get("pinned"))
+    row["private"] = bool(row.get("private"))
     return row

@@ -65,16 +65,26 @@ The first visit asks you to create the **admin** account. The admin adds the oth
 | | Admin | User | Guest (optional) |
 |---|---|---|---|
 | Browse the library, play on the TV, remote control, turn the TV on/off | ✓ | ✓ | ✓ |
-| Send links, edit, move, pin and delete videos, manage folders | ✓ | ✓ | |
+| Send links (also 🔒 private ones), manage folders | ✓ | ✓ | |
+| Rename, move, pin, make private/share and delete **their own** videos | ✓ (any video) | ✓ | |
 | Settings, adding/pairing TVs, updates, logs, restart, backup, users | ✓ | | |
 
 * Browsers stay signed in for a year (cookie). "Sent by" in the library is the user's name.
+* **Owners:** a video belongs to the user who sent it. Only they and admins can change or delete it; everyone can
+  play it. Videos from before sign-in existed, and scanned server folders, have no owner (admin-only); an admin can
+  assign one in the video's details.
+* **🔒 Private videos** (tick 🔒 when sending, or *Make private* in the details) are visible only to their owner and
+  admins. They live in `data/media/.private/<user id>/` and count toward the owner's **private space** (1 GB by
+  default: *Settings → Access*, per user in *Settings → Users*). When it is full, new private downloads are refused;
+  nothing is deleted automatically, and the library size limit never removes private videos. *Share with everyone*
+  moves the video back into the library and frees the space. Shortcuts send `private=1`.
 * **Guest mode** (*Settings → Access*, off by default) lets people who are not signed in browse and play.
 * Shortcuts and scripts sign in with the user's **API token** (*Send from phone* tab): `Authorization: Bearer <token>`,
   `X-CTV-Token: <token>`, `?token=<token>` or a `token` form field. Making a new token disables the old one.
   Tokens are hidden in the log.
 * The TV reads `/media` and `/stream` without signing in (TVs can't sign in), so anyone on the LAN who knows a
-  video's number can fetch the file.
+  shared video's number can fetch the file. Private videos are served only with a secret key in the URL (which CTV
+  gives the TV) or to a signed-in owner or admin.
 * Forgot the admin password? `python -m ctv.usercli passwd NAME` on the server (systemd: in the app folder as the
   service user; Docker: `docker compose exec ctv python -m ctv.usercli passwd NAME`). `list`, `add NAME --admin`,
   `admin NAME on|off` and `delete NAME` also exist.

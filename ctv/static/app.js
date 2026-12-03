@@ -113,7 +113,9 @@ $("#send").addEventListener("submit", async (e) => {
   const action = $("#send-action").value;
   try {
     // "Play in browser": download (browsers can't play the growing TV stream), then open the player when finished
-    const r = await api("/api/submit", { method: "POST", body: { url, action: action === "browser" ? "download" : action, tv_id: tvIdOrNull($("#send-tv").value) } });
+    const priv = $("#send-private").checked;
+    const r = await api("/api/submit", { method: "POST", body: { url, action: action === "browser" ? "download" : action, tv_id: tvIdOrNull($("#send-tv").value), private: priv } });
+    if (priv) refreshMe();
     $("#send-url").value = "";
     if (action === "browser") { browserWhenDone(r.video_id); return; }
     toast(r.existing ? "Already in the library" + (action === "download" ? "" : " — sending to TV") :
@@ -162,7 +164,7 @@ function cardState(v) {
     return `<div class="state"><div>${esc(label)}</div><div class="bar"><i style="width:${st === "downloading" ? pct : st === "finalizing" ? 100 : 3}%"></i></div></div>`;
   }
   if (v.status === "failed" || v.status === "cancelled")
-    return `<div class="state failed"><div>⚠ ${esc(v.error || v.status)}</div><button data-act="retry" class="member-only">Retry</button></div>`;
+    return `<div class="state failed"><div>⚠ ${esc(v.error || v.status)}</div>${v.can_change ? '<button data-act="retry">Retry</button>' : ""}</div>`;
   return `<div class="quick"><button data-act="play" title="Play on TV">▶</button><button data-act="queue" title="Add to TV queue">＋</button></div>`;
 }
 
@@ -174,13 +176,15 @@ function cardHtml(v, playingId) {
     <div class="media"><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt="">
       <input type="checkbox" class="sel-box" ${sel ? "checked" : ""} title="Select">
       ${v.pinned ? '<span class="pin" title="Pinned">★</span>' : ""}
-      <div class="badges">${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
+      <div class="badges">${lockBadge(v)}${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
       ${cardState(v)}
     </div>
     <div class="info"><div class="title" title="${esc(v.title)}">${esc(v.title)}</div><div class="meta">${esc(meta)}${v.submitted_by ? " · " + esc(v.submitted_by) : ""}</div></div>
   </div>`;
 }
 
+// 🔒 on private videos; admins also see whose it is
+const lockBadge = (v) => (v.private ? `<span class="badge lock" title="Private: only ${v.mine ? "you" : esc(v.submitted_by)} and admins can see it">🔒${v.mine ? "" : " " + esc(v.submitted_by)}</span>` : "");
 const LIST_COLS = [
   ["", null], ["", null], ["Title", "title"], ["Channel", "channel", "hide-sm"], ["Length", "duration", "num"], ["Quality", "resolution", "num hide-sm"],
   ["Size", "size", "num hide-sm"], ["Added", "added", "hide-sm"], ["Watched", "watched", "hide-sm"], ["Plays", "plays", "num hide-sm"], ["Sent by", null, "hide-sm"], ["Folder", null, "hide-sm"],
@@ -191,7 +195,7 @@ function rowHtml(v, playingId) {
   return `<tr class="item${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}" data-id="${v.id}">
     <td><input type="checkbox" class="sel-box" ${sel ? "checked" : ""}></td>
     <td><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt=""></td>
-    <td class="tt">${v.pinned ? "★ " : ""}${esc(v.title)}${status}</td>
+    <td class="tt">${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}${status}</td>
     <td class="hide-sm">${esc(v.channel)}</td>
     <td class="num">${fmt.dur(v.duration)}</td>
     <td class="num hide-sm">${fmt.res(v)}</td>
@@ -302,7 +306,8 @@ async function bulk(action, ids) {
   try {
     const r = await api("/api/videos/bulk", { method: "POST", body });
     if (action === "browser") { browserPlay(r.ids, r.skipped); return; }
-    toast({ play: `Playing ${r.count} video(s) in order`, queue: `Queued ${r.count}`, delete: `Deleted ${r.count}`, move: `Moved ${r.count}`, pin: `Pinned ${r.count}`, unpin: `Unpinned ${r.count}` }[action], "ok");
+    toast({ play: `Playing ${r.count} video(s) in order`, queue: `Queued ${r.count}`, delete: `Deleted ${r.count}`, move: `Moved ${r.count}`, pin: `Pinned ${r.count}`, unpin: `Unpinned ${r.count}` }[action] +
+      (r.skipped ? ` · ${r.skipped} skipped (${["delete", "move", "pin", "unpin"].includes(action) ? "not yours, or private" : "not available"})` : ""), r.skipped && !r.count ? "error" : "ok");
     if (["delete", "move"].includes(action)) { state.selected.clear(); state.allMatching = false; }
     scheduleReload();
   } catch (err) { toast(err.message, "error"); }
@@ -511,7 +516,7 @@ async function renderPlayer() {
   $("#np").hidden = !show;
   if (!show) return;
   const v = p.current ? await videoInfo(p.current) : null;
-  $("#np-title").textContent = v ? v.title : active ? "Playing" : "Queue ready";
+  $("#np-title").textContent = v ? v.title : p.current ? "🔒 Private video" : active ? "Playing" : "Queue ready";
   $("#np-thumb").src = v ? thumbUrl(v) : PLACEHOLDER;
   $("#np-state").textContent = (p.state || "").toLowerCase() + (p.current_kind === "stream" ? " · streaming" : "");
   const dur = p.duration || (v && v.duration) || 0;
@@ -527,7 +532,7 @@ async function renderPlayer() {
 }
 async function renderQueue() {
   const p = state.player[state.tvId] || {};
-  const rows = await Promise.all((p.queue || []).map(async (id, i) => { const v = await videoInfo(id); return `<div class="qi"><span>${i + 1}. ${esc(v ? v.title : "#" + id)}</span><button class="link" data-qplay="${id}">Play now</button><button class="link" data-qrm="${id}">Remove</button></div>`; }));
+  const rows = await Promise.all((p.queue || []).map(async (id, i) => { const v = await videoInfo(id); return `<div class="qi"><span>${i + 1}. ${esc(v ? v.title : "🔒 Private video")}</span><button class="link" data-qplay="${id}">Play now</button><button class="link" data-qrm="${id}">Remove</button></div>`; }));
   $("#np-queue-list").innerHTML = (rows.join("") || '<p class="muted">Queue is empty.</p>') + (rows.length ? '<button class="link" data-qbrowser>▶ Play queue in browser</button><button class="link" data-qclear>Clear queue</button>' : "");
 }
 async function powerOff(tvId) {
@@ -621,23 +626,24 @@ async function openDrawer(id) {
   let v;
   try { v = await api(`/api/videos/${id}`); } catch (err) { toast(err.message, "error"); return; }
   state.videoCache.set(id, v);
-  const done = v.status === "done";
+  const done = v.status === "done", ch = v.can_change;
   const row = (k, val) => (val == null || val === "" || val === "–" ? "" : `<dt>${k}</dt><dd>${val}</dd>`);
   $("#drawer-body").innerHTML = `
     <div class="hero">${done ? `<video controls preload="none" poster="${thumbUrl(v)}" src="/media/${v.id}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
-    <h2>${v.pinned ? "★ " : ""}${esc(v.title)}</h2>
+    <h2>${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}</h2>
     <div class="acts">
-      ${v.status === "failed" || v.status === "cancelled" ? '<button data-d="retry" class="primary member-only">Retry download</button>' : `<button data-d="play" class="primary">▶ Play on TV${v.resume_position > 30 && done ? ` (resume ${fmt.dur(v.resume_position)})` : ""}</button>`}
+      ${v.status === "failed" || v.status === "cancelled" ?  (ch ? '<button data-d="retry" class="primary">Retry download</button>' : "") : `<button data-d="play" class="primary">▶ Play on TV${v.resume_position > 30 && done ? ` (resume ${fmt.dur(v.resume_position)})` : ""}</button>`}
       ${v.resume_position > 30 && done ? '<button data-d="start">⏮ From start</button>' : ""}
       <button data-d="queue">＋ Queue</button>
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
-      ${ACTIVE.includes(v.status) ? '<button class="member-only" data-d="cancel">Cancel download</button>' : ""}
-      <button class="member-only" data-d="move">Move…</button>
-      <button class="member-only" data-d="pin">${v.pinned ? "☆ Unpin" : "★ Pin"}</button>
-      <button class="member-only" data-d="rename">Rename</button>
+      ${ch && ACTIVE.includes(v.status) ? '<button data-d="cancel">Cancel download</button>' : ""}
+      ${ch && !v.private ? '<button data-d="move">Move…</button>' : ""}
+      ${ch ? `<button data-d="pin">${v.pinned ? "☆ Unpin" : "★ Pin"}</button><button data-d="rename">Rename</button>` : ""}
+      ${ch && !v.external ? (v.private ? '<button data-d="share" title="Everyone can see it; it no longer uses your private space">Share with everyone</button>'
+        : '<button data-d="private" title="Only you and admins can see it; it moves into your private space">🔒 Make private</button>') : ""}
       ${v.url && !v.external ? `<a href="${esc(v.url)}" target="_blank" rel="noopener"><button>Original ↗</button></a>` : ""}
       ${done ? `<a href="/media/${v.id}" download><button>Download file</button></a>` : ""}
-      <button data-d="delete" class="danger member-only">${v.external ? "Remove from library" : "Delete"}</button>
+      ${ch ? `<button data-d="delete" class="danger">${v.external ? "Remove from library" : "Delete"}</button>` : ""}
     </div>
     <dl>
       ${row("Status", esc(v.status) + (v.error ? ` — <span style="color:var(--err)">${esc(v.error)}</span>` : ""))}
@@ -652,6 +658,8 @@ async function openDrawer(id) {
       ${row(v.external ? "File (on server)" : "File", esc(v.path))}
       ${row(v.external ? "File date" : "Added", fmt.datetime(v.created_at))}
       ${row(v.external ? "" : "Sent by", v.external ? "" : esc(v.submitted_by))}
+      ${row("Visibility", v.private ? `🔒 Private — only ${v.mine ? "you" : esc(v.submitted_by)} and admins can see it` : "Everyone")}
+      ${state.role === "admin" ? `<dt>Owner</dt><dd><select id="d-owner"><option value="0">— nobody (admins only)</option></select></dd>` : row("Owner", v.owner_id == null ? "— (only admins can change it)" : "")}
       ${row("Played", `${v.play_count}× · last ${fmt.ago(v.last_played_at)}`)}
       ${row("Resume at", v.resume_position > 0 ? fmt.dur(v.resume_position) : "")}
       ${row("Source", esc(v.source))}
@@ -661,6 +669,7 @@ async function openDrawer(id) {
     ${v.plays && v.plays.length ? `<h3>Play history</h3><table>${v.plays.map((p) => `<tr><td>${fmt.datetime(p.started_at)}</td><td>${esc(p.tv_name || "")}</td><td>up to ${fmt.dur(p.position)}</td></tr>`).join("")}</table>` : ""}`;
   $("#drawer").hidden = false;
   $("#drawer").dataset.id = id;
+  if (state.role === "admin") fillOwnerSelect(v);
 }
 $("#drawer-close").addEventListener("click", () => closeDrawer());
 function closeDrawer() { const vid = $("#drawer video"); if (vid) vid.pause(); $("#drawer").hidden = true; }
@@ -678,11 +687,26 @@ $("#drawer-body").addEventListener("click", async (e) => {
       case "move": { const folder = await askFolder(); if (folder == null) return; await api(`/api/videos/${id}`, { method: "PATCH", body: { folder } }); break; }
       case "pin": await api(`/api/videos/${id}`, { method: "PATCH", body: { pinned: !v.pinned } }); break;
       case "rename": { const t = prompt("New title", v.title); if (!t) return; await api(`/api/videos/${id}`, { method: "PATCH", body: { title: t } }); break; }
+      case "private": await api(`/api/videos/${id}`, { method: "PATCH", body: { private: true } }); refreshMe(); break;
+      case "share": if (!confirm("Share this video with everyone? All users (and guests, if guest mode is on) will see it.")) return;
+        await api(`/api/videos/${id}`, { method: "PATCH", body: { private: false } }); refreshMe(); break;
       case "delete": if (!confirm(v.external ? "Remove from the library? The file on the server is kept (a rescan adds it back)." : "Delete this video and its file?")) return; await api(`/api/videos/${id}`, { method: "DELETE" }); closeDrawer(); scheduleReload(); return;
     }
-    if (["move", "pin", "rename", "cancel"].includes(b.dataset.d)) { openDrawer(id); scheduleReload(); }
+    if (["move", "pin", "rename", "cancel", "private", "share"].includes(b.dataset.d)) { openDrawer(id); scheduleReload(); }
   } catch (err) { toast(err.message, "error"); }
 });
+
+let userList = null;
+async function fillOwnerSelect(v) {
+  try { userList = userList || await api("/api/users"); } catch { return; }
+  const sel = $("#d-owner"); if (!sel) return;
+  sel.innerHTML += userList.map((u) => `<option value="${u.id}">${esc(u.username)}</option>`).join("");
+  sel.value = String(v.owner_id ?? 0);
+  sel.onchange = async () => {
+    try { await api(`/api/videos/${v.id}`, { method: "PATCH", body: { owner_id: Number(sel.value) } }); toast("Owner changed", "ok", 1500); openDrawer(v.id); scheduleReload(); }
+    catch (err) { toast(err.message, "error"); sel.value = String(v.owner_id ?? 0); }
+  };
+}
 
 // ---------- settings ----------
 async function loadSettings() {
@@ -1005,8 +1029,24 @@ $("#auth-form").addEventListener("submit", async (e) => {
 });
 $("#auth-guest").addEventListener("click", () => { $("#auth").hidden = true; authMode = null; });
 
+const fmtMB = (b) => fmt.size(b);
+function usage(q) {
+  if (!q) return "";
+  const pct = q.limit ? Math.min(100, Math.round(q.used / q.limit * 100)) : 100;
+  return `<span class="usage-bar${pct >= 100 ? " full" : ""}"><span style="width:${pct}%"></span></span>${fmtMB(q.used) === "–" ? "0 B" : fmtMB(q.used)} of ${fmt.size(q.limit) === "–" ? "0 B" : fmt.size(q.limit)}`;
+}
+function showMyUsage() {
+  const q = state.me?.private; if (!q) return;
+  const text = `Private space: ${(fmt.size(q.used) === "–" ? "0 B" : fmt.size(q.used))} of ${fmt.size(q.limit) === "–" ? "0 B" : fmt.size(q.limit)} used`;
+  $("#me-private").innerHTML = usage(q) + " private space used";
+  $("#send-private-label").title = `Keep it private: only you (and admins) can see it. ${text}.`;
+}
+async function refreshMe() {
+  try { const st = await api("/api/auth/status"); if (st.user) { state.me = { ...state.me, ...st.user }; showMyUsage(); } } catch {}
+}
 $("#me-btn").addEventListener("click", () => {
   if (!state.me) { showAuth("login", { guestOk: true }); return; }
+  refreshMe();
   $("#me-name").textContent = state.me.username;
   $("#me-role").textContent = state.me.is_admin ? "Admin" : "User";
   for (const id of ["#me-cur", "#me-new", "#me-new2"]) $(id).value = "";
@@ -1031,8 +1071,9 @@ async function loadUsers() {
   $("#users-rows").innerHTML = users.map((u) => `<tr data-user="${u.id}" data-name="${esc(u.username)}" data-admin="${u.is_admin ? 1 : 0}">
     <td>${esc(u.username)}${u.id === state.me.id ? ' <span class="pill">you</span>' : ""}</td>
     <td>${u.is_admin ? "Admin" : "User"}</td>
+    <td>${usage(u.private)}${u.private_quota_mb == null ? "" : ' <span class="pill" title="Set for this user">custom</span>'}</td>
     <td>${u.last_login ? fmt.ago(u.last_login) : '<span class="muted">never</span>'}</td>
-    <td><button data-u="password">Set password…</button><button data-u="role">${u.is_admin ? "Make user" : "Make admin"}</button><button data-u="delete" class="danger">Remove</button></td>
+    <td><button data-u="quota">Set space…</button><button data-u="password">Set password…</button><button data-u="role">${u.is_admin ? "Make user" : "Make admin"}</button><button data-u="delete" class="danger">Remove</button></td>
   </tr>`).join("");
 }
 $("#users-rows").addEventListener("click", async (e) => {
@@ -1040,6 +1081,12 @@ $("#users-rows").addEventListener("click", async (e) => {
   const tr = b.closest("[data-user]"), id = Number(tr.dataset.user), name = tr.dataset.name, admin = tr.dataset.admin === "1";
   const self = id === state.me.id;
   try {
+    if (b.dataset.u === "quota") {
+      const v = prompt(`Private space for ${name}, in MB.\nLeave empty for the default (Settings → Access).`, ""); if (v === null) return;
+      const mb = v.trim() === "" ? -1 : Math.round(Number(v));
+      if (Number.isNaN(mb) || mb < -1) { toast("Enter a number of MB", "error"); return; }
+      await api(`/api/users/${id}`, { method: "PATCH", body: { private_quota_mb: mb } });
+    }
     if (b.dataset.u === "password") {
       const pw = prompt(`New password for ${name} (6+ characters).\nThey are signed out on all their devices.`); if (!pw) return;
       await api(`/api/users/${id}`, { method: "PATCH", body: { password: pw } }); toast(`Password of ${name} changed`, "ok");
@@ -1050,7 +1097,8 @@ $("#users-rows").addEventListener("click", async (e) => {
       if (self) { location.reload(); return; }
     }
     if (b.dataset.u === "delete") {
-      if (!confirm(self ? "Remove your own account? You will be signed out." : `Remove ${name}? Their videos stay in the library.`)) return;
+      if (!confirm((self ? "Remove your own account? You will be signed out." : `Remove ${name}?`) +
+        "\n\nTheir 🔒 private videos are deleted. Their shared videos stay in the library (then only admins can change them).")) return;
       await api(`/api/users/${id}`, { method: "DELETE" });
       if (self) { location.reload(); return; }
     }
@@ -1100,6 +1148,7 @@ document.addEventListener("keydown", (e) => {
   state.role = st.user ? (st.user.is_admin ? "admin" : "user") : "guest";
   document.body.dataset.role = state.role;
   $("#me-btn").textContent = st.user ? "👤 " + st.user.username : "Sign in";
+  showMyUsage();
   syncToolbar();
   initHelp();
   connectEvents();

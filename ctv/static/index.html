@@ -21,6 +21,7 @@
       <option value="browser">▶ Play in browser</option>
     </select>
     <select id="send-tv" class="tv-select" title="TV"></select>
+    <label class="check private-toggle" id="send-private-label" title="Keep it private: only you (and admins) can see it. It uses your private space."><input id="send-private" type="checkbox"> 🔒</label>
     <button type="submit" class="primary">Send</button>
   </form>
   <nav class="tabs">
@@ -107,6 +108,9 @@
       <label>Min quality
         <select id="f-min_height"><option value="">Any</option><option value="720">720p+</option><option value="1080">1080p+</option><option value="2160">4K</option></select>
       </label>
+      <label class="member-only">Visibility
+        <select id="f-visibility"><option value="">Any</option><option value="private">🔒 Private</option><option value="shared">Shared</option></select>
+      </label>
       <label class="check"><input id="f-pinned" type="checkbox"> Pinned only</label>
       <button id="filters-clear" class="link">Clear filters</button>
     </div>
@@ -180,13 +184,16 @@
       <h2>Access</h2>
       <label class="check"><input name="guest_access" type="checkbox"> Guest mode: people who are not signed in can browse the library and play videos on the TV</label>
       <p class="muted">Guests cannot send links, change or delete anything. Without guest mode, everyone has to sign in.</p>
+      <label>Private space per user <input name="private_quota_gb" type="number" min="0" max="10000"> GB
+        <span class="muted">(for videos marked 🔒 private; change it for one user under Users)</span></label>
       <div class="row"><button class="primary" type="submit">Save</button><span id="settings-saved" class="muted" hidden>Saved ✓</span></div>
     </form>
 
     <div class="panel" id="users-panel">
       <h2>Users</h2>
-      <p class="muted">Users can do everything except what is on this page and the Logs page, which only admins see.</p>
-      <table class="users-table"><thead><tr><th>Name</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody id="users-rows"></tbody></table>
+      <p class="muted">Users can do everything except what is on this page and the Logs page, which only admins see.
+        Each video can be changed only by the person who added it, or an admin. 🔒 Private videos are visible only to their owner and admins.</p>
+      <table class="users-table"><thead><tr><th>Name</th><th>Role</th><th>Private space</th><th>Last sign-in</th><th></th></tr></thead><tbody id="users-rows"></tbody></table>
       <form id="user-add" class="row" autocomplete="off">
         <input id="user-add-name" placeholder="Name" required maxlength="40">
         <input id="user-add-pass" type="password" placeholder="Password (6+ characters)" required minlength="6" autocomplete="new-password">
@@ -302,7 +309,8 @@
       <p>Drag this to your bookmarks bar, then click it on any YouTube page: <a id="bookmarklet" class="bookmarklet" href="#">▶ Send to TV</a></p>
       <h3>3 · Android share menu</h3>
       <p>Install the free app <b>HTTP Shortcuts</b> → new shortcut → method <code>POST</code>, URL <code id="android-url"></code>,
-        body type <i>Form data</i> with field <code>url</code> = variable <i>Shared text</i> and field <code>token</code> = your API token, and enable “Show in share menu”.
+        body type <i>Form data</i> with field <code>url</code> = variable <i>Shared text</i> and field <code>token</code> = your API token
+        (add a field <code>private</code> = <code>1</code> to keep the videos private), and enable “Show in share menu”.
         Now <i>Share → Send to TV</i> works from the YouTube app.</p>
       <h3>4 · iPhone / iPad</h3>
       <p>Shortcuts app → new shortcut → “Show in Share Sheet” (accepts URLs) → action <i>Get contents of URL</i>: <code id="ios-url"></code>
@@ -368,6 +376,7 @@
   <form id="me-form" method="dialog" autocomplete="off">
     <h3>Signed in as <span id="me-name"></span></h3>
     <p id="me-role" class="muted"></p>
+    <p id="me-private" class="muted"></p>
     <h4>Change password</h4>
     <input id="me-cur" type="password" placeholder="Current password" autocomplete="current-password">
     <input id="me-new" type="password" placeholder="New password (6+ characters)" autocomplete="new-password">

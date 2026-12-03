@@ -8,10 +8,10 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .. import configio, system
+from .. import access, configio, system
 from ..sources import SourceError
 from ..auth import ADMIN, MEMBER, VIEWER
-from .deps import client_name, submitter, svc
+from .deps import client_name, current_user, submitter, svc
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
@@ -22,14 +22,18 @@ class SubmitBody(BaseModel):
     action: str = "play"         # play | download | queue
     tv_id: int | None = None
     folder: str | None = None
+    private: bool = False        # keep it in the sender's private space
 
 
-def _submit(request: Request, body: SubmitBody) -> dict:
-    s = svc(request)
+def _submit(request: Request, body: SubmitBody, owner_id: int | None = None) -> dict:
+    """owner_id: who the video belongs to (default: the caller). Retry passes the original owner."""
+    s, user = svc(request), current_user(request)
     if body.action not in ("play", "download", "queue"):
         raise HTTPException(400, "action must be play, download or queue")
     try:
-        res = s.jobs.submit(body.url, body.action, body.tv_id, submitter(request), body.folder)
+        res = s.jobs.submit(body.url, body.action, body.tv_id, submitter(request), body.folder,
+                            owner_id=owner_id if owner_id is not None else (user["id"] if user else None),
+                            private=body.private)
     except SourceError as e:
         raise HTTPException(400, str(e))
     if res["existing"] and body.action in ("play", "queue"):
@@ -52,16 +56,17 @@ async def submit_json(request: Request, body: SubmitBody):
 
 @router.post("/submit/form", dependencies=[MEMBER])
 async def submit_form(request: Request, url: str = Form(...), action: str = Form("play"),
-                      tv_id: int | None = Form(None)):
+                      tv_id: int | None = Form(None), private: bool = Form(False)):
     """For curl -d url=... and phone shortcut apps (sign in with a token field or header)."""
-    return _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id))
+    return _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id, private=private))
 
 
 @router.get("/submit", response_class=HTMLResponse, dependencies=[MEMBER])
-async def submit_get(request: Request, url: str = Query(...), action: str = "play", tv_id: int | None = None):
+async def submit_get(request: Request, url: str = Query(...), action: str = "play", tv_id: int | None = None,
+                     private: bool = False):
     """Bookmarklet-friendly: opens a tiny confirmation page."""
     try:
-        res = _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id))
+        res = _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id, private=private))
         msg = "Already in library — sent to TV" if res["existing"] else {
             "play": "Sent to TV ▶", "download": "Downloading ⤓", "queue": "Added to queue"}[action]
     except HTTPException as e:
@@ -75,11 +80,23 @@ async def submit_get(request: Request, url: str = Query(...), action: str = "pla
 
 @router.get("/jobs", dependencies=[VIEWER])
 async def jobs(request: Request):
-    return svc(request).jobs.active()
+    user = current_user(request)
+    return [j for j in svc(request).jobs.active() if access.can_see(user, j)]
+
+
+def changeable_video(request: Request, vid: int) -> dict:
+    """The video, if the caller may change it (404 if they can't even see it, 403 if not theirs)."""
+    user, v = current_user(request), svc(request).db.video(vid)
+    if not v or not access.can_see(user, v):
+        raise HTTPException(404, "No such video")
+    if not access.can_change(user, v):
+        raise HTTPException(403, "Only the person who added this video, or an admin, can change it")
+    return v
 
 
 @router.post("/jobs/{vid}/cancel", dependencies=[MEMBER])
 async def cancel(request: Request, vid: int):
+    changeable_video(request, vid)
     if not svc(request).jobs.cancel(vid):
         raise HTTPException(404, "No active job")
     return {"ok": True}
@@ -88,14 +105,15 @@ async def cancel(request: Request, vid: int):
 @router.post("/videos/{vid}/retry", dependencies=[MEMBER])
 async def retry(request: Request, vid: int):
     s = svc(request)
-    v = s.db.video(vid)
-    if not v or v["status"] not in ("failed", "cancelled"):
+    v = changeable_video(request, vid)
+    if v["status"] not in ("failed", "cancelled"):
         raise HTTPException(400, "Only failed videos can be retried")
     if v.get("external"):
         asyncio.create_task(s.scanner.reprocess(vid))
         return {"video_id": vid, "existing": True}
     s.jobs.delete_video(vid)
-    return _submit(request, SubmitBody(url=v["url"], action="download", folder=v["folder"]))
+    return _submit(request, SubmitBody(url=v["url"], action="download", folder=v["folder"], private=v["private"]),
+                   owner_id=v["owner_id"])
 
 
 @router.get("/settings", dependencies=[VIEWER])
@@ -177,7 +195,7 @@ async def scan_now(request: Request):
 @router.get("/events", dependencies=[VIEWER])
 async def events(request: Request):
     bus = svc(request).bus
-    q = bus.subscribe()
+    q = bus.subscribe(current_user(request))
 
     async def gen():
         try:

@@ -53,6 +53,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "scan_interval_minutes": 15,  # automatic rescan (0 = only on "Scan now")
     "update_policy": "auto_ytdlp",  # manual | notify | auto_ytdlp (see updater.py)
     "guest_access": False,      # visitors who are not signed in may browse and play (no changes)
+    "private_quota_gb": 1,      # private space per user (users.private_quota_mb overrides it)
 }
 
 

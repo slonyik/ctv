@@ -7,7 +7,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from .. import auth
+from .. import access, auth
 from ..auth import ADMIN, MEMBER
 from .deps import client_name, svc
 
@@ -36,7 +36,7 @@ async def status(request: Request):
     db = svc(request).db
     user = await auth.resolve_user(request)
     return {"needs_setup": auth.user_count(db) == 0, "guest_access": db.settings()["guest_access"],
-            "user": auth.public_user(user, with_token=True) if user else None}
+            "user": {**auth.public_user(user, with_token=True), "private": access.quota(db, user["id"])} if user else None}
 
 
 @router.post("/auth/setup")
@@ -112,6 +112,7 @@ class NewUser(Credentials):
 class UserPatch(BaseModel):
     password: str | None = None
     is_admin: bool | None = None
+    private_quota_mb: int | None = None   # -1 = back to the default setting
 
 
 def _user_or_404(request: Request, user_id: int) -> dict:
@@ -123,7 +124,9 @@ def _user_or_404(request: Request, user_id: int) -> dict:
 
 @router.get("/users", dependencies=[ADMIN])
 async def list_users(request: Request):
-    return [auth.public_user(u) for u in svc(request).db.all("SELECT * FROM users ORDER BY username")]
+    db = svc(request).db
+    return [{**auth.public_user(u), "private": access.quota(db, u["id"]), "private_quota_mb": u["private_quota_mb"]}
+            for u in db.all("SELECT * FROM users ORDER BY username")]
 
 
 @router.post("/users", dependencies=[ADMIN])
@@ -144,6 +147,11 @@ async def update_user(request: Request, user_id: int, body: UserPatch):
             auth.set_admin(db, user_id, body.is_admin)
             log.info("%s %s admin rights for %s", client_name(request), "gave" if body.is_admin else "removed",
                      u["username"])
+        if body.private_quota_mb is not None:
+            mb = None if body.private_quota_mb < 0 else body.private_quota_mb
+            db.update("users", user_id, {"private_quota_mb": mb})
+            log.info("Private space of %s set to %s by %s", u["username"], "the default" if mb is None else f"{mb} MB",
+                     client_name(request))
         if body.password:
             own = user_id == request.state.user["id"]
             auth.set_password(db, user_id, body.password, keep_session=request.cookies.get(auth.COOKIE) if own else None)
@@ -155,10 +163,21 @@ async def update_user(request: Request, user_id: int, body: UserPatch):
 
 @router.delete("/users/{user_id}", dependencies=[ADMIN])
 async def remove_user(request: Request, user_id: int):
-    u = _user_or_404(request, user_id)
+    s, u = svc(request), _user_or_404(request, user_id)
+    if u["is_admin"] and not s.db.one("SELECT 1 FROM users WHERE is_admin=1 AND id<>?", [user_id]):
+        raise HTTPException(400, "CTV needs at least one admin")
+    n = delete_private_videos(s.jobs, s.db, user_id)
     try:
-        auth.delete_user(svc(request).db, user_id)
+        auth.delete_user(s.db, user_id)
     except auth.AuthError as e:
         raise HTTPException(400, str(e))
-    log.info("User %s removed by %s", u["username"], client_name(request))
+    log.info("User %s removed by %s (%d private video(s) deleted)", u["username"], client_name(request), n)
     return {"ok": True}
+
+
+def delete_private_videos(jobs, db, user_id: int) -> int:
+    """A removed user's private videos go with them; their shared videos stay (admin-only from then on)."""
+    ids = [r["id"] for r in db.all("SELECT id FROM videos WHERE owner_id=? AND private=1", [user_id])]
+    for vid in ids:
+        jobs.delete_video(vid)
+    return len(ids)

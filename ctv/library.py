@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, fields
 
+from . import access
 from .db import DB, decode_video
 
 SORTS = {
@@ -58,6 +59,7 @@ class Filter:
     min_height: int | None = None
     pinned: bool | None = None
     watched: bool | None = None        # True = played at least once
+    visibility: str | None = None      # private | shared
 
     @classmethod
     def from_dict(cls, d: dict) -> "Filter":
@@ -82,8 +84,9 @@ def fts_query(q: str) -> str:
     return " ".join(f'"{t}"*' for t in tokens)
 
 
-def build_where(f: Filter) -> tuple[str, list]:
-    where, args = [], []
+def build_where(f: Filter, scope: tuple[str, list] = ("", [])) -> tuple[str, list]:
+    """scope: access.visible_sql(user), so nobody gets videos they may not see."""
+    where, args = ([scope[0]], list(scope[1])) if scope[0] else ([], [])
     if f.q and fts_query(f.q):
         where.append("v.id IN (SELECT rowid FROM videos_fts WHERE videos_fts MATCH ?)")
         args.append(fts_query(f.q))
@@ -130,13 +133,15 @@ def build_where(f: Filter) -> tuple[str, list]:
         args.append(1 if f.pinned else 0)
     if f.watched is not None:
         where.append("v.play_count > 0" if f.watched else "v.play_count = 0")
+    if f.visibility in ("private", "shared"):
+        where.append(f"v.private = {1 if f.visibility == 'private' else 0}")
     return (" WHERE " + " AND ".join(where)) if where else "", args
 
 
 def build_query(f: Filter, sort: str = "added", order: str = "desc", group: str | None = None,
-                limit: int = 500, offset: int = 0) -> tuple[str, list, str, list]:
+                limit: int = 500, offset: int = 0, scope: tuple[str, list] = ("", [])) -> tuple[str, list, str, list]:
     """Returns (select_sql, args, count_sql, count_args)."""
-    where, args = build_where(f)
+    where, args = build_where(f, scope)
     order = "ASC" if str(order).lower() == "asc" else "DESC"
     sort_expr = SORTS.get(sort, SORTS["added"])
     nulls = f"({sort_expr.split(' ')[0]} IS NULL)"     # NULLs always last
@@ -153,22 +158,25 @@ def build_query(f: Filter, sort: str = "added", order: str = "desc", group: str 
 
 
 def query(db: DB, f: Filter, sort: str = "added", order: str = "desc", group: str | None = None,
-          limit: int = 500, offset: int = 0) -> dict:
-    sql, args, csql, cargs = build_query(f, sort, order, group, limit, offset)
-    items = [decode_video(r) for r in db.all(sql, args)]
+          limit: int = 500, offset: int = 0, user: dict | None = None) -> dict:
+    """The library as `user` sees it (None = guest)."""
+    sql, args, csql, cargs = build_query(f, sort, order, group, limit, offset, access.visible_sql(user))
+    items = [access.annotate(user, decode_video(r)) for r in db.all(sql, args)]
     totals = db.one(csql, cargs) or {"n": 0, "bytes": 0, "seconds": 0}
     return {"items": items, "total": totals["n"], "total_bytes": totals["bytes"], "total_seconds": totals["seconds"]}
 
 
-def matching_ids(db: DB, f: Filter, sort: str = "added", order: str = "desc") -> list[int]:
-    sql, args, _, _ = build_query(f, sort, order, None, limit=100000)
+def matching_ids(db: DB, f: Filter, sort: str = "added", order: str = "desc", user: dict | None = None) -> list[int]:
+    sql, args, _, _ = build_query(f, sort, order, None, limit=100000, scope=access.visible_sql(user))
     return [r["id"] for r in db.all(sql, args)]
 
 
-def facets(db: DB) -> dict:
+def facets(db: DB, user: dict | None = None) -> dict:
+    cond, args = access.visible_sql(user, alias="videos")
+    w = f" AND {cond}" if cond else ""
     return {
-        "channels": db.all("SELECT channel AS value, COUNT(*) AS n FROM videos WHERE channel<>'' GROUP BY channel ORDER BY n DESC, channel LIMIT 300"),
-        "sources": db.all("SELECT source AS value, COUNT(*) AS n FROM videos WHERE source<>'' GROUP BY source ORDER BY n DESC"),
-        "submitters": db.all("SELECT submitted_by AS value, COUNT(*) AS n FROM videos WHERE submitted_by<>'' GROUP BY submitted_by ORDER BY n DESC"),
-        "folders": db.all("SELECT folder AS value, COUNT(*) AS n FROM videos GROUP BY folder ORDER BY folder"),
+        "channels": db.all(f"SELECT channel AS value, COUNT(*) AS n FROM videos WHERE channel<>''{w} GROUP BY channel ORDER BY n DESC, channel LIMIT 300", args),
+        "sources": db.all(f"SELECT source AS value, COUNT(*) AS n FROM videos WHERE source<>''{w} GROUP BY source ORDER BY n DESC", args),
+        "submitters": db.all(f"SELECT submitted_by AS value, COUNT(*) AS n FROM videos WHERE submitted_by<>''{w} GROUP BY submitted_by ORDER BY n DESC", args),
+        "folders": db.all(f"SELECT folder AS value, COUNT(*) AS n FROM videos WHERE private=0{w} GROUP BY folder ORDER BY folder", args),
     }

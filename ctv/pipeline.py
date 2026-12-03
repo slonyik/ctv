@@ -18,7 +18,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import media
+import secrets
+
+from . import access, media
 from .config import Config
 from .db import DB, now
 from .events import EventBus
@@ -52,6 +54,8 @@ class Job:
     procs: list = field(default_factory=list)
     task: asyncio.Task | None = None
     cache_obsolete: bool = False     # finalized; delete cache once no reader is left
+    owner_id: int | None = None
+    private: bool = False
 
     @property
     def failed(self) -> bool:
@@ -66,7 +70,7 @@ class Job:
         return {"video_id": self.video_id, "title": self.title or self.url, "action": self.action,
                 "state": self.state, "progress": pct, "bytes": self.bytes,
                 "speed": round(self.speed, 1), "out_time": round(self.out_time, 1), "duration": self.duration,
-                "error": self.error, "container": self.container}
+                "error": self.error, "container": self.container, "private": self.private, "owner_id": self.owner_id}
 
 
 class JobManager:
@@ -79,25 +83,41 @@ class JobManager:
 
     # -- public ---------------------------------------------------------------
     def submit(self, url: str, action: str = "play", tv_id: int | None = None, submitted_by: str = "",
-               folder: str | None = None) -> dict:
+               folder: str | None = None, owner_id: int | None = None, private: bool = False) -> dict:
         url = url.strip()
         if not url.startswith(("http://", "https://")):
             raise SourceError("Link must start with http:// or https://")
-        existing = self.db.one("SELECT id, status FROM videos WHERE url=? AND status IN ('done','queued','resolving','downloading','finalizing') ORDER BY id DESC LIMIT 1", [url])
+        if private and owner_id is None:
+            raise SourceError("Sign in to keep videos private")
+        cond, cargs = self._reusable(owner_id, private)
+        existing = self.db.one(f"SELECT id, status FROM videos WHERE url=? AND {cond} AND status IN ('done','queued','resolving','downloading','finalizing') ORDER BY id DESC LIMIT 1", [url, *cargs])
         if existing:
             log.info("Link already in library as video %s: %s", existing["id"], url)
             return {"video_id": existing["id"], "existing": True}
+        if private and (msg := access.check_room(self.db, owner_id)):
+            raise SourceError(msg)
         settings = self.db.settings()
         vid = self.db.insert("videos", {
-            "url": url, "title": url, "status": "queued", "submitted_by": submitted_by,
-            "folder": folder if folder is not None else settings["default_folder"], "created_at": now(),
+            "url": url, "title": url, "status": "queued", "submitted_by": submitted_by, "created_at": now(),
+            "folder": access.private_dir(owner_id) if private else folder if folder is not None else settings["default_folder"],
+            "owner_id": owner_id, "private": int(private), "media_key": secrets.token_urlsafe(12) if private else "",
         })
-        job = Job(video_id=vid, url=url, action=action, tv_id=tv_id)
+        job = Job(video_id=vid, url=url, action=action, tv_id=tv_id, owner_id=owner_id, private=private)
         self.jobs[vid] = job
         log.info("Video %s: %s requested by %s: %s", vid, action, submitted_by or "?", url)
         job.task = asyncio.create_task(self._run(job, submitted_by, folder))
         self._emit(job)
         return {"video_id": vid, "existing": False}
+
+    @staticmethod
+    def _reusable(owner_id: int | None, private: bool) -> tuple[str, list]:
+        """Which existing copies a new request may reuse instead of downloading again: a private request only
+        the owner's own private copy; a shared one any shared copy or the requester's own."""
+        if private:
+            return "private=1 AND owner_id=?", [owner_id]
+        if owner_id is None:
+            return "private=0", []
+        return "(private=0 OR owner_id=?)", [owner_id]
 
     def cancel(self, vid: int) -> bool:
         job = self.jobs.get(vid)
@@ -170,10 +190,11 @@ class JobManager:
         # Same video already in the library or being downloaded right now (possibly via a different
         # URL form) → reuse it instead of downloading twice. No await between this check and the
         # source_id update below, so two simultaneous requests cannot both pass it.
+        cond, cargs = self._reusable(job.owner_id, job.private)
         dup = self.db.one(
-            "SELECT id, status, title FROM videos WHERE source=? AND source_id=? AND id<>? "
+            f"SELECT id, status, title FROM videos WHERE source=? AND source_id=? AND id<>? AND {cond} "
             f"AND status IN ('done', {', '.join('?' * len(ACTIVE))}) ORDER BY status='done' DESC, id LIMIT 1",
-            [r.source, r.source_id, job.video_id, *ACTIVE])
+            [r.source, r.source_id, job.video_id, *cargs, *ACTIVE])
         if dup:
             self.db.run("DELETE FROM videos WHERE id=?", [job.video_id])
             self.bus.publish("video_removed", {"video_id": job.video_id})
@@ -183,12 +204,14 @@ class JobManager:
                 log.info("Video %s is the same as video %s, which is still downloading: attaching", job.video_id, dup["id"])
                 self.bus.publish("toast", {"level": "info", "message":
                                  f"Already downloading: {dup['title']}" +
-                                 (" (will play when ready)" if job.action == "play" else "")})
+                                 (" (will play when ready)" if job.action == "play" else "")}, only_for=job.owner_id)
             if job.action in ("play", "queue") and self.on_ready:
                 # playback waits for the running download's buffer if it isn't finished yet
                 handle = Job(video_id=dup["id"], url=job.url, action=job.action, tv_id=job.tv_id)
                 asyncio.create_task(self.on_ready(handle, existing=True))
             return None
+        if job.private and r.est_size and (msg := access.check_room(self.db, job.owner_id, r.est_size)):
+            raise SourceError(msg)
         self.db.update("videos", job.video_id, {
             "source": r.source, "source_id": r.source_id, "url": r.url, "title": r.title or job.url,
             "channel": r.channel, "channel_url": r.channel_url, "upload_date": r.upload_date,
@@ -205,7 +228,11 @@ class JobManager:
         job.state = "done"
         for i, entry in enumerate(r.playlist or []):
             action = job.action if i == 0 else ("queue" if job.action in ("play", "queue") else job.action)
-            self.submit(entry, action, job.tv_id, submitted_by, folder)
+            try:
+                self.submit(entry, action, job.tv_id, submitted_by, folder, job.owner_id, job.private)
+            except SourceError as e:   # e.g. private space full: skip the rest
+                self._toast(job, f"Playlist stopped after {i} video(s): {e}", "error")
+                break
 
     async def _download(self, job: Job, r: Resolved) -> None:
         self._set_state(job, "downloading")
@@ -342,7 +369,7 @@ class JobManager:
         if row is None:  # deleted while downloading
             job.cache_obsolete = True
             return
-        folder = safe_folder(row["folder"])
+        folder = access.private_dir(row["owner_id"]) if row["private"] else safe_folder(row["folder"])
         dest_dir = self.cfg.media_dir / folder
         dest_dir.mkdir(parents=True, exist_ok=True)
         stem = f"{safe_filename(r.title or 'video')} [{safe_filename(r.source_id)}]"
@@ -353,9 +380,10 @@ class JobManager:
             dest = unique_path(dest_dir / f"{stem}.{job.container}")
             await asyncio.to_thread(shutil.copyfile, job.cache_path, dest)
         info = await media.probe(dest)
-        thumb = self.cfg.thumbs_dir / f"{job.video_id}.jpg"
+        base = _art_name(row)
+        thumb = self.cfg.thumbs_dir / f"{base}.jpg"
         pfmt = settings["preview_format"] if settings["preview_format"] in ("gif", "webp") else "webp"
-        prev = self.cfg.previews_dir / f"{job.video_id}.{pfmt}"
+        prev = self.cfg.previews_dir / f"{base}.{pfmt}"
         dur = info.get("duration") or r.duration
         ok_t = await media.screenshot(dest, thumb, dur)
         ok_p = await media.preview(dest, prev, dur, int(settings["preview_seconds"]), pfmt)
@@ -384,10 +412,11 @@ class JobManager:
         if limit_gb <= 0:
             return []
         # Only downloaded videos count: removing scanned entries would not free any space.
-        rows = self.db.all("SELECT id, filesize FROM videos WHERE status='done' AND external=0 ORDER BY COALESCE(last_played_at, created_at)")
+        # Private videos have their own quota and are never removed automatically.
+        rows = self.db.all("SELECT id, filesize FROM videos WHERE status='done' AND external=0 AND private=0 ORDER BY COALESCE(last_played_at, created_at)")
         total = sum(r["filesize"] or 0 for r in rows)
         removable = [r for r in self.db.all(
-            "SELECT id, filesize FROM videos WHERE status='done' AND pinned=0 AND external=0 ORDER BY COALESCE(last_played_at, created_at)")
+            "SELECT id, filesize FROM videos WHERE status='done' AND pinned=0 AND external=0 AND private=0 ORDER BY COALESCE(last_played_at, created_at)")
             if r["id"] != keep_id]
         victims = pick_retention_victims(total, int(limit_gb * 1024**3), removable)
         for vid in victims:
@@ -412,7 +441,7 @@ class JobManager:
     def move_video(self, vid: int, folder: str) -> None:
         folder = safe_folder(folder)
         row = self.db.video(vid)
-        if not row:
+        if not row or row["private"]:   # private videos stay in the owner's private folder
             return
         if row.get("external"):  # file stays where it is; the folder is only a library label
             self.db.update("videos", vid, {"folder": folder})
@@ -427,6 +456,57 @@ class JobManager:
         else:  # still downloading: finalize picks the folder up
             self.db.update("videos", vid, {"folder": folder})
         self.bus.publish("video_updated", {"video_id": vid})
+
+    def set_private(self, vid: int, private: bool) -> None:
+        """Move a video into its owner's private space (if it fits) or out of it into the library.
+        Raises ValueError with a user-facing message."""
+        row = self.db.video(vid)
+        if not row or bool(row["private"]) == private:
+            return
+        if private:
+            if row.get("external"):
+                raise ValueError("Videos from server folders can't be private (CTV doesn't manage their files)")
+            if row["owner_id"] is None:
+                raise ValueError("This video has no owner: an admin must assign one first")
+            if msg := access.check_room(self.db, row["owner_id"], row["filesize"] or 0 if row["status"] == "done" else 0):
+                raise ValueError(msg)
+            fields = {"private": 1, "media_key": secrets.token_urlsafe(12), "folder": access.private_dir(row["owner_id"])}
+        else:
+            fields = {"private": 0, "folder": safe_folder(self.db.settings()["default_folder"])}
+        self._relocate(row, {**row, **fields}, fields)
+        log.info("Video %s is now %s", vid, "private" if private else "shared")
+        self.bus.publish("video_updated", {"video_id": vid})
+
+    def set_owner(self, vid: int, owner_id: int | None) -> None:
+        row = self.db.video(vid)
+        if not row or row["owner_id"] == owner_id:
+            return
+        if row["private"] and owner_id is None:
+            raise ValueError("A private video needs an owner: share it first")
+        fields = {"owner_id": owner_id}
+        if row["private"]:   # follows its new owner into their private folder
+            fields["folder"] = access.private_dir(owner_id)
+        self._relocate(row, {**row, **fields}, fields)
+        self.bus.publish("video_updated", {"video_id": vid})
+
+    def _relocate(self, row: dict, new: dict, fields: dict) -> None:
+        """Apply `fields`, moving the file to new['folder'] and renaming thumbnail/preview to match the key."""
+        if row["path"] and row["status"] == "done" and not row.get("external"):
+            src = self.cfg.media_dir / row["path"]
+            dst_dir = self.cfg.media_dir / new["folder"]
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            dst = src if src.parent == dst_dir else unique_path(dst_dir / src.name)
+            if src.exists() and src != dst:
+                shutil.move(src, dst)
+            fields["path"] = str(dst.relative_to(self.cfg.media_dir))
+        base = _art_name(new)
+        for col, d in (("thumb", self.cfg.thumbs_dir), ("preview", self.cfg.previews_dir)):
+            if row[col]:
+                name = base + Path(row[col]).suffix
+                if name != row[col] and (d / row[col]).exists():
+                    (d / row[col]).rename(d / name)
+                fields[col] = name
+        self.db.update("videos", row["id"], fields)
 
     def recover_interrupted(self) -> None:
         """On startup: anything left mid-pipeline by a crash/restart is marked failed (retry from UI)."""
@@ -454,7 +534,10 @@ class JobManager:
         self.bus.publish("video_updated", {"video_id": job.video_id})
 
     def _emit(self, job: Job) -> None:
-        self.bus.publish("job", job.to_dict())
+        self.bus.publish("job", job.to_dict(), only_for=job.owner_id if job.private else None)
+
+    def _toast(self, job: Job, message: str, level: str = "info") -> None:
+        self.bus.publish("toast", {"level": level, "message": message}, only_for=job.owner_id)
 
     def _drop_cache(self, job: Job) -> None:
         if job.cache_path:
@@ -472,6 +555,12 @@ class _PipeUnsupported(Exception):
 def _last_line(text: str) -> str:
     lines = [l for l in (text or "").strip().splitlines() if l.strip()]
     return re.sub(r"^ERROR:\s*", "", lines[-1]) if lines else ""
+
+
+def _art_name(row: dict) -> str:
+    """Thumbnail/preview file stem: private videos get the secret key in it, so the public /thumbs and
+    /previews folders don't give them away by guessing ids."""
+    return f"{row['id']}-{row['media_key']}" if row.get("private") and row.get("media_key") else str(row["id"])
 
 
 # -- pure helpers (unit tested) ----------------------------------------------------

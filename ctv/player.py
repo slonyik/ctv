@@ -125,13 +125,15 @@ class PlayerManager:
                 raise ValueError(f"'{video['title']}' failed: {job.error}")
             video = self.db.video(vid) or video
         base = self.cfg.base_url_for(tv["ip"])
+        # The TV can't sign in: a private video's URL carries its secret key instead.
+        key = f"/p/{video['media_key']}" if video.get("private") and video.get("media_key") else ""
         if video["status"] == "done" and video["path"]:
             ext = video["path"].rsplit(".", 1)[-1].lower()
-            req = PlayRequest(url=f"{base}/media/{vid}.{ext}", title=video["title"], mime=MIME.get(ext, "video/mp4"),
+            req = PlayRequest(url=f"{base}/media{key}/{vid}.{ext}", title=video["title"], mime=MIME.get(ext, "video/mp4"),
                               seekable=True, duration=video["duration"])
             kind = "file"
         elif job and job.cache_path and not job.failed:
-            req = PlayRequest(url=f"{base}/stream/{vid}.{job.container}", title=video["title"],
+            req = PlayRequest(url=f"{base}/stream{key}/{vid}.{job.container}", title=video["title"],
                               mime=MIME[job.container], seekable=False, duration=video["duration"])
             kind = "stream"
         else:

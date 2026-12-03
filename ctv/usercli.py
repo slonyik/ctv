@@ -61,8 +61,14 @@ def main(argv: list[str] | None = None) -> None:
             auth.set_admin(db, u["id"], args.on == "on")
             print(f"{u['username']} is {'now' if args.on == 'on' else 'no longer'} an admin")
         elif args.cmd == "delete":
+            from .api.users import delete_private_videos
+            from .events import EventBus
+            from .pipeline import JobManager
+            if u["is_admin"] and not db.one("SELECT 1 FROM users WHERE is_admin=1 AND id<>?", [u["id"]]):
+                raise auth.AuthError("CTV needs at least one admin")
+            n = delete_private_videos(JobManager(config, db, EventBus()), db, u["id"])
             auth.delete_user(db, u["id"])
-            print(f"Deleted {u['username']}")
+            print(f"Deleted {u['username']} and {n} private video(s)")
     except auth.AuthError as e:
         sys.exit(str(e))
 

@@ -9,10 +9,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+from .. import access
 from ..auth import ADMIN, VIEWER
 from ..db import now
 from ..targets import KINDS, TargetError, discovery
-from .deps import client_name, svc
+from .deps import client_name, current_user, svc
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
@@ -145,6 +146,9 @@ class Control(BaseModel):
 @router.post("/player/{tv_id}/play/{vid}", dependencies=[VIEWER])
 async def play(request: Request, tv_id: int, vid: int, from_start: bool = False):
     s = svc(request)
+    v = s.db.video(vid)
+    if not v or not access.can_see(current_user(request), v):
+        raise HTTPException(404, "No such video")
     try:
         await s.player.play_video(tv_id, vid, resume=False if from_start else None)
     except (TargetError, ValueError) as e:

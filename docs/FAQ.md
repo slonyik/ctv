@@ -4,6 +4,7 @@
 The **Send from phone** tab in the web UI shows the same instructions with your address filled in.
 
 - [Sign in, add users, guest mode, forgotten password](#sign-in-add-users-guest-mode-forgotten-password)
+- [Keep a video private, or share it](#keep-a-video-private-or-share-it)
 - [Play, queue or just download a video from my phone](#play-queue-or-just-download-a-video-from-my-phone)
 - [Set up the Share button on Android / iPhone](#set-up-the-share-button-on-android--iphone)
 - [Turn the TV on or off from my phone](#turn-the-tv-on-or-off-from-my-phone)
@@ -32,6 +33,19 @@ The **Send from phone** tab in the web UI shows the same instructions with your 
   - systemd: in the CTV folder, as the user the service runs as: `.venv/bin/python -m ctv.usercli passwd NAME`
     (add `CTV_DATA_DIR=…` in front if you changed the data folder)
   - `python -m ctv.usercli list` shows the users; `add NAME --admin` creates another admin.
+
+## Keep a video private, or share it
+
+- **Private from the start:** tick **🔒** next to *Send* (shortcuts: add the field `private` = `1`). Only you and
+  the admins see the video; it shows 🔒 in the library.
+- **Later:** open the video and press **🔒 Make private**, or **Share with everyone** to show it to all users again.
+- **Private space:** private videos are kept apart and count toward your private space (1 GB unless the admin
+  changed it). The 👤 menu shows how much is used. When it is full, CTV refuses new private downloads: share or
+  delete one first. Shared videos don't count.
+- **Who can change what:** every video belongs to whoever sent it. Others can play it, but only you and the admins
+  can rename, move, pin, delete or share it.
+- **Playing on the TV:** private videos play on the TV like any other. The TV is shared, so people in the room see
+  it; other users' screens show only "🔒 Private video" in the now-playing bar.
 
 ## Play, queue or just download a video from my phone
 

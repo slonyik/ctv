@@ -232,7 +232,9 @@ Use one or the other. Both listen on port 8000.
 - **Security:** users sign in with a password (session cookie) or an API token (shortcuts). Every `/api` route has one
   access level from `ctv/auth.py`: *viewer* (signed in, or a guest when guest mode is on), *member* (any user) or *admin*;
   `tests/test_auth.py` fails if a route has none. `/media`, `/stream`, `/thumbs` and `/previews` stay open because the TV
-  cannot sign in. There is no HTTPS of its own: passwords and tokens cross the LAN in clear text unless a reverse proxy
+  cannot sign in; a private video is served there only with its secret `media_key` in the path
+  (`/media/p/<key>/<id>.<ext>`, sent to the TV) or to a signed-in owner/admin, and its thumbnail and preview file
+  names contain the key too. Visibility and the owner rule live in `ctv/access.py`. There is no HTTPS of its own: passwords and tokens cross the LAN in clear text unless a reverse proxy
   adds TLS (see [HTTPS.md](HTTPS.md)). Run it only on a trusted network.
 - **Storage and state:** single process with one SQLite file. Downloads in progress and the play queue are lost on restart.
 - **No transcoding:** the TV must support the file's codecs. CTV picks H.264/AAC up to 1080p, and VP9 in MKV for 4K.

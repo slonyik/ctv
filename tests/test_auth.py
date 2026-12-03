@@ -38,12 +38,13 @@ def user(app, admin):
     return _client(app, USER)
 
 
-def _add_video(app, tmp_path) -> int:
+def _add_video(app, tmp_path, owner: str | None = None) -> int:
     db = app.state.svc.db
     f = app.state.svc.cfg.media_dir / "clip.mp4"
     f.write_bytes(b"\0" * 1000)
+    owner_id = db.one("SELECT id FROM users WHERE username=?", [owner])["id"] if owner else None
     return db.insert("videos", {"url": "https://example.test/v", "title": "Clip", "path": "clip.mp4", "status": "done",
-                                "created_at": now(), "submitted_by": "admin"})
+                                "created_at": now(), "submitted_by": owner or "admin", "owner_id": owner_id})
 
 
 def test_password_hashing():
@@ -75,7 +76,7 @@ def test_user_role(app, admin, user, tmp_path):
                                ("get", "/api/config/export", None), ("post", "/api/users", USER)]:
         r = getattr(user, method)(path, **({"json": body} if body else {}))
         assert r.status_code == 403, (path, r.status_code)
-    vid = _add_video(app, tmp_path)
+    vid = _add_video(app, tmp_path, owner="kid")
     assert user.get("/api/settings").status_code == 200
     assert user.patch(f"/api/videos/{vid}", json={"title": "Renamed"}).json()["title"] == "Renamed"
     assert user.post("/api/folders", json={"name": "Kids"}).status_code == 200

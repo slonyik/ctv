@@ -7,9 +7,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from ..updater import NAMES
+from ..auth import ADMIN
 from .deps import svc
 
-router = APIRouter(prefix="/api/updates")
+router = APIRouter(dependencies=[ADMIN], prefix="/api/updates")
 
 
 @router.get("")

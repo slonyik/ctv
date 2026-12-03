@@ -28,5 +28,5 @@ COPY --chown=ctv:ctv deploy/docker-entrypoint.sh /usr/local/bin/ctv-entrypoint
 VOLUME /data
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
-  CMD python -c "import os,urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"CTV_PORT\"]}/api/stats', timeout=4)"
+  CMD python -c "import os,urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"CTV_PORT\"]}/api/health', timeout=4)"
 ENTRYPOINT ["tini", "--", "ctv-entrypoint"]

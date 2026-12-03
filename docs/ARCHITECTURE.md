@@ -27,7 +27,7 @@ flowchart LR
         PYPI["PyPI<br/>(component updates)"]
     end
 
-    subgraph LAN["Home LAN (trusted, no auth)"]
+    subgraph LAN["Home LAN (trusted; UI and API need sign-in)"]
         PHONE["📱 Phone / 💻 PC<br/>browser, Share shortcut,<br/>bookmarklet, curl"]
 
         subgraph SERVER["CTV server (Docker, host network)"]
@@ -229,7 +229,10 @@ Use one or the other. Both listen on port 8000.
 
 ## 8. Deliberate limits
 
-- **Security:** no users, authentication or HTTPS. Anyone on the LAN can use the API, including turning the TV on and off.
-  Run it only on a trusted network. HTTPS can be added in front with a reverse proxy: see [HTTPS.md](HTTPS.md).
+- **Security:** users sign in with a password (session cookie) or an API token (shortcuts). Every `/api` route has one
+  access level from `ctv/auth.py`: *viewer* (signed in, or a guest when guest mode is on), *member* (any user) or *admin*;
+  `tests/test_auth.py` fails if a route has none. `/media`, `/stream`, `/thumbs` and `/previews` stay open because the TV
+  cannot sign in. There is no HTTPS of its own: passwords and tokens cross the LAN in clear text unless a reverse proxy
+  adds TLS (see [HTTPS.md](HTTPS.md)). Run it only on a trusted network.
 - **Storage and state:** single process with one SQLite file. Downloads in progress and the play queue are lost on restart.
 - **No transcoding:** the TV must support the file's codecs. CTV picks H.264/AAC up to 1080p, and VP9 in MKV for 4K.

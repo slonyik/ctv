@@ -10,6 +10,7 @@ async function api(path, opts = {}) {
   const init = { ...opts, headers: { "content-type": "application/json", ...(opts.headers || {}) } };
   if (init.body && typeof init.body !== "string") init.body = JSON.stringify(init.body);
   const r = await fetch(path, init);
+  if (r.status === 401 && !path.startsWith("/api/auth/")) showAuth("login", { guestOk: state.role === "guest" });
   if (!r.ok) {
     let msg = r.statusText;
     try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {}
@@ -68,6 +69,8 @@ const ACTIVE = ["queued", "resolving", "downloading", "finalizing"];
 // ---------- state ----------
 const saved = JSON.parse(localStorage.getItem("ctv.view") || "{}");
 const state = {
+  me: null,          // the signed-in user (null = guest)
+  role: "guest",     // admin | user | guest
   view: saved.view || "grid",
   sort: saved.sort || "added",
   order: saved.order || "desc",
@@ -89,11 +92,13 @@ const persist = () => localStorage.setItem("ctv.view", JSON.stringify({
   view: state.view, sort: state.sort, order: state.order, group: state.group, filters: state.filters, tvId: state.tvId }));
 
 // ---------- tabs ----------
+const ADMIN_TABS = ["settings", "logs"];
 function showTab(name) {
+  if (ADMIN_TABS.includes(name) && state.role !== "admin" || name === "help" && state.role === "guest") name = "library";
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + name));
   if (name === "tvs") loadTvs(true);
-  if (name === "settings") { loadSettings(); loadSystem(); loadUpdates(); }
+  if (name === "settings") { loadSettings(); loadSystem(); loadUpdates(); loadUsers(); }
   if (name === "logs") { loadLogs(true); startLogPolling(); } else stopLogPolling();
   if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
 }
@@ -157,7 +162,7 @@ function cardState(v) {
     return `<div class="state"><div>${esc(label)}</div><div class="bar"><i style="width:${st === "downloading" ? pct : st === "finalizing" ? 100 : 3}%"></i></div></div>`;
   }
   if (v.status === "failed" || v.status === "cancelled")
-    return `<div class="state failed"><div>⚠ ${esc(v.error || v.status)}</div><button data-act="retry">Retry</button></div>`;
+    return `<div class="state failed"><div>⚠ ${esc(v.error || v.status)}</div><button data-act="retry" class="member-only">Retry</button></div>`;
   return `<div class="quick"><button data-act="play" title="Play on TV">▶</button><button data-act="queue" title="Add to TV queue">＋</button></div>`;
 }
 
@@ -424,14 +429,14 @@ function renderTvList() {
       <div><div class="name"><span class="dot ${online}"></span>${esc(t.name)} ${t.is_default ? '<span class="pill">default</span>' : ""}</div>
         <div class="muted">${t.kind === "lg_webos" ? "LG webOS" : "DLNA"} · ${esc(t.ip)}${t.mac ? " · " + esc(t.mac) : ""}${t.kind === "lg_webos" ? (t.paired ? " · paired" : " · not paired") : ""}${p && p.state ? " · " + esc(p.state) : ""}</div></div>
       <div class="acts">
-        ${t.capabilities.includes("pair") ? `<button data-tv-act="pair" title="Shows a prompt on the TV — accept it with the remote">${t.paired ? "Re-pair" : "Pair"}</button>` : ""}
+        ${t.capabilities.includes("pair") ? `<button data-tv-act="pair" class="admin-only" title="Shows a prompt on the TV — accept it with the remote">${t.paired ? "Re-pair" : "Pair"}</button>` : ""}
         ${t.capabilities.includes("wake") ? '<button data-tv-act="wake">Turn on</button>' : ""}
         ${t.capabilities.includes("power_off") ? `<button data-tv-act="off"${t.paired ? "" : ' disabled title="Pair the TV first"'}>Turn off</button>` : ""}
         <button data-tv-act="test">Check</button>
-        ${t.is_default ? "" : '<button data-tv-act="default">Make default</button>'}
-        <button data-tv-act="delete" class="danger">Remove</button>
+        ${t.is_default ? "" : '<button data-tv-act="default" class="admin-only">Make default</button>'}
+        <button data-tv-act="delete" class="danger admin-only">Remove</button>
       </div>
-      <div class="fields">
+      <div class="fields admin-only">
         <label>Name <input data-field="name" value="${esc(t.name)}"></label>
         <label>Max quality <select data-field="max_height">${QUALITIES.map((q) => `<option value="${q}" ${q === t.max_height ? "selected" : ""}>${q === 2160 ? "4K (2160p)" : q + "p"}</option>`).join("")}</select></label>
         <label>Start playing <select data-field="stream_mode">
@@ -622,17 +627,17 @@ async function openDrawer(id) {
     <div class="hero">${done ? `<video controls preload="none" poster="${thumbUrl(v)}" src="/media/${v.id}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
     <h2>${v.pinned ? "★ " : ""}${esc(v.title)}</h2>
     <div class="acts">
-      ${v.status === "failed" || v.status === "cancelled" ? '<button data-d="retry" class="primary">Retry download</button>' : `<button data-d="play" class="primary">▶ Play on TV${v.resume_position > 30 && done ? ` (resume ${fmt.dur(v.resume_position)})` : ""}</button>`}
+      ${v.status === "failed" || v.status === "cancelled" ? '<button data-d="retry" class="primary member-only">Retry download</button>' : `<button data-d="play" class="primary">▶ Play on TV${v.resume_position > 30 && done ? ` (resume ${fmt.dur(v.resume_position)})` : ""}</button>`}
       ${v.resume_position > 30 && done ? '<button data-d="start">⏮ From start</button>' : ""}
       <button data-d="queue">＋ Queue</button>
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
-      ${ACTIVE.includes(v.status) ? '<button data-d="cancel">Cancel download</button>' : ""}
-      <button data-d="move">Move…</button>
-      <button data-d="pin">${v.pinned ? "☆ Unpin" : "★ Pin"}</button>
-      <button data-d="rename">Rename</button>
+      ${ACTIVE.includes(v.status) ? '<button class="member-only" data-d="cancel">Cancel download</button>' : ""}
+      <button class="member-only" data-d="move">Move…</button>
+      <button class="member-only" data-d="pin">${v.pinned ? "☆ Unpin" : "★ Pin"}</button>
+      <button class="member-only" data-d="rename">Rename</button>
       ${v.url && !v.external ? `<a href="${esc(v.url)}" target="_blank" rel="noopener"><button>Original ↗</button></a>` : ""}
       ${done ? `<a href="/media/${v.id}" download><button>Download file</button></a>` : ""}
-      <button data-d="delete" class="danger">${v.external ? "Remove from library" : "Delete"}</button>
+      <button data-d="delete" class="danger member-only">${v.external ? "Remove from library" : "Delete"}</button>
     </div>
     <dl>
       ${row("Status", esc(v.status) + (v.error ? ` — <span style="color:var(--err)">${esc(v.error)}</span>` : ""))}
@@ -948,22 +953,117 @@ $("#log-debug").addEventListener("click", async () => {
 
 // ---------- help ----------
 function initHelp() {
-  const o = location.origin;
+  const o = location.origin, token = state.me?.api_token || "";
+  $("#api-token").textContent = token;
   $("#bookmarklet").href = `javascript:(()=>{window.open('${o}/api/submit?url='+encodeURIComponent(location.href),'ctv','width=460,height=240')})()`;
   $("#android-url").textContent = `${o}/api/submit/form`;
   $("#ios-url").textContent = `${o}/api/submit/form`;
-  $("#curl-example").textContent = `curl -d url='https://youtu.be/VIDEO_ID' ${o}/api/submit/form\ncurl -d url='https://youtu.be/VIDEO_ID' -d action=download ${o}/api/submit/form\n# action = play | queue | download\ncurl -X POST ${o}/api/tv/on     # or /api/tv/off`;
+  $("#curl-example").textContent = `curl -H 'Authorization: Bearer ${token}' -d url='https://youtu.be/VIDEO_ID' ${o}/api/submit/form\n` +
+    `curl -d token=${token} -d url='https://youtu.be/VIDEO_ID' -d action=download ${o}/api/submit/form\n# action = play | queue | download\n` +
+    `curl -X POST '${o}/api/tv/on?token=${token}'     # or /api/tv/off`;
   for (const [id, path, label] of [["#tv-on-url", "/api/tv/on", "⏻ Turn TV on"], ["#tv-off-url", "/api/tv/off", "⏻ Turn TV off"]]) {
-    $(id).href = o + path; $(id).textContent = `${label} · ${o}${path}`; $(id).target = "_blank";
+    const url = `${o}${path}?token=${encodeURIComponent(token)}`;
+    $(id).href = url; $(id).textContent = `${label} · ${o}${path}?token=…`; $(id).target = "_blank";
   }
-  const nick = $("#nickname");
-  nick.value = localStorage.getItem("ctv.name") || "";
-  nick.addEventListener("change", () => {
-    localStorage.setItem("ctv.name", nick.value.trim());
-    document.cookie = `ctv_name=${encodeURIComponent(nick.value.trim())}; path=/; max-age=315360000; SameSite=Lax`;
-    toast("Saved", "ok", 1500);
-  });
 }
+$("#token-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(state.me.api_token); toast("Copied", "ok", 1500); }
+  catch { getSelection().selectAllChildren($("#api-token")); toast("Selected — copy it with Ctrl+C / long-press", "info"); }
+});
+$("#token-new").addEventListener("click", async () => {
+  if (!confirm("Make a new API token?\n\nShortcuts and links that use the current one stop working until you update them.")) return;
+  try { state.me.api_token = (await api("/api/auth/token", { method: "POST" })).api_token; initHelp(); toast("New token made", "ok"); }
+  catch (err) { toast(err.message, "error"); }
+});
+
+// ---------- sign-in, your account ----------
+let authMode = null;
+function showAuth(mode, { guestOk = false } = {}) {
+  if (authMode) return;
+  authMode = mode;
+  const setup = mode === "setup";
+  $("#auth-title").textContent = setup ? "Welcome — create the admin account" : "Sign in";
+  $("#auth-intro").textContent = setup ? "This account manages CTV: settings, TVs, updates and the other users. You can add more users afterwards." : "";
+  $("#auth-intro").hidden = !setup;
+  $("#auth-pass").autocomplete = setup ? "new-password" : "current-password";
+  $("#auth-pass").minLength = setup ? 6 : 0;
+  $("#auth-pass2-row").hidden = !setup;
+  $("#auth-go").textContent = setup ? "Create account" : "Sign in";
+  $("#auth-guest").hidden = !guestOk;
+  $("#auth-error").hidden = true;
+  $("#auth").hidden = false;
+  $("#auth-name").focus();
+}
+$("#auth-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = { username: $("#auth-name").value.trim(), password: $("#auth-pass").value };
+  const err = (m) => { $("#auth-error").textContent = m; $("#auth-error").hidden = false; };
+  if (authMode === "setup" && body.password !== $("#auth-pass2").value) return err("The passwords differ");
+  $("#auth-go").disabled = true;
+  try { await api(authMode === "setup" ? "/api/auth/setup" : "/api/auth/login", { method: "POST", body }); location.reload(); }
+  catch (e2) { err(e2.message); $("#auth-go").disabled = false; }
+});
+$("#auth-guest").addEventListener("click", () => { $("#auth").hidden = true; authMode = null; });
+
+$("#me-btn").addEventListener("click", () => {
+  if (!state.me) { showAuth("login", { guestOk: true }); return; }
+  $("#me-name").textContent = state.me.username;
+  $("#me-role").textContent = state.me.is_admin ? "Admin" : "User";
+  for (const id of ["#me-cur", "#me-new", "#me-new2"]) $(id).value = "";
+  $("#me-dialog").showModal();
+});
+$("#me-save").addEventListener("click", async () => {
+  if ($("#me-new").value !== $("#me-new2").value) { toast("The new passwords differ", "error"); return; }
+  try {
+    await api("/api/auth/password", { method: "PUT", body: { current: $("#me-cur").value, new: $("#me-new").value } });
+    $("#me-dialog").close(); toast("Password changed. Your other devices are signed out.", "ok");
+  } catch (err) { toast(err.message, "error"); }
+});
+$("#me-logout").addEventListener("click", async () => {
+  try { await api("/api/auth/logout", { method: "POST" }); } catch {}
+  location.reload();
+});
+
+// ---------- users (admin) ----------
+async function loadUsers() {
+  let users;
+  try { users = await api("/api/users"); } catch (err) { toast(err.message, "error"); return; }
+  $("#users-rows").innerHTML = users.map((u) => `<tr data-user="${u.id}" data-name="${esc(u.username)}" data-admin="${u.is_admin ? 1 : 0}">
+    <td>${esc(u.username)}${u.id === state.me.id ? ' <span class="pill">you</span>' : ""}</td>
+    <td>${u.is_admin ? "Admin" : "User"}</td>
+    <td>${u.last_login ? fmt.ago(u.last_login) : '<span class="muted">never</span>'}</td>
+    <td><button data-u="password">Set password…</button><button data-u="role">${u.is_admin ? "Make user" : "Make admin"}</button><button data-u="delete" class="danger">Remove</button></td>
+  </tr>`).join("");
+}
+$("#users-rows").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-u]"); if (!b) return;
+  const tr = b.closest("[data-user]"), id = Number(tr.dataset.user), name = tr.dataset.name, admin = tr.dataset.admin === "1";
+  const self = id === state.me.id;
+  try {
+    if (b.dataset.u === "password") {
+      const pw = prompt(`New password for ${name} (6+ characters).\nThey are signed out on all their devices.`); if (!pw) return;
+      await api(`/api/users/${id}`, { method: "PATCH", body: { password: pw } }); toast(`Password of ${name} changed`, "ok");
+    }
+    if (b.dataset.u === "role") {
+      if (self && admin && !confirm("Remove your own admin rights? You will lose access to this page.")) return;
+      await api(`/api/users/${id}`, { method: "PATCH", body: { is_admin: !admin } });
+      if (self) { location.reload(); return; }
+    }
+    if (b.dataset.u === "delete") {
+      if (!confirm(self ? "Remove your own account? You will be signed out." : `Remove ${name}? Their videos stay in the library.`)) return;
+      await api(`/api/users/${id}`, { method: "DELETE" });
+      if (self) { location.reload(); return; }
+    }
+  } catch (err) { toast(err.message, "error"); }
+  loadUsers();
+});
+$("#user-add").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const u = await api("/api/users", { method: "POST", body: { username: $("#user-add-name").value.trim(), password: $("#user-add-pass").value, is_admin: $("#user-add-admin").checked } });
+    toast(`Added ${u.username}`, "ok"); e.target.reset(); loadUsers();
+  } catch (err) { toast(err.message, "error"); }
+});
 
 // ---------- live events ----------
 function connectEvents() {
@@ -992,6 +1092,14 @@ document.addEventListener("keydown", (e) => {
 
 // ---------- boot ----------
 (async function boot() {
+  let st;
+  try { st = await api("/api/auth/status"); } catch (err) { toast(err.message, "error"); return; }
+  if (st.needs_setup) { showAuth("setup"); return; }
+  if (!st.user && !st.guest_access) { showAuth("login"); return; }
+  state.me = st.user;
+  state.role = st.user ? (st.user.is_admin ? "admin" : "user") : "guest";
+  document.body.dataset.role = state.role;
+  $("#me-btn").textContent = st.user ? "👤 " + st.user.username : "Sign in";
   syncToolbar();
   initHelp();
   connectEvents();
@@ -1002,7 +1110,7 @@ document.addEventListener("keydown", (e) => {
   loadFacets();
   await loadLibrary();
   if (state.tvId) refreshPlayer(state.tvId);
-  loadUpdates();
+  if (state.role === "admin") loadUpdates();
   const tab = location.hash.slice(1);
   showTab(["library", "tvs", "settings", "help", "logs"].includes(tab) ? tab : "library");
 })();

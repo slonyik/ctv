@@ -7,14 +7,15 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from .. import library
+from ..auth import MEMBER, VIEWER
 from ..pipeline import safe_folder
 from ..targets import TargetError
-from .deps import svc
+from .deps import current_user, svc
 
 router = APIRouter(prefix="/api")
 
 
-@router.get("/videos")
+@router.get("/videos", dependencies=[VIEWER])
 async def list_videos(request: Request, sort: str = "added", order: str = "desc", group: str | None = None,
                       limit: int = 500, offset: int = 0):
     params = dict(request.query_params)
@@ -22,7 +23,7 @@ async def list_videos(request: Request, sort: str = "added", order: str = "desc"
     return library.query(svc(request).db, f, sort, order, group, min(limit, 2000), offset)
 
 
-@router.get("/facets")
+@router.get("/facets", dependencies=[VIEWER])
 async def facets(request: Request):
     s = svc(request)
     out = library.facets(s.db)
@@ -30,7 +31,7 @@ async def facets(request: Request):
     return out
 
 
-@router.get("/videos/{vid}")
+@router.get("/videos/{vid}", dependencies=[VIEWER])
 async def get_video(request: Request, vid: int):
     s = svc(request)
     v = s.db.video(vid)
@@ -49,7 +50,7 @@ class VideoPatch(BaseModel):
     folder: str | None = None
 
 
-@router.patch("/videos/{vid}")
+@router.patch("/videos/{vid}", dependencies=[MEMBER])
 async def patch_video(request: Request, vid: int, body: VideoPatch):
     s = svc(request)
     if not s.db.video(vid):
@@ -66,7 +67,7 @@ async def patch_video(request: Request, vid: int, body: VideoPatch):
     return s.db.video(vid)
 
 
-@router.delete("/videos/{vid}")
+@router.delete("/videos/{vid}", dependencies=[MEMBER])
 async def delete_video(request: Request, vid: int):
     svc(request).jobs.delete_video(vid)
     return {"ok": True}
@@ -82,7 +83,7 @@ class Bulk(BaseModel):
     tv_id: int | None = None
 
 
-@router.post("/videos/bulk")
+@router.post("/videos/bulk", dependencies=[VIEWER])
 async def bulk(request: Request, body: Bulk):
     s = svc(request)
     if body.ids is not None:
@@ -95,6 +96,8 @@ async def bulk(request: Request, body: Bulk):
         ids = library.matching_ids(s.db, library.Filter.from_dict(body.filter), body.sort, body.order)
     else:
         raise HTTPException(400, "Give ids or filter")
+    if body.action not in ("play", "queue", "browser") and current_user(request) is None:
+        raise HTTPException(401, "Sign in first")   # guests may only play
     if body.action == "delete":
         for vid in ids:
             s.jobs.delete_video(vid)
@@ -138,7 +141,7 @@ def _folders(request: Request) -> list[dict]:
     return [{"value": "", "n": counts.get("", 0)}] + [{"value": n, "n": counts.get(n, 0)} for n in sorted(names, key=str.lower)]
 
 
-@router.get("/folders")
+@router.get("/folders", dependencies=[VIEWER])
 async def folders(request: Request):
     return _folders(request)
 
@@ -147,7 +150,7 @@ class FolderBody(BaseModel):
     name: str
 
 
-@router.post("/folders")
+@router.post("/folders", dependencies=[MEMBER])
 async def create_folder(request: Request, body: FolderBody):
     s = svc(request)
     name = safe_folder(body.name)
@@ -158,7 +161,7 @@ async def create_folder(request: Request, body: FolderBody):
     return {"name": name}
 
 
-@router.delete("/folders/{name:path}")
+@router.delete("/folders/{name:path}", dependencies=[MEMBER])
 async def delete_folder(request: Request, name: str):
     s = svc(request)
     name = safe_folder(name)
@@ -174,7 +177,7 @@ async def delete_folder(request: Request, name: str):
     return {"ok": True}
 
 
-@router.get("/videos/{vid}/info.json")
+@router.get("/videos/{vid}/info.json", dependencies=[VIEWER])
 async def export_one(request: Request, vid: int):
     v = svc(request).db.video(vid)
     if not v:

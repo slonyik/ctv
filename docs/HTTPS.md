@@ -40,9 +40,10 @@ flowchart LR
   `https://` URLs, and you can't add your own CA to a TV. CTV sends the TV `http://<server-ip>:8000/stream/…`, as it
   does today. A firewall rule ([section 7](#7-limit-plain-http-to-the-tvs)) lets only the TVs reach port 8000.
 - **The connection to the LG TV** (webOS, `wss://:3001`) already uses TLS and doesn't change.
-- **HTTPS encrypts traffic and proves the server's identity. It doesn't control who can use CTV.** Anyone on the LAN
-  can still open the UI and turn the TV on and off. Authentication is a separate step. The simplest form is basic auth
-  in the proxy ([section 6](#6-the-reverse-proxy)), but every phone shortcut then needs the credentials.
+- **HTTPS encrypts traffic and proves the server's identity. CTV's own sign-in decides who can use it.** Without HTTPS,
+  passwords, session cookies and API tokens cross the LAN in clear text, so anyone who can watch the network can take
+  over an account. Behind HTTPS the session cookie is marked `Secure` automatically (uvicorn trusts the proxy's
+  `X-Forwarded-Proto` from `127.0.0.1`). After switching, sign in again on each device so it gets a `Secure` cookie.
 - What you gain: nobody on the network can read or change what you send. The *Send to TV* bookmarklet works on
   `https://` pages (browsers block a request from an HTTPS page to an HTTP address). Browsers also offer
   HTTPS-only features, such as installing CTV as an app (PWA) with a share target.

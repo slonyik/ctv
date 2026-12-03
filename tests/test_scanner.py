@@ -43,7 +43,7 @@ def wait_scan(c, timeout=60):
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
+def setup(tmp_path, monkeypatch, signin):
     monkeypatch.setattr(scanner_mod.Scanner, "run_forever", lambda self: _noop())
     lib = tmp_path / "videos"
     (lib / "Concerts").mkdir(parents=True)
@@ -54,6 +54,7 @@ def setup(tmp_path, monkeypatch):
     os.utime(lib / "broken.mp4", (time.time() - 3600,) * 2)
     cfg = Config(data_dir=tmp_path / "data")
     with TestClient(create_app(cfg)) as c:
+        signin(c)
         yield c, lib
 
 

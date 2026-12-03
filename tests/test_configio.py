@@ -96,8 +96,9 @@ def test_failure_mid_import_rolls_back(tmp_path, monkeypatch):
     assert dst.all("SELECT * FROM tvs") == [] and dst.settings()["max_height"] == 1080
 
 
-def test_api(tmp_path):
+def test_api(tmp_path, signin):
     with TestClient(create_app(Config(data_dir=tmp_path))) as c:
+        signin(c)
         c.put("/api/settings", json={"max_height": 720})
         r = c.get("/api/config/export", params={"keys": "false"})
         assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]

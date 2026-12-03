@@ -7,10 +7,11 @@ from ctv.config import Config
 from ctv.main import create_app
 
 
-def test_restart_requires_confirmation(tmp_path, monkeypatch):
+def test_restart_requires_confirmation(tmp_path, monkeypatch, signin):
     calls = []
     monkeypatch.setattr(system.control, "request", lambda *a: calls.append("restart"))
     with TestClient(create_app(Config(data_dir=tmp_path))) as c:
+        signin(c)
         info = c.get("/api/system").json()
         assert info["mode"] in ("docker", "systemd", "manual") and info["confirm_word"] == "RESTART"
         assert info["active_downloads"] == 0 and info["boot_id"] == system.BOOT_ID

@@ -8,9 +8,10 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from .. import logbuffer
+from ..auth import ADMIN
 from .deps import svc
 
-router = APIRouter(prefix="/api/logs")
+router = APIRouter(dependencies=[ADMIN], prefix="/api/logs")
 
 # UI "area" → logger name prefixes
 AREAS = {

@@ -12,7 +12,19 @@ def svc(request: Request) -> "Services":
     return request.app.state.svc
 
 
-def client_name(request: Request, nickname: str | None = None) -> str:
+def current_user(request: Request) -> dict | None:
+    """The user the route's auth dependency resolved (None = guest)."""
+    return getattr(request.state, "user", None)
+
+
+def client_name(request: Request) -> str:
+    """'<username> (ip)' for logs; 'guest (ip)' when not signed in."""
     ip = request.client.host if request.client else "?"
-    nick = (nickname or request.cookies.get("ctv_name") or "").strip()[:40]
-    return f"{nick} ({ip})" if nick else ip
+    u = current_user(request)
+    return f"{u['username'] if u else 'guest'} ({ip})"
+
+
+def submitter(request: Request) -> str:
+    """What new videos record as 'Sent by'."""
+    u = current_user(request)
+    return u["username"] if u else "guest"

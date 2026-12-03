@@ -10,7 +10,8 @@ from pydantic import BaseModel
 
 from .. import configio, system
 from ..sources import SourceError
-from .deps import client_name, svc
+from ..auth import ADMIN, MEMBER, VIEWER
+from .deps import client_name, submitter, svc
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
@@ -21,7 +22,6 @@ class SubmitBody(BaseModel):
     action: str = "play"         # play | download | queue
     tv_id: int | None = None
     folder: str | None = None
-    by: str | None = None        # optional nickname
 
 
 def _submit(request: Request, body: SubmitBody) -> dict:
@@ -29,7 +29,7 @@ def _submit(request: Request, body: SubmitBody) -> dict:
     if body.action not in ("play", "download", "queue"):
         raise HTTPException(400, "action must be play, download or queue")
     try:
-        res = s.jobs.submit(body.url, body.action, body.tv_id, client_name(request, body.by), body.folder)
+        res = s.jobs.submit(body.url, body.action, body.tv_id, submitter(request), body.folder)
     except SourceError as e:
         raise HTTPException(400, str(e))
     if res["existing"] and body.action in ("play", "queue"):
@@ -45,24 +45,23 @@ def _submit(request: Request, body: SubmitBody) -> dict:
     return res
 
 
-@router.post("/submit")
+@router.post("/submit", dependencies=[MEMBER])
 async def submit_json(request: Request, body: SubmitBody):
     return _submit(request, body)
 
 
-@router.post("/submit/form")
+@router.post("/submit/form", dependencies=[MEMBER])
 async def submit_form(request: Request, url: str = Form(...), action: str = Form("play"),
-                      tv_id: int | None = Form(None), by: str | None = Form(None)):
-    """For curl -d url=... and phone shortcut apps."""
-    return _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id, by=by))
+                      tv_id: int | None = Form(None)):
+    """For curl -d url=... and phone shortcut apps (sign in with a token field or header)."""
+    return _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id))
 
 
-@router.get("/submit", response_class=HTMLResponse)
-async def submit_get(request: Request, url: str = Query(...), action: str = "play", tv_id: int | None = None,
-                     by: str | None = None):
+@router.get("/submit", response_class=HTMLResponse, dependencies=[MEMBER])
+async def submit_get(request: Request, url: str = Query(...), action: str = "play", tv_id: int | None = None):
     """Bookmarklet-friendly: opens a tiny confirmation page."""
     try:
-        res = _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id, by=by))
+        res = _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id))
         msg = "Already in library — sent to TV" if res["existing"] else {
             "play": "Sent to TV ▶", "download": "Downloading ⤓", "queue": "Added to queue"}[action]
     except HTTPException as e:
@@ -74,19 +73,19 @@ async def submit_get(request: Request, url: str = Query(...), action: str = "pla
 <p><a style="color:#8cf" href="/">Open library</a></p><script>setTimeout(()=>{{history.length>1?history.back():window.close()}},2500)</script>""")
 
 
-@router.get("/jobs")
+@router.get("/jobs", dependencies=[VIEWER])
 async def jobs(request: Request):
     return svc(request).jobs.active()
 
 
-@router.post("/jobs/{vid}/cancel")
+@router.post("/jobs/{vid}/cancel", dependencies=[MEMBER])
 async def cancel(request: Request, vid: int):
     if not svc(request).jobs.cancel(vid):
         raise HTTPException(404, "No active job")
     return {"ok": True}
 
 
-@router.post("/videos/{vid}/retry")
+@router.post("/videos/{vid}/retry", dependencies=[MEMBER])
 async def retry(request: Request, vid: int):
     s = svc(request)
     v = s.db.video(vid)
@@ -99,13 +98,13 @@ async def retry(request: Request, vid: int):
     return _submit(request, SubmitBody(url=v["url"], action="download", folder=v["folder"]))
 
 
-@router.get("/settings")
+@router.get("/settings", dependencies=[VIEWER])
 async def get_settings(request: Request):
     s = svc(request)
     return {**s.db.settings(), "_data_dir": str(s.cfg.data_dir), "_port": s.cfg.port}
 
 
-@router.put("/settings")
+@router.put("/settings", dependencies=[ADMIN])
 async def put_settings(request: Request, values: dict):
     s = svc(request)
     try:
@@ -122,7 +121,7 @@ async def put_settings(request: Request, values: dict):
 
 
 # -- configuration export / import ----------------------------------------------
-@router.get("/config/export")
+@router.get("/config/export", dependencies=[ADMIN])
 async def config_export(request: Request, keys: bool = True):
     """Settings, TVs and folder names as a downloadable JSON file (keys=false leaves out LG pairing keys)."""
     s = svc(request)
@@ -133,7 +132,7 @@ async def config_export(request: Request, keys: bool = True):
     return JSONResponse(data, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
-@router.post("/config/import")
+@router.post("/config/import", dependencies=[ADMIN])
 async def config_import(request: Request, data: dict, dry_run: bool = False, replace_tvs: bool = False):
     """Check (dry_run) or apply a configuration file. All or nothing."""
     s = svc(request)
@@ -161,12 +160,12 @@ async def config_import(request: Request, data: dict, dry_run: bool = False, rep
     return res
 
 
-@router.get("/scan")
+@router.get("/scan", dependencies=[ADMIN])
 async def scan_status(request: Request):
     return svc(request).scanner.status()
 
 
-@router.post("/scan")
+@router.post("/scan", dependencies=[ADMIN])
 async def scan_now(request: Request):
     s = svc(request)
     if not s.db.settings()["scan_folders"]:
@@ -175,7 +174,7 @@ async def scan_now(request: Request):
     return {"started": started, **s.scanner.status()}
 
 
-@router.get("/events")
+@router.get("/events", dependencies=[VIEWER])
 async def events(request: Request):
     bus = svc(request).bus
     q = bus.subscribe()
@@ -197,7 +196,13 @@ async def events(request: Request):
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
 
-@router.get("/system")
+@router.get("/health")
+async def health():
+    """Public liveness check (Docker HEALTHCHECK, the updater's self-test). Reveals nothing else."""
+    return {"ok": True, "boot_id": system.BOOT_ID}
+
+
+@router.get("/system", dependencies=[VIEWER])
 async def system_info(request: Request):
     s = svc(request)
     playing = [sess.tv_id for sess in s.player.sessions.values()
@@ -210,7 +215,7 @@ class RestartBody(BaseModel):
     confirm: str
 
 
-@router.post("/system/restart")
+@router.post("/system/restart", dependencies=[ADMIN])
 async def restart(request: Request, body: RestartBody):
     """Full restart of the CTV process. Cancels downloads and can interrupt playback."""
     if body.confirm.strip() != system.CONFIRM_WORD:
@@ -224,7 +229,7 @@ async def restart(request: Request, body: RestartBody):
     return {"restarting": True, "mode": system.runtime_mode(), "boot_id": system.BOOT_ID}
 
 
-@router.get("/stats")
+@router.get("/stats", dependencies=[VIEWER])
 async def stats(request: Request):
     s = svc(request)
     import shutil

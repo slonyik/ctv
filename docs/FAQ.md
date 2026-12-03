@@ -3,6 +3,7 @@
 `<server>` below means your CTV address, e.g. `192.168.50.226:8000`. Your phone must be on the same network.
 The **Send from phone** tab in the web UI shows the same instructions with your address filled in.
 
+- [Sign in, add users, guest mode, forgotten password](#sign-in-add-users-guest-mode-forgotten-password)
 - [Play, queue or just download a video from my phone](#play-queue-or-just-download-a-video-from-my-phone)
 - [Set up the Share button on Android / iPhone](#set-up-the-share-button-on-android--iphone)
 - [Turn the TV on or off from my phone](#turn-the-tv-on-or-off-from-my-phone)
@@ -13,6 +14,24 @@ The **Send from phone** tab in the web UI shows the same instructions with your 
 - [Back up my settings, or move CTV to another server](#back-up-my-settings-or-move-ctv-to-another-server)
 
 ---
+
+## Sign in, add users, guest mode, forgotten password
+
+- **First visit:** CTV asks you to create the **admin** account. On an existing install this happens on the first
+  visit after the update. Whoever gets there first becomes admin, so do it right away.
+- **Add people:** *Settings → Users → Add user*. A **user** can do everything except settings, TVs setup, updates,
+  logs, restart, backup and user management. Tick *Admin* to give someone those too.
+- **Your account:** the 👤 button at the top right: change your password or sign out. Changing a password signs
+  you out on your other devices.
+- **Guest mode:** *Settings → Access*. People who are not signed in can then browse and play, but not send links or
+  change anything. Off by default.
+- **Shortcuts and scripts** use your **API token** instead of a password (see below). The *Send from phone* tab
+  shows it. **Make a new token** if it leaks: the old one stops working at once.
+- **Forgot the admin password?** On the server:
+  - Docker: `docker compose exec ctv python -m ctv.usercli passwd NAME`
+  - systemd: in the CTV folder, as the user the service runs as: `.venv/bin/python -m ctv.usercli passwd NAME`
+    (add `CTV_DATA_DIR=…` in front if you changed the data folder)
+  - `python -m ctv.usercli list` shows the users; `add NAME --admin` creates another admin.
 
 ## Play, queue or just download a video from my phone
 
@@ -25,7 +44,7 @@ Every link is sent with one of three **actions**:
 | Download only | Saved to the library and nothing is sent to the TV; play it later from the library | ⤓ Download only | `download` |
 | Play in browser | Downloads it, then plays it in the web page once the download is finished (the TV is not used) | ▶ Play in browser | web UI only |
 
-**Without any setup:** open `http://<server>` on the phone, paste the link at the top, pick the action in the
+**Without any setup:** open `http://<server>` on the phone, sign in, paste the link at the top, pick the action in the
 dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser menu gives you a one-tap icon.
 
 **Good to know**
@@ -46,6 +65,7 @@ dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser m
 
 Use this to send a video straight from the YouTube app (or any app) with **Share**. Create one shortcut per action
 you want, for example "Play on TV", "Queue on TV" and "Save to CTV". They differ only in the `action` field.
+Each shortcut also sends your **API token** (*Send from phone* tab), which tells CTV who you are.
 
 **Android:** install the free app **HTTP Shortcuts**, then create a new shortcut:
 - **Method:** `POST`
@@ -53,6 +73,7 @@ you want, for example "Play on TV", "Queue on TV" and "Save to CTV". They differ
 - **Request body:** *Form data*, with the fields
   - `url` = variable *Shared text*
   - `action` = `play`, `queue` or `download`
+  - `token` = your API token
 - turn on **Show in share menu**
 
 **iPhone / iPad:** open the **Shortcuts** app and create a new shortcut:
@@ -60,22 +81,24 @@ you want, for example "Play on TV", "Queue on TV" and "Save to CTV". They differ
 - add the action **Get contents of URL** with URL `http://<server>/api/submit/form`, method `POST`, and request body *Form*:
   - `url` = *Shortcut Input*
   - `action` = `play`, `queue` or `download`
+  - `token` = your API token
 
 Then in YouTube: **Share → *your shortcut***.
 
 The same works from a computer:
 ```sh
-curl -d url='https://youtu.be/VIDEO_ID' -d action=queue http://<server>/api/submit/form
+curl -H 'Authorization: Bearer <token>' -d url='https://youtu.be/VIDEO_ID' -d action=queue http://<server>/api/submit/form
 ```
 
 ## Turn the TV on or off from my phone
 
-Two addresses do it with one tap. They act on the default TV; add `?tv_id=N` for another one (the ID is in the TVs page API, `/api/tvs`).
+Two addresses do it with one tap. They contain your API token (the *Send from phone* tab shows them ready to copy) and act
+on the default TV; add `&tv_id=N` for another one (the ID is in the TVs page API, `/api/tvs`).
 
 | | Address |
 |---|---|
-| Turn on | `http://<server>/api/tv/on` |
-| Turn off | `http://<server>/api/tv/off` |
+| Turn on | `http://<server>/api/tv/on?token=<token>` |
+| Turn off | `http://<server>/api/tv/off?token=<token>` |
 
 - **No app:** open the address in the phone's browser and *Add to Home screen*. Tapping the icon shows "Turning on …" or the error.
 - **Android, HTTP Shortcuts:** new shortcut, method `POST`, that address, no body. Place it on the home screen as a widget.

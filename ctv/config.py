@@ -52,6 +52,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "scan_folders": [],         # server folders whose videos are indexed in place
     "scan_interval_minutes": 15,  # automatic rescan (0 = only on "Scan now")
     "update_policy": "auto_ytdlp",  # manual | notify | auto_ytdlp (see updater.py)
+    "guest_access": False,      # visitors who are not signed in may browse and play (no changes)
 }
 
 

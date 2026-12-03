@@ -321,7 +321,7 @@ class Updater:
                     out = (await proc.stdout.read()).decode(errors="replace") if proc.stdout else ""
                     return f"exited with code {proc.returncode}: {_last(out)}"
                 try:
-                    body = await asyncio.to_thread(_http_get, f"http://127.0.0.1:{port}/api/system")
+                    body = await asyncio.to_thread(_http_get, f"http://127.0.0.1:{port}/api/health")
                     if json.loads(body).get("boot_id"):
                         return None
                 except Exception:

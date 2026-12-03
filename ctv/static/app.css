@@ -35,7 +35,7 @@ pre { padding: 10px; white-space: pre-wrap; }
 .brand { font-weight: 800; font-size: 18px; letter-spacing: .5px; color: var(--accent); }
 .send { display: flex; gap: 8px; }
 .send input { flex: 1; min-width: 120px; font-size: 15px; padding: 8px 10px; }
-.tabs { grid-column: 1 / -1; display: flex; gap: 4px; }
+.tabs { grid-column: 1 / -1; display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tabs button { background: none; border: none; color: var(--muted); padding: 6px 10px; border-radius: 6px; }
 .tabs button.active { color: var(--fg); background: var(--bg3); }
 @media (max-width: 700px) {
@@ -248,3 +248,24 @@ dialog.bp { width: min(1100px, calc(100vw - 32px)); max-width: none; max-height:
 .bp-list li { padding: 3px 4px; cursor: pointer; border-radius: 6px; }
 .bp-list li:hover { background: var(--bg3); }
 .bp-list li.cur { color: var(--accent); font-weight: 600; }
+
+/* sign-in & roles */
+body[data-role=guest] .member-only, body:not([data-role=admin]) .admin-only { display: none !important; }
+.tabs .me { margin-left: auto; position: sticky; right: 0; box-shadow: -10px 0 10px var(--bg); color: var(--fg); background: var(--bg3); border: 1px solid var(--line); }
+.auth { z-index: 200; }
+.auth form { width: min(380px, calc(100vw - 32px)); text-align: left; display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.auth .brand { margin-bottom: 4px; }
+.auth h2 { margin: 0; }
+.auth p { margin: 0; }
+.auth label.block { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.auth input { font-size: 16px; padding: 8px 10px; }
+.auth-error { color: var(--err); }
+#me-dialog h4 { margin: 14px 0 0; }
+#me-dialog menu { align-items: center; }
+.users-table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; }
+.users-table th, .users-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.users-table td:last-child { text-align: right; white-space: nowrap; }
+.users-table td:last-child button { margin-left: 4px; }
+#user-add input:not([type=checkbox]) { flex: 1; min-width: 140px; }
+#api-token { font-size: 13px; padding: 4px 8px; }
+.tabs::-webkit-scrollbar { display: none; }

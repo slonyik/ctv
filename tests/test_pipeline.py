@@ -40,10 +40,11 @@ class FakeSource:
 
 
 @pytest.fixture
-def client(tmp_path, clip, monkeypatch):
+def client(tmp_path, clip, monkeypatch, signin):
     monkeypatch.setattr(pipeline_mod, "source_for", lambda url: FakeSource(clip))
     cfg = Config(data_dir=tmp_path / "data")
     with TestClient(create_app(cfg)) as c:
+        signin(c)
         yield c
 
 
@@ -59,13 +60,13 @@ def wait_done(c, vid, timeout=60):
 
 def test_download_finalize_and_library_ops(client):
     c = client
-    r = c.post("/api/submit", json={"url": "https://example.test/v/1", "action": "download", "by": "pytest"}).json()
+    r = c.post("/api/submit", json={"url": "https://example.test/v/1", "action": "download"}).json()
     v = wait_done(c, r["video_id"])
     assert v["status"] == "done", v["error"]
     assert v["width"] == 640 and v["height"] == 360 and abs(v["duration"] - 12) < 0.5
     assert v["vcodec"] == "h264" and v["acodec"] == "aac" and v["filesize"] > 0
     assert v["thumb"] and v["preview"].endswith(".webp")
-    assert v["submitted_by"].startswith("pytest")
+    assert v["submitted_by"] == "admin"   # the signed-in user
     assert c.get(f"/thumbs/{v['thumb']}").status_code == 200
     assert c.get(f"/previews/{v['preview']}").status_code == 200
 

@@ -59,17 +59,38 @@ finalize: remux → media/<folder>/<title> [<id>].mp4 · ffprobe · screenshot �
 * If a site serves an MP4 that can't be streamed through a pipe, the server downloads it to disk first and then plays it.
 * A link that's already in the library replays the local copy instantly. Links to playlists queue every video in the playlist.
 
+## Users and sign-in
+The first visit asks you to create the **admin** account. The admin adds the other users in *Settings → Users*.
+
+| | Admin | User | Guest (optional) |
+|---|---|---|---|
+| Browse the library, play on the TV, remote control, turn the TV on/off | ✓ | ✓ | ✓ |
+| Send links, edit, move, pin and delete videos, manage folders | ✓ | ✓ | |
+| Settings, adding/pairing TVs, updates, logs, restart, backup, users | ✓ | | |
+
+* Browsers stay signed in for a year (cookie). "Sent by" in the library is the user's name.
+* **Guest mode** (*Settings → Access*, off by default) lets people who are not signed in browse and play.
+* Shortcuts and scripts sign in with the user's **API token** (*Send from phone* tab): `Authorization: Bearer <token>`,
+  `X-CTV-Token: <token>`, `?token=<token>` or a `token` form field. Making a new token disables the old one.
+  Tokens are hidden in the log.
+* The TV reads `/media` and `/stream` without signing in (TVs can't sign in), so anyone on the LAN who knows a
+  video's number can fetch the file.
+* Forgot the admin password? `python -m ctv.usercli passwd NAME` on the server (systemd: in the app folder as the
+  service user; Docker: `docker compose exec ctv python -m ctv.usercli passwd NAME`). `list`, `add NAME --admin`,
+  `admin NAME on|off` and `delete NAME` also exist.
+* Over plain HTTP, passwords and tokens cross the LAN unencrypted: see [docs/HTTPS.md](docs/HTTPS.md).
+
 ## Sending links
 | From | How |
 |---|---|
 | Any browser | Paste into the box at the top of the web UI (add it to your phone's home screen) |
-| Desktop browser | The **Send to TV** bookmarklet (*Send from phone* tab) |
-| Android | *HTTP Shortcuts* app → POST form `url=` to `http://server:8000/api/submit/form`, shown in the share menu |
-| iPhone | Shortcuts → *Get contents of URL*, POST form `url=` (Share Sheet input) |
-| Shell | `curl -d url='https://youtu.be/…' -d action=play http://server:8000/api/submit/form` |
+| Desktop browser | The **Send to TV** bookmarklet (*Send from phone* tab; uses the browser's sign-in) |
+| Android | *HTTP Shortcuts* app → POST form `url=` and `token=` to `http://server:8000/api/submit/form`, shown in the share menu |
+| iPhone | Shortcuts → *Get contents of URL*, POST form `url=` (Share Sheet input) and `token=` |
+| Shell | `curl -H 'Authorization: Bearer TOKEN' -d url='https://youtu.be/…' -d action=play http://server:8000/api/submit/form` |
 
 `action` is `play` (default), `queue` or `download`.
-To turn the TV on or off with one tap from a phone, use `http://server:8000/api/tv/on` and `/api/tv/off` (GET or POST; default TV, or `?tv_id=`). The full API is at `http://server:8000/docs`.
+To turn the TV on or off with one tap from a phone, use `http://server:8000/api/tv/on?token=TOKEN` and `/api/tv/off?token=TOKEN` (GET or POST; default TV, or `&tv_id=`). The *Send from phone* tab shows them with your token filled in. The full API is at `http://server:8000/docs`.
 
 ## Library
 Grid or list view · animated preview on hover · search across title/channel/description/tags (SQLite FTS5) ·
@@ -181,5 +202,5 @@ API: `GET /api/config/export[?keys=false]`, `POST /api/config/import[?dry_run=tr
 * Logs: the **Logs** tab (filter *Warnings*), or `docker compose logs -f` / `journalctl -u ctv -f`.
 
 ## Not included yet (by design)
-No users or authentication, and plain HTTP by default. Run it only on a trusted LAN. To add HTTPS (your own local CA or a certificate from a public CA), see **[docs/HTTPS.md](docs/HTTPS.md)**. Downloading may conflict with a site's terms of
+Plain HTTP by default, so passwords and tokens are readable on the LAN, and video files are served without sign-in (for the TV). Run it only on a trusted LAN. To add HTTPS (your own local CA or a certificate from a public CA), see **[docs/HTTPS.md](docs/HTTPS.md)**. Downloading may conflict with a site's terms of
 service; this tool is for personal use, and that responsibility is yours.

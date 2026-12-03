@@ -26,6 +26,19 @@ LOG_FILE_BACKUPS = 3
 _SELF_POLL = re.compile(r'"(GET|HEAD) /api/(logs|events|player/\d+|updates|scan|system|jobs)[ ?]')
 
 
+_TOKEN = re.compile(r"([?&]token=)[^&\s\"]+")
+
+
+class RedactTokens(logging.Filter):
+    """Hide API tokens in request URLs (/api/tv/on?token=...) from every log handler."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(_TOKEN.sub(r"\1…", a) if isinstance(a, str) else a for a in record.args)
+        elif isinstance(record.msg, str):
+            record.msg = _TOKEN.sub(r"\1…", record.msg)
+        return True
+
+
 class LogBuffer(logging.Handler):
     def __init__(self, maxlen: int = MAX_RECORDS):
         super().__init__(logging.NOTSET)
@@ -111,6 +124,9 @@ def install(data_dir: Path) -> None:
     path = log_path(data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     targets = [logging.getLogger(), logging.getLogger("uvicorn"), logging.getLogger("uvicorn.access")]
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, RedactTokens) for f in access.filters):
+        access.addFilter(RedactTokens())
     if _file_handler is not None and getattr(_file_handler, "baseFilename", None) == str(path.resolve()):
         return
     if _file_handler is not None:          # data dir changed (tests): re-point the file

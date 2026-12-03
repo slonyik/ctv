@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+from ..auth import ADMIN, VIEWER
 from ..db import now
 from ..targets import KINDS, TargetError, discovery
 from .deps import client_name, svc
@@ -26,12 +27,12 @@ def _public(tv: dict) -> dict:
     return tv
 
 
-@router.get("/tvs")
+@router.get("/tvs", dependencies=[VIEWER])
 async def list_tvs(request: Request):
     return [_public(t) for t in svc(request).db.all("SELECT * FROM tvs ORDER BY is_default DESC, name")]
 
 
-@router.post("/tvs/discover")
+@router.post("/tvs/discover", dependencies=[ADMIN])
 async def discover(request: Request):
     """Scan the LAN. Known TVs get their address refreshed; new ones are returned for the user to add."""
     s = svc(request)
@@ -61,7 +62,7 @@ class TvBody(BaseModel):
     is_default: bool | None = None
 
 
-@router.post("/tvs")
+@router.post("/tvs", dependencies=[ADMIN])
 async def add_tv(request: Request, body: TvBody):
     """Save a discovered TV (pass its fields) or add one by IP only (we probe it)."""
     s = svc(request)
@@ -88,7 +89,7 @@ async def add_tv(request: Request, body: TvBody):
     return _public(s.db.one("SELECT * FROM tvs WHERE id=?", [tv_id]))
 
 
-@router.patch("/tvs/{tv_id}")
+@router.patch("/tvs/{tv_id}", dependencies=[ADMIN])
 async def update_tv(request: Request, tv_id: int, body: TvBody):
     s = svc(request)
     if not s.db.one("SELECT 1 FROM tvs WHERE id=?", [tv_id]):
@@ -103,7 +104,7 @@ async def update_tv(request: Request, tv_id: int, body: TvBody):
     return _public(s.db.one("SELECT * FROM tvs WHERE id=?", [tv_id]))
 
 
-@router.delete("/tvs/{tv_id}")
+@router.delete("/tvs/{tv_id}", dependencies=[ADMIN])
 async def delete_tv(request: Request, tv_id: int):
     s = svc(request)
     await s.player.forget_target(tv_id)
@@ -111,7 +112,7 @@ async def delete_tv(request: Request, tv_id: int):
     return {"ok": True}
 
 
-@router.post("/tvs/{tv_id}/pair")
+@router.post("/tvs/{tv_id}/pair", dependencies=[ADMIN])
 async def pair(request: Request, tv_id: int):
     """LG: TV shows an 'allow connection' prompt; accept it with the remote within 60 s."""
     s = svc(request)
@@ -128,7 +129,7 @@ async def pair(request: Request, tv_id: int):
 
 
 # -- player -----------------------------------------------------------------------
-@router.get("/player/{tv_id}")
+@router.get("/player/{tv_id}", dependencies=[VIEWER])
 async def player_status(request: Request, tv_id: int):
     s = svc(request)
     try:
@@ -141,7 +142,7 @@ class Control(BaseModel):
     value: float | None = None
 
 
-@router.post("/player/{tv_id}/play/{vid}")
+@router.post("/player/{tv_id}/play/{vid}", dependencies=[VIEWER])
 async def play(request: Request, tv_id: int, vid: int, from_start: bool = False):
     s = svc(request)
     try:
@@ -151,7 +152,7 @@ async def play(request: Request, tv_id: int, vid: int, from_start: bool = False)
     return s.player.session(tv_id).to_dict()
 
 
-@router.post("/player/{tv_id}/{action}")
+@router.post("/player/{tv_id}/{action}", dependencies=[VIEWER])
 async def control(request: Request, tv_id: int, action: str, body: Control | None = None):
     s = svc(request)
     try:
@@ -162,7 +163,7 @@ async def control(request: Request, tv_id: int, action: str, body: Control | Non
         raise HTTPException(400, str(e))
 
 
-@router.post("/player/{tv_id}/queue/remove/{vid}")
+@router.post("/player/{tv_id}/queue/remove/{vid}", dependencies=[VIEWER])
 async def queue_remove(request: Request, tv_id: int, vid: int):
     s = svc(request).player
     sess = s.session(tv_id)
@@ -194,11 +195,11 @@ async def _power(request: Request, action: str, tv_id: int | None):
     return {"ok": True, "message": msg}
 
 
-@router.api_route("/tv/on", methods=["GET", "POST"])
+@router.api_route("/tv/on", methods=["GET", "POST"], dependencies=[VIEWER])
 async def tv_on(request: Request, tv_id: int | None = None):
     return await _power(request, "wake", tv_id)
 
 
-@router.api_route("/tv/off", methods=["GET", "POST"])
+@router.api_route("/tv/off", methods=["GET", "POST"], dependencies=[VIEWER])
 async def tv_off(request: Request, tv_id: int | None = None):
     return await _power(request, "power_off", tv_id)

@@ -12,7 +12,7 @@
 <body>
 <header class="top">
   <div class="brand" title="Send a link → watch it on the TV">▶ CTV</div>
-  <form id="send" class="send" autocomplete="off">
+  <form id="send" class="send member-only" autocomplete="off">
     <input id="send-url" type="url" placeholder="Paste a video link (YouTube, …) and press Enter" required>
     <select id="send-action" title="What to do">
       <option value="play">▶ Play now</option>
@@ -26,9 +26,10 @@
   <nav class="tabs">
     <button data-tab="library" class="active">Library</button>
     <button data-tab="tvs">TVs</button>
-    <button data-tab="settings">Settings</button>
-    <button data-tab="help">Send from phone</button>
-    <button data-tab="logs">Logs</button>
+    <button data-tab="settings" class="admin-only">Settings</button>
+    <button data-tab="help" class="member-only">Send from phone</button>
+    <button data-tab="logs" class="admin-only">Logs</button>
+    <button id="me-btn" class="me" title="Your account"></button>
   </nav>
 </header>
 
@@ -117,10 +118,10 @@
         <button data-bulk="play" class="primary" title="Play these in order (replaces the TV queue)">▶ Play all</button>
         <button data-bulk="queue">＋ Queue</button>
         <button data-bulk="browser" title="Play these in order here in the browser (the TV is not affected)">▶ Play in browser</button>
-        <button data-bulk="move">Move to folder…</button>
-        <button data-bulk="pin">★ Pin</button>
-        <button data-bulk="unpin">☆ Unpin</button>
-        <button data-bulk="delete" class="danger">Delete</button>
+        <button data-bulk="move" class="member-only">Move to folder…</button>
+        <button data-bulk="pin" class="member-only">★ Pin</button>
+        <button data-bulk="unpin" class="member-only">☆ Unpin</button>
+        <button data-bulk="delete" class="danger member-only">Delete</button>
         <button id="bulk-clear" class="link">Clear selection</button>
       </div>
     </div>
@@ -128,7 +129,7 @@
     <div id="library" class="grid"></div>
     <div id="empty" class="empty" hidden>
       <p>No videos yet.</p>
-      <p>Paste a YouTube link above, or set up <a href="#" data-goto="help">sending from your phone</a>.</p>
+      <p class="member-only">Paste a YouTube link above, or set up <a href="#" data-goto="help">sending from your phone</a>.</p>
     </div>
   </section>
 
@@ -138,7 +139,7 @@
       <h2>Your TVs</h2>
       <div id="tv-list" class="tv-list"></div>
     </div>
-    <div class="panel">
+    <div class="panel admin-only">
       <h2>Add a TV</h2>
       <p class="muted">The TV must be on. On LG TVs enable <em>Settings → General → Devices → TV Management / "LG Connect Apps"</em> (DLNA) so it accepts video from the network.</p>
       <div class="row">
@@ -176,8 +177,25 @@
       <label>Rescan automatically every <input name="scan_interval_minutes" type="number" min="0" max="1440"> minutes <span class="muted">(0 = only when you press Scan now)</span></label>
       <div class="row"><button type="button" id="scan-now">Scan now</button><span id="scan-status" class="muted"></span></div>
       <div id="scan-roots" class="muted"></div>
+      <h2>Access</h2>
+      <label class="check"><input name="guest_access" type="checkbox"> Guest mode: people who are not signed in can browse the library and play videos on the TV</label>
+      <p class="muted">Guests cannot send links, change or delete anything. Without guest mode, everyone has to sign in.</p>
       <div class="row"><button class="primary" type="submit">Save</button><span id="settings-saved" class="muted" hidden>Saved ✓</span></div>
     </form>
+
+    <div class="panel" id="users-panel">
+      <h2>Users</h2>
+      <p class="muted">Users can do everything except what is on this page and the Logs page, which only admins see.</p>
+      <table class="users-table"><thead><tr><th>Name</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody id="users-rows"></tbody></table>
+      <form id="user-add" class="row" autocomplete="off">
+        <input id="user-add-name" placeholder="Name" required maxlength="40">
+        <input id="user-add-pass" type="password" placeholder="Password (6+ characters)" required minlength="6" autocomplete="new-password">
+        <label class="check"><input id="user-add-admin" type="checkbox"> Admin</label>
+        <button type="submit" class="primary">Add user</button>
+      </form>
+      <p class="muted small">Forgot the admin password? On the server: <code>python -m ctv.usercli passwd NAME</code>
+        (Docker: <code>docker compose exec ctv python -m ctv.usercli passwd NAME</code>).</p>
+    </div>
 
     <div class="panel" id="updates-panel">
       <h2>Updates</h2>
@@ -276,21 +294,24 @@
       <h2>Ways to send a link</h2>
       <h3>1 · This page</h3>
       <p>Paste the link at the top. Add this page to your phone's home screen for one-tap access.</p>
-      <label>Your name (shown as "sent by") <input id="nickname" placeholder="e.g. Miro's phone"></label>
+      <h3>Your API token</h3>
+      <p>Shortcuts, scripts and the one-tap TV addresses below sign in with this token instead of a password. Keep it private:
+        anyone who has it can act as you. Make a new one if it leaks (the old one stops working).</p>
+      <p class="row"><code id="api-token"></code><button id="token-copy">Copy</button><button id="token-new">Make a new token</button></p>
       <h3>2 · Bookmarklet (desktop browser)</h3>
       <p>Drag this to your bookmarks bar, then click it on any YouTube page: <a id="bookmarklet" class="bookmarklet" href="#">▶ Send to TV</a></p>
       <h3>3 · Android share menu</h3>
       <p>Install the free app <b>HTTP Shortcuts</b> → new shortcut → method <code>POST</code>, URL <code id="android-url"></code>,
-        body type <i>Form data</i> with field <code>url</code> = variable <i>Shared text</i>, and enable “Show in share menu”.
+        body type <i>Form data</i> with field <code>url</code> = variable <i>Shared text</i> and field <code>token</code> = your API token, and enable “Show in share menu”.
         Now <i>Share → Send to TV</i> works from the YouTube app.</p>
       <h3>4 · iPhone / iPad</h3>
       <p>Shortcuts app → new shortcut → “Show in Share Sheet” (accepts URLs) → action <i>Get contents of URL</i>: <code id="ios-url"></code>
-        method <code>POST</code>, request body <i>Form</i>, field <code>url</code> = <i>Shortcut Input</i>.</p>
+        method <code>POST</code>, request body <i>Form</i>, field <code>url</code> = <i>Shortcut Input</i> and field <code>token</code> = your API token.</p>
       <h3>5 · Command line</h3>
       <pre id="curl-example"></pre>
       <h2>Turn the TV on or off from the phone</h2>
       <p>One tap, no app needed: open these addresses and add them to the home screen (or bookmark them).
-        They act on the default TV; add <code>?tv_id=N</code> for another one.</p>
+        They contain your API token and act on the default TV; add <code>&amp;tv_id=N</code> for another one.</p>
       <p style="display:flex;flex-wrap:wrap;gap:8px"><a id="tv-on-url" class="bookmarklet" href="#"></a><a id="tv-off-url" class="bookmarklet" href="#"></a></p>
       <p><b>HTTP Shortcuts</b> (Android) or <b>Shortcuts</b> (iPhone): a shortcut with method <code>POST</code> and the same address,
         no body. Add it to the home screen as a widget.</p>
@@ -330,6 +351,31 @@
 </footer>
 
 <div id="toasts" class="toasts"></div>
+<div id="auth" class="overlay auth" hidden>
+  <form id="auth-form" class="panel" autocomplete="on">
+    <div class="brand">▶ CTV</div>
+    <h2 id="auth-title">Sign in</h2>
+    <p id="auth-intro" class="muted"></p>
+    <label class="block">Name <input id="auth-name" name="username" autocomplete="username" required maxlength="40"></label>
+    <label class="block">Password <input id="auth-pass" name="password" type="password" autocomplete="current-password" required></label>
+    <label class="block" id="auth-pass2-row" hidden>Repeat password <input id="auth-pass2" type="password" autocomplete="new-password"></label>
+    <p id="auth-error" class="auth-error" hidden></p>
+    <div class="row"><button type="submit" class="primary" id="auth-go">Sign in</button>
+      <button type="button" id="auth-guest" class="link" hidden>Continue as guest</button></div>
+  </form>
+</div>
+<dialog id="me-dialog">
+  <form id="me-form" method="dialog" autocomplete="off">
+    <h3>Signed in as <span id="me-name"></span></h3>
+    <p id="me-role" class="muted"></p>
+    <h4>Change password</h4>
+    <input id="me-cur" type="password" placeholder="Current password" autocomplete="current-password">
+    <input id="me-new" type="password" placeholder="New password (6+ characters)" autocomplete="new-password">
+    <input id="me-new2" type="password" placeholder="Repeat new password" autocomplete="new-password">
+    <menu><button id="me-logout" type="button" class="danger">Sign out</button><span style="flex:1"></span>
+      <button value="cancel" formnovalidate>Close</button><button id="me-save" type="button" class="primary">Change password</button></menu>
+  </form>
+</dialog>
 <dialog id="cfg-dialog">
   <form method="dialog">
     <h3>Import configuration</h3>

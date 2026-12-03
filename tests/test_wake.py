@@ -146,8 +146,9 @@ from ctv.config import Config
 from ctv.main import create_app
 
 
-def test_power_shortcut_urls(tmp_path, monkeypatch):
+def test_power_shortcut_urls(tmp_path, monkeypatch, signin):
     with TestClient(create_app(Config(data_dir=tmp_path / "data"))) as c:
+        signin(c)
         r = c.post("/api/tv/on")
         assert r.status_code == 409 and "No TV" in r.json()["detail"]
         page = c.get("/api/tv/on", headers={"accept": "text/html"})

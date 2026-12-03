@@ -43,8 +43,9 @@ def test_preload_keeps_tracebacks_together(tmp_path):
     assert recs[1]["message"].endswith("ValueError: bad") and all(r["previous"] for r in recs)
 
 
-def test_logs_api_and_download(tmp_path):
+def test_logs_api_and_download(tmp_path, signin):
     with TestClient(create_app(Config(data_dir=tmp_path))) as c:
+        signin(c)
         logging.getLogger("ctv.pipeline").warning("something odd with video 7")
         res = c.get("/api/logs", params={"level": "WARNING", "area": "downloads"}).json()
         assert res["records"][-1]["message"] == "something odd with video 7"
@@ -57,3 +58,12 @@ def test_logs_api_and_download(tmp_path):
         d = c.get("/api/logs/download")
         assert d.status_code == 200 and "something odd with video 7" in d.text
         assert "attachment" in d.headers["content-disposition"]
+
+
+def test_api_tokens_are_redacted_from_access_log():
+    import logging as lg
+    from ctv.logbuffer import RedactTokens
+    rec = lg.LogRecord("uvicorn.access", lg.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                       ("1.2.3.4:5", "GET", "/api/tv/on?token=ctv_secret123&tv_id=2", "1.1", 200), None)
+    RedactTokens().filter(rec)
+    assert "ctv_secret" not in rec.getMessage() and "token=…&tv_id=2" in rec.getMessage()

@@ -29,6 +29,8 @@ from .sources import Quality, Resolved, SourceError, source_for
 log = logging.getLogger(__name__)
 
 ACTIVE = ("queued", "resolving", "downloading", "finalizing")
+REMOVE_PREFIX = "__remove__"   # the kept original of a cut video, removed first when space runs low
+CUT_SAVED = ("duration", "width", "height", "vcodec", "acodec", "fps", "bitrate", "filesize", "play_start", "play_end")
 
 
 @dataclass
@@ -80,6 +82,8 @@ class JobManager:
         self._sem = asyncio.Semaphore(cfg.max_parallel_downloads)
         self.on_ready = None   # async callback(job) -> start playback; set by PlayerManager
         self.on_resolved = None  # async callback(job, Resolved) for playlists etc.
+        self.cutting: set[int] = set()   # videos being cut right now
+        self._cut_tasks: set[asyncio.Task] = set()
 
     # -- public ---------------------------------------------------------------
     def submit(self, url: str, action: str = "play", tv_id: int | None = None, submitted_by: str = "",
@@ -405,7 +409,7 @@ class JobManager:
         for p in self.cfg.cache_dir.glob("*.info.json"):
             if p.name.lower() == info_json.name.lower():
                 p.unlink(missing_ok=True)
-        await self.enforce_retention(keep_id=job.video_id)
+        await self.enforce_space(keep_id=job.video_id)
 
     async def enforce_retention(self, keep_id: int | None = None) -> list[int]:
         limit_gb = float(self.db.settings()["retention_gb"] or 0)
@@ -414,7 +418,7 @@ class JobManager:
         # Only downloaded videos count: removing scanned entries would not free any space.
         # Private videos have their own quota and are never removed automatically.
         rows = self.db.all("SELECT id, filesize FROM videos WHERE status='done' AND external=0 AND private=0 ORDER BY COALESCE(last_played_at, created_at)")
-        total = sum(r["filesize"] or 0 for r in rows)
+        total = sum(r["filesize"] or 0 for r in rows) + self._originals_bytes(private=0)
         removable = [r for r in self.db.all(
             "SELECT id, filesize FROM videos WHERE status='done' AND pinned=0 AND external=0 AND private=0 ORDER BY COALESCE(last_played_at, created_at)")
             if r["id"] != keep_id]
@@ -423,12 +427,206 @@ class JobManager:
             self.delete_video(vid)
         return victims
 
+    async def enforce_space(self, keep_id: int | None = None) -> dict:
+        """Kept originals of cut videos go first (oldest first) when a private space or the library limit is exceeded
+        or the disk runs low; then the library limit removes videos as before. Never removes videos for disk space."""
+        dropped: list[int] = []
+        for r in self.db.all("SELECT DISTINCT v.owner_id AS uid FROM cut_originals c JOIN videos v ON v.id=c.video_id "
+                             "WHERE v.private=1 AND v.owner_id IS NOT NULL"):
+            q = access.quota(self.db, r["uid"])
+            over = q["used"] - q["limit"]
+            for o in self._originals("v.private=1 AND v.owner_id=?", [r["uid"]]):
+                if over <= 0:
+                    break
+                self.drop_original(o["video_id"], "private space full")
+                dropped.append(o["video_id"])
+                over -= o["filesize"]
+        limit_gb = float(self.db.settings()["retention_gb"] or 0)
+        if limit_gb > 0:
+            total = self.db.one("SELECT COALESCE(SUM(filesize),0) n FROM videos WHERE status='done' AND external=0 AND private=0")["n"]
+            over = total + self._originals_bytes(private=0) - int(limit_gb * 1024**3)
+            for o in self._originals("v.private=0", []):
+                if over <= 0:
+                    break
+                self.drop_original(o["video_id"], "library size limit")
+                dropped.append(o["video_id"])
+                over -= o["filesize"]
+        min_free = float(self.db.settings().get("min_free_gb") or 0) * 1024**3
+        if min_free > 0:
+            for o in self._originals("1", []):
+                if shutil.disk_usage(self.cfg.media_dir).free >= min_free:
+                    break
+                self.drop_original(o["video_id"], "low disk space")
+                dropped.append(o["video_id"])
+        return {"originals": dropped, "videos": await self.enforce_retention(keep_id)}
+
+    def _originals(self, where: str, args: list) -> list[dict]:
+        return self.db.all(f"SELECT c.* FROM cut_originals c JOIN videos v ON v.id=c.video_id WHERE {where} "
+                           "ORDER BY c.created_at, c.video_id", args)
+
+    def _originals_bytes(self, private: int) -> int:
+        return self.db.one("SELECT COALESCE(SUM(c.filesize),0) n FROM cut_originals c JOIN videos v ON v.id=c.video_id "
+                           "WHERE v.private=?", [private])["n"]
+
+    # -- cutting: replace the file with its start–end part, keeping the original until space is needed -----------
+    def original(self, vid: int) -> dict | None:
+        return self.db.one("SELECT * FROM cut_originals WHERE video_id=?", [vid])
+
+    def drop_original(self, vid: int, reason: str = "") -> None:
+        o = self.original(vid)
+        if not o:
+            return
+        (self.cfg.media_dir / o["path"]).unlink(missing_ok=True)
+        self.db.run("DELETE FROM cut_originals WHERE video_id=?", [vid])
+        log.info("Removed kept original of video %s (%s MB)%s", vid, round(o["filesize"] / 1024**2),
+                 f": {reason}" if reason else "")
+        self.bus.publish("video_updated", {"video_id": vid})
+
+    def cut_problem(self, row: dict, running_ok: bool = False) -> str | None:
+        if row.get("external"):
+            return "Videos from server folders can't be cut (CTV doesn't manage their files)"
+        if row["status"] != "done" or not row["path"]:
+            return "The video isn't in the library yet"
+        if row.get("play_start") is None and row.get("play_end") is None:
+            return "Set a start or end point first"
+        if row["id"] in self.cutting and not running_ok:
+            return "This video is already being cut"
+        return None
+
+    def start_cut(self, vid: int, user_id: int | None) -> None:
+        """Cut in the background; the result arrives as a toast and video_updated."""
+        self.cutting.add(vid)
+        self.bus.publish("video_updated", {"video_id": vid})
+
+        async def go():
+            try:
+                res = await self.cut_video(vid)
+                how = (f"exact, {res['reencoded']:.1f} s re-encoded" if res["exact"]
+                       else f"at a keyframe {res['lead_in']:.1f} s before the start point, which playback skips")
+                msg, level = f"Cut saved ({how})", "info"
+            except (media.CutError, OSError, ValueError) as e:
+                log.warning("Cutting video %s failed: %s", vid, e)
+                msg, level = f"Cutting failed: {e}", "error"
+            finally:
+                self.cutting.discard(vid)
+                self.bus.publish("video_updated", {"video_id": vid})
+            self.bus.publish("toast", {"level": level, "message": msg}, only_for=user_id)
+        t = asyncio.create_task(go())
+        self._cut_tasks.add(t)
+        t.add_done_callback(self._cut_tasks.discard)
+
+    async def cut_video(self, vid: int) -> dict:
+        row = self.db.video(vid)
+        if not row:
+            raise ValueError("No such video")
+        if problem := self.cut_problem(row, running_ok=True):
+            raise ValueError(problem)
+        src = self.cfg.media_dir / row["path"]
+        if not src.exists():
+            raise ValueError("The video file is missing")
+        dur = row["duration"] or 0
+        start = row["play_start"] or 0.0
+        end = row["play_end"] or dur
+        need = int((row["filesize"] or src.stat().st_size) * ((end - start) / dur if dur else 1)) + 64 * 1024**2
+        if shutil.disk_usage(src.parent).free < need:
+            raise ValueError(f"Not enough free disk space for the cut (it needs about {need // 1024**2} MB)")
+        work = self.cfg.cache_dir / f"cut-{vid}-{secrets.token_hex(4)}"
+        work.mkdir(parents=True)
+        out = src.with_name(f".ctv-cut-{secrets.token_hex(4)}{src.suffix}")   # same folder: the final rename is atomic
+        t0 = time.monotonic()
+        try:
+            res = await media.smart_cut(src, out, start, end, work)
+            now_row = self.db.video(vid)
+            if not now_row or now_row["path"] != row["path"]:
+                raise ValueError("The video was moved or removed while it was being cut")
+            orig = self.original(vid)
+            if orig is None:
+                keep = unique_path(src.with_name(REMOVE_PREFIX + src.name))
+                src.rename(keep)
+                saved = {k: row[k] for k in CUT_SAVED}
+                self.db.run("INSERT INTO cut_originals (video_id, path, filesize, offset, lead_in, saved, created_at) "
+                            "VALUES (?,?,?,?,?,?,?)",
+                            [vid, str(keep.relative_to(self.cfg.media_dir)), keep.stat().st_size, res["offset"],
+                             res["lead_in"], json.dumps(saved), now()])
+            else:   # cutting a cut: the full original stays, offsets add up
+                src.unlink(missing_ok=True)
+                self.db.run("UPDATE cut_originals SET offset=?, lead_in=? WHERE video_id=?",
+                            [orig["offset"] + res["offset"], res["lead_in"], vid])
+            out.replace(src)
+        finally:
+            out.unlink(missing_ok=True)
+            shutil.rmtree(work, ignore_errors=True)
+        info = await self._refresh_file(vid, src)
+        self.db.update("videos", vid, {"play_start": res["lead_in"] or None, "play_end": None})
+        self._shift_resume(vid, -res["offset"], info.get("duration") or 0)
+        log.info("Video %s cut to %.1f–%.1f s in %.1f s (%s)", vid, start, end, time.monotonic() - t0,
+                 "exact" if res["exact"] else f"keyframe, lead-in {res['lead_in']:.2f} s")
+        await self.enforce_space()
+        return res
+
+    async def undo_cut(self, vid: int) -> None:
+        if vid in self.cutting:
+            raise ValueError("This video is being cut right now")
+        row, orig = self.db.video(vid), self.original(vid)
+        if not row or not orig:
+            raise ValueError("There is no kept original (it was removed to free space)")
+        keep = self.cfg.media_dir / orig["path"]
+        if not keep.exists():
+            self.db.run("DELETE FROM cut_originals WHERE video_id=?", [vid])
+            raise ValueError("The kept original is gone from the disk")
+        cur = self.cfg.media_dir / row["path"]
+        keep.replace(cur)
+        self.db.run("DELETE FROM cut_originals WHERE video_id=?", [vid])
+        saved = json.loads(orig["saved"] or "{}")
+        info = await self._refresh_file(vid, cur)
+        self.db.update("videos", vid, {"play_start": saved.get("play_start"), "play_end": saved.get("play_end")})
+        self._shift_resume(vid, orig["offset"], info.get("duration") or 0)
+        log.info("Video %s: cut undone, original restored", vid)
+        self.bus.publish("video_updated", {"video_id": vid})
+
+    async def _refresh_file(self, vid: int, path: Path) -> dict:
+        """After the file changed: probe it again and redo thumbnail and preview."""
+        row = self.db.video(vid)
+        info = await media.probe(path)
+        settings = self.db.settings()
+        base = _art_name(row)
+        pfmt = settings["preview_format"] if settings["preview_format"] in ("gif", "webp") else "webp"
+        thumb, prev = self.cfg.thumbs_dir / f"{base}.jpg", self.cfg.previews_dir / f"{base}.{pfmt}"
+        dur = info.get("duration")
+        fields = {k: v for k, v in info.items() if v not in (None, "")}
+        if await media.screenshot(path, thumb, dur):
+            fields["thumb"] = thumb.name
+        if await media.preview(path, prev, dur, int(settings["preview_seconds"]), pfmt):
+            fields["preview"] = prev.name
+        self.db.update("videos", vid, fields)
+        return info
+
+    def _shift_resume(self, vid: int, delta: float, duration: float) -> None:
+        """Keep resume positions on the same picture after the file's timeline moved by delta seconds."""
+        for table, key in (("videos", "id"), ("user_videos", "video_id")):
+            self.db.run(f"UPDATE {table} SET resume_position = CASE WHEN resume_position + ? <= 0 "
+                        f"OR (? > 0 AND resume_position + ? >= ?) THEN 0 ELSE resume_position + ? END "
+                        f"WHERE {key}=? AND resume_position > 0", [delta, duration, delta, duration, delta, vid])
+
+    def _move_original(self, vid: int, dst_dir: Path) -> None:
+        o = self.original(vid)
+        if not o:
+            return
+        src = self.cfg.media_dir / o["path"]
+        if src.parent == dst_dir or not src.exists():
+            return
+        dst = unique_path(dst_dir / src.name)
+        shutil.move(src, dst)
+        self.db.run("UPDATE cut_originals SET path=? WHERE video_id=?", [str(dst.relative_to(self.cfg.media_dir)), vid])
+
     # -- library file ops (used by API) ---------------------------------------
     def delete_video(self, vid: int) -> None:
         self.cancel(vid)
         row = self.db.video(vid)
         if not row:
             return
+        if o := self.original(vid):
+            (self.cfg.media_dir / o["path"]).unlink(missing_ok=True)
         if row["path"] and not row.get("external"):   # scanned files are never deleted, only unlisted
             (self.cfg.media_dir / row["path"]).unlink(missing_ok=True)
         if row["thumb"]:
@@ -452,6 +650,7 @@ class JobManager:
             dst = unique_path(dst_dir / src.name) if src.parent != dst_dir else src
             if src.exists() and src != dst:
                 shutil.move(src, dst)
+            self._move_original(vid, dst_dir)
             self.db.update("videos", vid, {"folder": folder, "path": str(dst.relative_to(self.cfg.media_dir))})
         else:  # still downloading: finalize picks the folder up
             self.db.update("videos", vid, {"folder": folder})
@@ -498,6 +697,7 @@ class JobManager:
             dst = src if src.parent == dst_dir else unique_path(dst_dir / src.name)
             if src.exists() and src != dst:
                 shutil.move(src, dst)
+            self._move_original(row["id"], dst_dir)
             fields["path"] = str(dst.relative_to(self.cfg.media_dir))
         base = _art_name(new)
         for col, d in (("thumb", self.cfg.thumbs_dir), ("preview", self.cfg.previews_dir)):
@@ -517,6 +717,10 @@ class JobManager:
         for p in self.cfg.cache_dir.iterdir():
             if p.is_file() or p.is_fifo():
                 p.unlink(missing_ok=True)
+            elif p.is_dir() and p.name.startswith("cut-"):
+                shutil.rmtree(p, ignore_errors=True)
+        for p in self.cfg.media_dir.rglob(".ctv-cut-*"):   # a cut interrupted before its final rename
+            p.unlink(missing_ok=True)
 
     # -- helpers ----------------------------------------------------------------
     def _set_state(self, job: Job, state: str) -> None:

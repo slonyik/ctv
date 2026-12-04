@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
@@ -53,7 +54,50 @@ async def get_video(request: Request, vid: int):
         v["my_" + k] = mine.get(k) or (None if k == "last_played_at" else 0)
     job = s.jobs.jobs.get(vid)
     v["job"] = job.to_dict() if job else None
+    v["cutting"] = vid in s.jobs.cutting
+    # below the free-space floor, the original of a new cut would be removed right away
+    v["space_low"] = shutil.disk_usage(s.cfg.media_dir).free < float(s.db.settings()["min_free_gb"] or 0) * 1024**3
+    o = s.jobs.original(vid)
+    v["original"] = {"filesize": o["filesize"], "created_at": o["created_at"], "lead_in": o["lead_in"],
+                     "name": o["path"].rsplit("/", 1)[-1]} if o else None
     return v
+
+
+def _playing_on(s, vid: int) -> str | None:
+    """Name of a TV that is playing (or paused on) this video right now."""
+    for sess in s.player.sessions.values():
+        if sess.current == vid and sess.status.get("state") in ("PLAYING", "PAUSED", "TRANSITIONING"):
+            tv = s.db.one("SELECT name FROM tvs WHERE id=?", [sess.tv_id]) or {}
+            return tv.get("name") or "a TV"
+    return None
+
+
+@router.post("/videos/{vid}/cut", dependencies=[MEMBER], status_code=202)
+async def cut_video(request: Request, vid: int):
+    """Replace the file with the part between the start and end points (in the background). The original is kept
+    as __remove__<name> until space runs low; /uncut puts it back."""
+    s = svc(request)
+    v = changeable_video(request, vid)
+    if problem := s.jobs.cut_problem(v):
+        raise HTTPException(400, problem)
+    if tv := _playing_on(s, vid):
+        raise HTTPException(409, f"It is playing on {tv}: stop it first")
+    user = current_user(request)
+    s.jobs.start_cut(vid, user["id"] if user else None)
+    return {"ok": True}
+
+
+@router.post("/videos/{vid}/uncut", dependencies=[MEMBER])
+async def uncut_video(request: Request, vid: int):
+    s = svc(request)
+    changeable_video(request, vid)
+    if tv := _playing_on(s, vid):
+        raise HTTPException(409, f"It is playing on {tv}: stop it first")
+    try:
+        await s.jobs.undo_cut(vid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return access.annotate(current_user(request), s.db.video(vid))
 
 
 class VideoPatch(BaseModel):

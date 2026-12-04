@@ -63,7 +63,9 @@ function toast(message, level = "info", ms = 4500) {
 }
 
 const PLACEHOLDER = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><rect width="160" height="90" fill="#111"/><path d="M68 30v30l26-15z" fill="#333"/></svg>');
-const thumbUrl = (v) => (v.thumb ? `/thumbs/${v.thumb}` : PLACEHOLDER);
+// ?v= changes when the file does (a cut or its undo), so the browser doesn't show the old picture or video
+const fileVer = (v) => `?v=${(v && v.filesize) || 0}`;
+const thumbUrl = (v) => (v.thumb ? `/thumbs/${v.thumb}${fileVer(v)}` : PLACEHOLDER);
 const ACTIVE = ["queued", "resolving", "downloading", "finalizing"];
 
 // ---------- state ----------
@@ -546,18 +548,22 @@ async function loadStorage() {
   let st;
   try { st = await api(`/api/storage?days=${Number($("#st-days").value) || 0}`); } catch (err) { toast(err.message, "error"); return; }
   const pct = (b) => (st.disk_total ? (b / st.disk_total * 100).toFixed(2) : 0);
-  const other = Math.max(0, st.disk_used - st.library.bytes);
+  const orig = st.originals || { n: 0, bytes: 0 };
+  const other = Math.max(0, st.disk_used - st.library.bytes - orig.bytes);
   const ret = st.retention_gb > 0 ? st.retention_gb * 1024 ** 3 : 0;
-  $("#st-bar").innerHTML = `<i class="lib" style="width:${pct(st.library.bytes)}%" title="Library"></i><i class="other" style="width:${pct(other)}%" title="Other files"></i>` +
+  $("#st-bar").innerHTML = `<i class="lib" style="width:${pct(st.library.bytes)}%" title="Library"></i><i class="orig" style="width:${pct(orig.bytes)}%" title="Kept originals of cut videos"></i><i class="other" style="width:${pct(other)}%" title="Other files"></i>` +
     (ret ? `<b class="ret" style="left:${Math.min(100, pct(ret))}%" title="Keep library under ${st.retention_gb} GB"></b>` : "");
-  $("#st-legend").innerHTML = `<span class="sw lib"></span>Library ${sz(st.library.bytes)} (${st.library.n} videos) · <span class="sw other"></span>Other files ${sz(other)} · ` +
+  $("#st-legend").innerHTML = `<span class="sw lib"></span>Library ${sz(st.library.bytes)} (${st.library.n} videos) · ` +
+    (orig.n ? `<span class="sw orig"></span>Kept originals of cut videos ${sz(orig.bytes)} (${orig.n}) · ` : "") + `<span class="sw other"></span>Other files ${sz(other)} · ` +
     `<span class="sw free"></span>Free ${sz(st.disk_free)} of ${sz(st.disk_total)}` +
     (ret ? ` · <span class="sw ret"></span>Limit ${st.retention_gb} GB (oldest unpinned shared videos are removed above it)` : " · no library size limit (Settings → Library)") +
     (st.external.n ? ` · Server folders: ${st.external.n} videos, ${sz(st.external.bytes)} (not counted)` : "");
   const line = (kind, label, x) => `<div class="row">${label}: <b>${x.n}</b> video${x.n === 1 ? "" : "s"}, <b>${sz(x.bytes)}</b>
     ${x.n ? `<button data-clean="${kind}">Show in library</button>` : ""}</div>`;
   $("#st-clean").innerHTML = line("stale", `Watched, last played on or before ${st.cutoff}`, st.stale_watched) +
-    line("never", `Never watched, added on or before ${st.cutoff}`, st.never_watched);
+    line("never", `Never watched, added on or before ${st.cutoff}`, st.never_watched) +
+    `<div class="row muted">Kept originals of cut videos (<code>__remove__…</code>): <b>${orig.n}</b>, <b>${sz(orig.bytes)}</b> — removed oldest first when
+      free space drops below ${st.min_free_gb} GB, or the library limit or a private space is exceeded</div>`;
   $("#st-clean").dataset.cutoff = st.cutoff;
   const tbl = (rows, cols) => rows.map((r) => `<tr>${cols.map((c) => `<td class="${c[1] || ""}">${c[0](r)}</td>`).join("")}</tr>`).join("") || '<tr><td class="muted">–</td></tr>';
   $("#st-folder").innerHTML = tbl(st.by_folder, [[(r) => esc(r.name || "(library root)")], [(r) => r.n, "num"], [(r) => sz(r.bytes), "num"]]);
@@ -792,7 +798,7 @@ async function bpGo(i) {
   $("#bp-next").disabled = i === bp.ids.length - 1;
   video.poster = v ? thumbUrl(v) : "";
   bp.v = v; bp.endDone = false;
-  video.src = `/media/${id}`;
+  video.src = `/media/${id}${fileVer(v)}`;
   video.play().catch(() => {});   // autoplay may be blocked until the user presses play
   const titles = await Promise.all(bp.ids.map(videoInfo));
   $("#bp-list").innerHTML = bp.ids.map((x, k) => `<li data-bpi="${k}" class="${k === i ? "cur" : ""}">${esc(titles[k] ? titles[k].title : "#" + x)}${titles[k]?.duration ? ` <span class="muted">${fmt.dur(titles[k].duration)}</span>` : ""}</li>`).join("");
@@ -840,7 +846,7 @@ async function openDrawer(id) {
   const editTrim = done && ch && v.duration > 2;
   const row = (k, val) => (val == null || val === "" || val === "–" ? "" : `<dt>${k}</dt><dd>${val}</dd>`);
   $("#drawer-body").innerHTML = `
-    <div class="hero">${done ? `<video controls preload="${editTrim ? "metadata" : "none"}" poster="${thumbUrl(v)}" src="/media/${v.id}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
+    <div class="hero">${done ? `<video controls preload="${editTrim ? "metadata" : "none"}" poster="${thumbUrl(v)}" src="/media/${v.id}${fileVer(v)}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
     <h2>${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}</h2>
     <div class="acts">
       ${v.status === "failed" || v.status === "cancelled" ?  (ch ? '<button data-d="retry" class="primary">Retry download</button>' : "") : `<button data-d="play" class="primary">▶ Play on TV${resumeAt ? ` (resume ${fmt.dur(resumeAt)})` : start && done ? ` (from ${fmt.dur(start)})` : ""}</button>`}
@@ -864,10 +870,15 @@ async function openDrawer(id) {
         <label>End <input id="trim-e" placeholder="${fmt.dur(v.duration)}" size="7"></label><button data-trim="cur-e" title="Use the preview player's position">use current ⇥</button>
       </div>
       <div class="trim-row"><span id="trim-info" class="muted"></span><span style="flex:1"></span>
+        ${v.external ? "" : `<button data-trim="cut" ${v.cutting ? "disabled" : ""} title="Replace the file with the chosen part (the original is kept until space runs low)">${v.cutting ? "✂ Cutting…" : "✂ Save cut…"}</button>`}
         <button data-trim="reset">Reset</button><button data-trim="save" class="primary" disabled>Save</button></div>
     </div>` : ""}
     <dl>
       ${trimmed(v) && !editTrim ? row("Part", trimText(v)) : ""}
+      ${v.cutting && !editTrim ? row("Cut", "✂ cutting…") : ""}
+      ${v.original ? `<dt>Original</dt><dd>kept as <span class="muted">${esc(v.original.name)}</span>, ${fmt.size(v.original.filesize)} · removed first when space runs low
+        ${ch ? '<button data-d="uncut" class="small">↶ Undo cut</button>' : ""}
+        ${v.original.lead_in > 0 ? `<br><span class="muted">Cut at a keyframe ${v.original.lead_in.toFixed(1)} s before the start point (playback skips it)</span>` : ""}</dd>` : ""}
       ${row("Status", esc(v.status) + (v.error ? ` — <span style="color:var(--err)">${esc(v.error)}</span>` : ""))}
       ${row("Channel", v.channel_url ? `<a href="${esc(v.channel_url)}" target="_blank" rel="noopener">${esc(v.channel)}</a>` : esc(v.channel))}
       ${row("Uploaded", fmt.ymd(v.upload_date))}
@@ -892,6 +903,7 @@ async function openDrawer(id) {
     ${v.plays && v.plays.length ? `<h3>Play history</h3><table>${v.plays.map((p) => `<tr><td>${fmt.datetime(p.started_at)}</td><td>${esc(p.tv_name || "")}</td><td>${esc(p.user || "")}</td><td>up to ${fmt.dur(p.position)}</td></tr>`).join("")}</table>` : ""}`;
   $("#drawer").hidden = false;
   $("#drawer").dataset.id = id;
+  $("#drawer").dataset.cutting = v.cutting ? "1" : "";
   if (state.role === "admin") fillOwnerSelect(v);
   if (editTrim) trimEditor(v);
 }
@@ -956,6 +968,22 @@ function trimEditor(v) {
     const b = e.target.closest("[data-trim]"); if (!b) return;
     const act = b.dataset.trim;
     if (act === "cur-s" || act === "cur-e") { if (video) set(act === "cur-s" ? "s" : "e", video.currentTime, false); return; }
+    if (act === "cut") {
+      if (!(t.s > 0 || t.e < dur)) { toast("Choose a start or end point first", "error"); return; }
+      const est = v.filesize ? ` (≈ ${fmt.size(v.filesize * (t.e - t.s) / dur)})` : "";
+      if (!confirm(`Replace the file with ${fmt.dur(t.s)}–${fmt.dur(t.e)}${est}?\n\n` +
+        "The original is kept as __remove__… next to it and removed first when space runs low. " +
+        "“Undo cut” puts it back while it exists." +
+        (v.space_low ? "\n\nThe disk is already below the free-space setting, so the original will be removed right away and the cut can't be undone." : ""))) return;
+      try {
+        if (t.s !== saved.s || t.e !== saved.e)
+          await api(`/api/videos/${v.id}`, { method: "PATCH", body: { play_start: t.s > 0 ? t.s : null, play_end: t.e < dur ? t.e : null } });
+        await api(`/api/videos/${v.id}/cut`, { method: "POST" });
+        toast("Cutting… (the file is replaced when it's done)", "ok", 3000);
+        state.videoCache.delete(v.id); openDrawer(v.id);
+      } catch (err) { toast(err.message, "error"); }
+      return;
+    }
     const body = act === "reset" ? { play_start: null, play_end: null } : { play_start: t.s > 0 ? t.s : null, play_end: t.e < dur ? t.e : null };
     try {
       await api(`/api/videos/${v.id}`, { method: "PATCH", body });
@@ -984,6 +1012,8 @@ $("#drawer-body").addEventListener("click", async (e) => {
       case "private": await api(`/api/videos/${id}`, { method: "PATCH", body: { private: true } }); refreshMe(); break;
       case "share": if (!confirm("Share this video with everyone? All users (and guests, if guest mode is on) will see it.")) return;
         await api(`/api/videos/${id}`, { method: "PATCH", body: { private: false } }); refreshMe(); break;
+      case "uncut": if (!confirm("Put the original file back? The cut file is deleted; the start and end points from before the cut are restored.")) return;
+        await api(`/api/videos/${id}/uncut`, { method: "POST" }); toast("Original restored", "ok", 2000); break;
       case "delete": if (!confirm(v.external ? "Remove from the library? The file on the server is kept (a rescan adds it back)." : "Delete this video and its file?")) return; await api(`/api/videos/${id}`, { method: "DELETE" }); closeDrawer(); scheduleReload(); return;
     }
     if (["move", "pin", "rename", "cancel", "private", "share"].includes(b.dataset.d)) { openDrawer(id); scheduleReload(); }
@@ -1085,7 +1115,7 @@ $("#cfg-export").addEventListener("click", () => { location.href = `/api/config/
 $("#cfg-import").addEventListener("click", () => { $("#cfg-file").value = ""; $("#cfg-file").click(); });
 let cfgData = null;
 const CFG_LABELS = { min_height: "Minimum quality", max_height: "Maximum quality", buffer_seconds: "Buffer (s)", preview_format: "Preview animation",
-  preview_seconds: "Preview length (s)", retention_gb: "Keep library under (GB)", default_folder: "Default folder", resume_playback: "Resume videos",
+  preview_seconds: "Preview length (s)", retention_gb: "Keep library under (GB)", min_free_gb: "Keep free (GB)", default_folder: "Default folder", resume_playback: "Resume videos",
   notify_on_tv: "\"Now playing\" message", auto_wake: "Turn TV on automatically", scan_folders: "Server folders", scan_interval_minutes: "Rescan every (min)", update_policy: "Automatic updates" };
 const cfgVal = (v) => esc(Array.isArray(v) ? (v.join(", ") || "(none)") : v === "" ? "(empty)" : String(v));
 async function cfgPreview() {
@@ -1450,7 +1480,12 @@ function connectEvents() {
     else if (m.type === "update") renderUpdates(m);
     else if (m.type === "update_log") { const l = $("#upd-log"); l.textContent += (l.textContent ? "\n" : "") + m.line; l.scrollTop = l.scrollHeight; if (updState) updState.log = null; }
     else if (m.type === "restarting" && $("#restart-overlay").hidden) api("/api/system").then((i) => showRestartOverlay(i.boot_id)).catch(() => showRestartOverlay(null));
-    else if (m.type === "video_updated" || m.type === "video_removed") { if (m.video_id == null) state.videoCache.clear(); else state.videoCache.delete(m.video_id); scheduleReload(); loadFacetsSoon(); }
+    else if (m.type === "video_updated" || m.type === "video_removed") {
+      if (m.video_id == null) state.videoCache.clear(); else state.videoCache.delete(m.video_id);
+      const d = $("#drawer");   // a cut finished: show the new file in the open details
+      if (m.type === "video_updated" && !d.hidden && d.dataset.cutting && d.dataset.id == m.video_id) openDrawer(m.video_id);
+      scheduleReload(); loadFacetsSoon();
+    }
   };
 }
 let facetTimer;

@@ -136,8 +136,8 @@ async def put_settings(request: Request, values: dict):
         log.info("Settings changed by %s: %s", client_name(request), ", ".join(f"{k}={v}" for k, v in values.items()))
     except (KeyError, ValueError) as e:
         raise HTTPException(400, f"Invalid setting: {e}")
-    if "retention_gb" in values:
-        await s.jobs.enforce_retention()
+    if {"retention_gb", "min_free_gb", "private_quota_gb"} & set(values):
+        await s.jobs.enforce_space()
     if "scan_folders" in values:
         s.scanner.start()
     return out
@@ -176,8 +176,8 @@ async def config_import(request: Request, data: dict, dry_run: bool = False, rep
     for tv_id in res.pop("removed_tv_ids") + res.pop("touched_tv_ids"):
         await s.player.forget_target(tv_id)
     changed = res["settings_changed"]
-    if "retention_gb" in changed:
-        await s.jobs.enforce_retention()
+    if {"retention_gb", "min_free_gb", "private_quota_gb"} & set(changed):
+        await s.jobs.enforce_space()
     if "scan_folders" in changed or ("scan_interval_minutes" in changed and before["scan_folders"]):
         s.scanner.start()
     return res
@@ -308,7 +308,8 @@ async def storage(request: Request, days: int = 30):
         f"SELECT COUNT(*) AS n, COALESCE(SUM(filesize),0) AS bytes FROM videos WHERE {base} AND {where}", args)
     return {
         "disk_total": du.total, "disk_free": du.free, "disk_used": du.total - du.free,
-        "retention_gb": s.db.settings()["retention_gb"],
+        "retention_gb": s.db.settings()["retention_gb"], "min_free_gb": s.db.settings()["min_free_gb"],
+        "originals": s.db.one("SELECT COUNT(*) AS n, COALESCE(SUM(filesize),0) AS bytes FROM cut_originals"),
         "library": s.db.one(f"SELECT COUNT(*) AS n, COALESCE(SUM(filesize),0) AS bytes FROM videos WHERE {done} AND external=0"),
         "external": s.db.one(f"SELECT COUNT(*) AS n, COALESCE(SUM(filesize),0) AS bytes FROM videos WHERE {done} AND external=1"),
         "by_folder": by("CASE WHEN private=1 THEN '🔒 private' ELSE folder END", " AND external=0"),

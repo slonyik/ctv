@@ -45,6 +45,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "preview_format": "webp",   # webp | gif
     "preview_seconds": 5,
     "retention_gb": 0,          # 0 = keep everything
+    "min_free_gb": 3,           # kept originals of cut videos are removed (oldest first) below this much free disk
     "default_folder": "",       # "" = media root
     "resume_playback": True,
     "notify_on_tv": True,       # LG toast "Now playing ..."

@@ -156,6 +156,18 @@ SCHEMA = [
     ALTER TABLE videos ADD COLUMN play_start REAL;
     ALTER TABLE videos ADD COLUMN play_end REAL;
     """,
+    # v7: the original file of a cut video, kept (as __remove__<name>) until space runs low
+    """
+    CREATE TABLE cut_originals (
+        video_id INTEGER PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,             -- relative to the media folder
+        filesize INTEGER NOT NULL DEFAULT 0,
+        offset REAL NOT NULL DEFAULT 0, -- where the cut begins in the original (seconds)
+        lead_in REAL NOT NULL DEFAULT 0,-- keyframe cut: seconds before the start point still in the cut file
+        saved TEXT NOT NULL DEFAULT '{}', -- the original's metadata and start/end points (JSON)
+        created_at TEXT NOT NULL
+    );
+    """,
 ]
 
 

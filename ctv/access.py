@@ -51,12 +51,16 @@ def quota(db: DB, user_id: int) -> dict:
              else int(float(db.settings()["private_quota_gb"]) * 1024**3))
     used = db.one("SELECT COALESCE(SUM(filesize), 0) n FROM videos WHERE owner_id=? AND private=1 AND status='done'",
                   [user_id])["n"]
-    return {"used": used, "limit": limit}
+    # kept originals of cut videos count too, but they are removed first when the space is needed
+    originals = db.one("SELECT COALESCE(SUM(c.filesize), 0) n FROM cut_originals c JOIN videos v ON v.id=c.video_id "
+                       "WHERE v.owner_id=? AND v.private=1", [user_id])["n"]
+    return {"used": used + originals, "limit": limit, "originals": originals}
 
 
 def check_room(db: DB, user_id: int, size: int = 0) -> str | None:
     """None if `size` more bytes fit in the user's private space, else a user-facing message."""
     q = quota(db, user_id)
+    q["used"] -= q["originals"]   # reclaimable
     if q["used"] >= q["limit"] or (size and q["used"] + size > q["limit"]):
         mb = lambda b: f"{b / 1024**2:,.0f} MB"   # noqa: E731
         need = f" (this video is about {mb(size)})" if size else ""

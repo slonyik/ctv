@@ -152,6 +152,7 @@ async def update_user(request: Request, user_id: int, body: UserPatch):
             db.update("users", user_id, {"private_quota_mb": mb})
             log.info("Private space of %s set to %s by %s", u["username"], "the default" if mb is None else f"{mb} MB",
                      client_name(request))
+            await svc(request).jobs.enforce_space()   # kept originals of cut videos go first
         if body.password:
             own = user_id == request.state.user["id"]
             auth.set_password(db, user_id, body.password, keep_session=request.cookies.get(auth.COOKIE) if own else None)

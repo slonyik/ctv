@@ -145,7 +145,7 @@ def test_quota(env):
     r = env.req("kid", "post", "/api/submit", json={"url": "https://example.test/v/5", "private": True})
     assert r.status_code == 400 and "private space" in r.json()["detail"]
     st = env.req("kid", "get", "/api/auth/status").json()["user"]["private"]
-    assert st == {"used": 2 * 1024**2, "limit": 1024**2}
+    assert st == {"used": 2 * 1024**2, "limit": 1024**2, "originals": 0}
     # sharing frees the space; making it private again doesn't fit
     env.req("kid", "patch", f"/api/videos/{v['id']}", json={"private": False})
     r = env.req("kid", "patch", f"/api/videos/{v['id']}", json={"private": True})

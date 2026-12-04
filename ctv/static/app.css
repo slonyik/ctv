@@ -292,6 +292,7 @@ body[data-role=guest] .member-only, body:not([data-role=admin]) .admin-only { di
 .st-bar > i { display: block; height: 100%; }
 .st-bar .lib, .sw.lib { background: var(--accent); }
 .st-bar .other, .sw.other { background: #6b7385; }
+.st-bar .orig, .sw.orig { background: repeating-linear-gradient(45deg, var(--warn) 0 3px, #6b7385 3px 6px); }
 .sw.free { background: var(--bg3); border: 1px solid var(--line); }
 .st-bar .ret { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--warn); }
 .sw.ret { background: var(--warn); }

@@ -61,7 +61,7 @@ def create_app(cfg: Config = config) -> FastAPI:
         scanner = Scanner(cfg, db, bus, jobs)
         updater = Updater(cfg, db, bus)
         updater.clear_restart_flag_on_boot()
-        updater.is_idle = lambda: (not jobs.active() and not scanner.status()["running"] and not any(
+        updater.is_idle = lambda: (not jobs.active() and not jobs.cutting and not scanner.status()["running"] and not any(
             s.current is not None and s.status.get("state") in ("PLAYING", "PAUSED", "TRANSITIONING")
             for s in player.sessions.values()))
         app.state.svc = Services(cfg, db, bus, jobs, player, scanner, updater)
@@ -72,9 +72,10 @@ def create_app(cfg: Config = config) -> FastAPI:
             await asyncio.sleep(20)
             updater.mark_boot_ok()
         health_task = asyncio.create_task(confirm_healthy())
+        space_task = asyncio.create_task(jobs.enforce_space())   # e.g. the disk filled up while CTV was off
         log.info("CTV ready on http://%s:%s  data=%s", cfg.public_host or "<this-host>", cfg.port, cfg.data_dir)
         yield
-        for t in (scan_task, update_task, health_task):
+        for t in (scan_task, update_task, health_task, space_task):
             t.cancel()
         for vid in list(jobs.jobs):
             jobs.cancel(vid)

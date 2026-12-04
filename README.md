@@ -120,15 +120,25 @@ add to a playlist, make private/share, set the owner (admins), delete.
   finished (watched, and the queue moves on). A resume position inside the range still wins; *From …* starts at the start
   point. Only the video's owner or an admin can set them. A video still downloading (streamed) starts at 0, because the
   stream can't seek yet.
+* **Save cut** (✂ *Save cut…* next to the start/end points): replaces the file with just that part, so it takes less
+  space and the TV starts exactly at the start point. It is a *smart cut*: only the frames from the start point to the
+  next keyframe (usually under 2–5 s) are re-encoded, in the same codec (H.264, VP9 or AV1) at high quality; the rest
+  is copied unchanged, so it takes seconds even for long videos. If that isn't possible (an unusual codec), it cuts at
+  the keyframe before the start point and playback skips the few extra seconds. The original stays next to the new
+  file as `__remove__<name>`; *↶ Undo cut* in the details puts it back (with the old start/end points) while it exists.
+  Kept originals are removed oldest first, before anything else, when free disk space drops below *Keep at least N GB
+  free* (Settings → Library, default 3), or when the library limit or the owner's private space is exceeded. Only
+  downloaded videos can be cut (not files from server folders), and not while a TV is playing them.
 * **Saved views** (★ Views, left of the search box): save the current search, filters, sort and grouping under a name.
   They are personal. *Copy link* gives a `/#view=<id>` URL that opens the view, e.g. as a phone home-screen shortcut.
 * **Playlists:** named, ordered lists, separate from folders (a video can be in many). *Add to playlist…* in the
   selection bar; pick it under *Filters → Playlist* to see it in its order, arrange it with ↑ ↓ ✕, and *Play all*
   to play it on the TV. Everyone signed in sees every playlist; only its creator and admins change it. A private
   video in a playlist shows only for those who may see it.
-* **Storage** (*Settings*, admins): disk use (library, other files, free, the size limit), space by folder, channel
+* **Storage** (*Settings*, admins): disk use (library, kept originals of cut videos, other files, free, the size limit), space by folder, channel
   and owner, and a clean-up helper: *Show in library* lists shared, unpinned downloads not played (or never watched)
-  for N days, biggest first, so you can select and delete them. Nothing is deleted automatically.
+  for N days, biggest first, so you can select and delete them. Videos are only deleted automatically by the library
+  size limit; kept originals of cut videos also by the free-space setting.
 The detail panel shows full metadata and play history, can play the file in the browser, and offers resume or play-from-start.
 **▶ Play in browser** (selection bar, video detail panel, the link dropdown, and *Play queue in browser* in the TV queue panel) plays the list in order right in the
 web page, with previous/next and automatic advance; the TV and its queue are not touched. Only finished downloads play there,
@@ -152,7 +162,7 @@ TVs play the files as they are (no transcoding), so the codecs must be ones your
 ## Configuration
 Runtime settings are in the web UI (*Settings*): minimum and maximum quality (default 1080p, also capped per TV),
 buffer seconds, turning the TV on automatically when playback starts, preview format (animated WebP by default, GIF optional), retention limit in GB (oldest unpinned videos are
-removed first), default folder, resume playback, TV notifications.
+removed first), free space to keep (kept originals of cut videos are removed below it), default folder, resume playback, TV notifications.
 
 Environment variables (set in `/etc/systemd/system/ctv.service`):
 

@@ -207,6 +207,7 @@
       <label>Preview animation <select name="preview_format"><option value="webp">Animated WebP (small)</option><option value="gif">GIF</option></select></label>
       <label>Preview length <input name="preview_seconds" type="number" min="2" max="15"> seconds</label>
       <label>Keep library under <input name="retention_gb" type="number" min="0" step="1"> GB <span class="muted">(0 = keep everything; oldest unpinned videos are removed first)</span></label>
+      <label>Keep at least <input name="min_free_gb" type="number" min="0" step="1"> GB free <span class="muted">(kept originals of cut videos are removed first, oldest first; videos never are)</span></label>
       <p id="disk" class="muted"></p>
       <h2>Server folders</h2>
       <p class="muted">Videos already on the server are added to the library <b>in place</b>: files are never changed, moved or deleted.

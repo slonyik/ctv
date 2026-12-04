@@ -151,6 +151,11 @@ SCHEMA = [
     ) WITHOUT ROWID;
     CREATE INDEX playlist_items_video ON playlist_items(video_id);
     """,
+    # v6: per-video start and end points (seconds; NULL = beginning / end of the file)
+    """
+    ALTER TABLE videos ADD COLUMN play_start REAL;
+    ALTER TABLE videos ADD COLUMN play_end REAL;
+    """,
 ]
 
 

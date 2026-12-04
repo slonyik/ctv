@@ -301,3 +301,12 @@ body[data-role=guest] .member-only, body:not([data-role=admin]) .admin-only { di
 .st-tables table { border-collapse: collapse; font-size: 13px; }
 .st-tables td { padding: 2px 8px 2px 0; }
 .st-tables td.num { text-align: right; white-space: nowrap; }
+/* start / end points editor in the details panel */
+.trim { margin: 0 0 14px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.trim-bar { position: relative; height: 22px; margin: 4px 8px 10px; cursor: pointer; touch-action: none; }
+.trim-bar::before { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 6px; background: var(--bg3); border-radius: 3px; }
+.trim-sel { position: absolute; top: 8px; height: 6px; background: var(--accent); border-radius: 3px; }
+.trim-h { position: absolute; top: 1px; width: 12px; height: 20px; margin-left: -6px; background: #fff; border: 2px solid var(--accent); border-radius: 4px; box-sizing: border-box; cursor: ew-resize; }
+.trim-h:focus-visible { outline: 2px solid var(--warn); outline-offset: 1px; }
+.trim-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; margin-top: 6px; }
+.trim-row input { width: 5.5em; }

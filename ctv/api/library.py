@@ -62,6 +62,8 @@ class VideoPatch(BaseModel):
     folder: str | None = None
     private: bool | None = None      # owner or admin
     owner_id: int | None = None      # admin only; 0 = no owner
+    play_start: float | None = None  # seconds; null (sent explicitly) = from the beginning
+    play_end: float | None = None    # seconds; null (sent explicitly) = to the end
 
 
 @router.patch("/videos/{vid}", dependencies=[MEMBER])
@@ -88,9 +90,30 @@ async def patch_video(request: Request, vid: int, body: VideoPatch):
         fields["title"] = body.title.strip()
     if body.pinned is not None:
         fields["pinned"] = int(body.pinned)
+    if {"play_start", "play_end"} & body.model_fields_set:
+        fields.update(trim_points(v, body))
     s.db.update("videos", vid, fields)
     s.bus.publish("video_updated", {"video_id": vid})
     return access.annotate(user, s.db.video(vid))
+
+
+def trim_points(v: dict, body: VideoPatch) -> dict:
+    """Validated start/end points; a field that was not sent keeps its current value."""
+    start = body.play_start if "play_start" in body.model_fields_set else v.get("play_start")
+    end = body.play_end if "play_end" in body.model_fields_set else v.get("play_end")
+    dur = v.get("duration") or 0
+    if start is not None and start <= 0.5:
+        start = None
+    if end is not None and dur and end >= dur - 0.5:
+        end = None
+    if (start is not None and start < 0) or (end is not None and end <= 0):
+        raise HTTPException(400, "Times must be positive")
+    if start is not None and dur and start >= dur:
+        raise HTTPException(400, "The start is after the end of the video")
+    if start is not None and end is not None and start >= end - 1:
+        raise HTTPException(400, "The end must be after the start")
+    r = lambda x: None if x is None else round(float(x), 1)   # noqa: E731
+    return {"play_start": r(start), "play_end": r(end)}
 
 
 @router.delete("/videos/{vid}", dependencies=[MEMBER])

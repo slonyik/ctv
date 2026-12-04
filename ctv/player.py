@@ -19,12 +19,19 @@ MIME = {"ts": "video/mp2t", "m2ts": "video/mp2t", "mkv": "video/x-matroska", "mp
         "webm": "video/webm", "mov": "video/quicktime", "avi": "video/x-msvideo", "mpg": "video/mpeg",
         "mpeg": "video/mpeg", "wmv": "video/x-ms-wmv", "flv": "video/x-flv", "3gp": "video/3gpp"}
 POLL_SECONDS = 2.0
+SEEK_POLL = 0.1           # while waiting to seek to the resume / start point
+SEEK_TIMEOUT = 15.0
 WAKE_TIMEOUT = 60      # seconds to keep retrying playback while a TV turns on
 WAKE_RETRY = 3
 IDLE_STOP_SECONDS = 600
 
 
 KEEP = object()   # play_video/enqueue: keep the session's current viewer
+
+
+def bounds(video: dict) -> tuple[float, float]:
+    """The part of a video that plays: (start, end) in seconds; end is 0 when the length is unknown."""
+    return video.get("play_start") or 0.0, video.get("play_end") or video.get("duration") or 0.0
 
 
 @dataclass
@@ -36,6 +43,10 @@ class Session:
     current_url: str = ""           # what we told the TV to play; status for other URIs is ignored
     play_id: int | None = None
     user_id: int | None = None      # who started playback (watched state is per user); None = guest
+    end_timer: asyncio.Task | None = None   # stops the TV at the video's end point
+    end_play_id: int | None = None          # the play the end timer was set for (once per play)
+    muted_by_us: bool = False               # muted so the beginning isn't heard before the jump
+    seek_gen: int = 0                       # which play the running jump belongs to
     seen_playing: bool = False      # ignore STOPPED until the new item actually started
     manual_stop: bool = False
     status: dict = field(default_factory=dict)
@@ -150,11 +161,34 @@ class PlayerManager:
 
         target = self.target(tv_id)
         s = self.session(tv_id)
+        # where to begin: the resume position if it lies in the part that plays, else the start point
+        if resume is None:
+            resume = bool(self.db.settings()["resume_playback"])
+        pos = watch.position(self.db, s.user_id, vid) if s.user_id is not None else video["resume_position"] or 0
+        start, end = bounds(video)
+        begin = 0.0
+        if kind == "file":   # a stream that is still downloading can't seek: it starts at 0
+            begin = pos if resume and pos > max(30, start + 1) and (not end or pos < end - 30) else start
+        req.start_at = begin
+        s.seek_gen += 1
+        if begin and "mute" in target.capabilities and not s.muted_by_us:
+            if await target.get_muted() is False:
+                await target.set_muted(True)
+                s.muted_by_us = True
+        elif not begin and s.muted_by_us:   # an earlier jump was cut short by this play
+            await self._unmute(s)
         self._close_play(s)
+        if s.end_timer:
+            s.end_timer.cancel()
         s.manual_stop, s.seen_playing = False, False
         s.current, s.current_url = None, ""   # don't attribute polls during the switch to any video
         log.info("TV %s (%s): playing video %s \"%s\" (%s) %s", tv_id, tv["name"], vid, video["title"], kind, req.url)
-        await self._play_waking(tv, target, req)
+        try:
+            await self._play_waking(tv, target, req)
+        except BaseException:
+            if s.muted_by_us:
+                await self._unmute(s)
+            raise
         s.current, s.current_kind, s.current_url, s.idle_since = vid, kind, req.url, None
         s.play_id = self.db.insert("plays", {"video_id": vid, "tv_id": tv_id, "started_at": now(), "user_id": s.user_id})
         self.db.run("UPDATE videos SET play_count=play_count+1, last_played_at=? WHERE id=?", [now(), vid])
@@ -164,12 +198,8 @@ class PlayerManager:
         settings = self.db.settings()
         if settings["notify_on_tv"]:
             asyncio.create_task(target.notify(f"▶ {video['title']}"))
-        if resume is None:
-            resume = bool(settings["resume_playback"])
-        pos = watch.position(self.db, s.user_id, vid) if s.user_id is not None else video["resume_position"] or 0
-        dur = video["duration"] or 0
-        if resume and kind == "file" and pos > 30 and (not dur or pos < dur - 30):
-            asyncio.create_task(self._seek_when_playing(tv_id, pos))
+        if begin:
+            asyncio.create_task(self._seek_when_playing(tv_id, vid, begin, s.seek_gen))
         self._ensure_monitor(s)
         self._publish(s)
 
@@ -202,15 +232,45 @@ class PlayerManager:
         await target.wake()
         await asyncio.sleep(WAKE_RETRY)
 
-    async def _seek_when_playing(self, tv_id: int, pos: float) -> None:
-        for _ in range(15):
-            await asyncio.sleep(1)
-            if self.session(tv_id).status.get("state") == PLAYING:
+    async def _seek_when_playing(self, tv_id: int, vid: int, pos: float, gen: int) -> None:
+        """Get playback to `pos` as early as the TV allows. Many TVs (LG) refuse a seek before Play, but may take
+        one while still loading, before the first frame shows: so try every SEEK_POLL seconds from the moment
+        Play returns, then make sure it held. Unmutes afterwards if we muted for the jump."""
+        s, target = self.session(tv_id), self.target(tv_id)
+        t0 = time.monotonic()
+        accepted_at, tries = None, 0
+        try:
+            while time.monotonic() - t0 < SEEK_TIMEOUT:
+                await asyncio.sleep(SEEK_POLL)
+                if s.current != vid or s.manual_stop or s.seek_gen != gen:
+                    return
                 try:
-                    await self.target(tv_id).seek(pos)
-                except TargetError as e:
-                    log.info("resume seek failed: %s", e)
-                return
+                    st = await target.status()
+                except TargetError:
+                    continue
+                state, at = st.get("state"), st.get("position")
+                if state == PLAYING and at is not None and at >= pos - 3:
+                    if accepted_at is None:
+                        log.info("TV %s: playback started at %.0f s by itself", tv_id, at)
+                    if s.muted_by_us:
+                        await asyncio.sleep(0.3)   # let the TV play out what it had buffered from before the jump
+                    return
+                if accepted_at is not None and time.monotonic() - accepted_at < 1.0:
+                    continue                       # give the seek a moment to show in the position
+                if state in (PLAYING, PAUSED, TRANSITIONING) and tries < 4:
+                    if await target.try_seek(pos):
+                        tries += 1
+                        accepted_at = time.monotonic()
+                        log.info("TV %s: seek to %.0f s accepted %.1f s after Play (state %s, position %s)",
+                                 tv_id, pos, accepted_at - t0, state, at)
+            log.info("TV %s: could not seek to %.0f s within %.0f s", tv_id, pos, SEEK_TIMEOUT)
+        finally:
+            if s.muted_by_us and s.seek_gen == gen:
+                await self._unmute(s)
+
+    async def _unmute(self, s: Session) -> None:
+        s.muted_by_us = False
+        await self.target(s.tv_id).set_muted(False)
 
     async def enqueue(self, tv_id: int, ids: list[int], play_now: bool = False, replace: bool = False,
                       user_id: int | None | object = KEEP) -> None:
@@ -323,6 +383,8 @@ class PlayerManager:
             if state in (PLAYING, PAUSED) and mine:
                 s.seen_playing, s.idle_since = True, None
                 self._save_position(s, st.get("position"))
+                if state == PLAYING:
+                    self._watch_end_point(s, st.get("position"))
             ended = (s.current is not None and s.seen_playing and state == STOPPED
                      and prev in (PLAYING, PAUSED, TRANSITIONING) and not s.manual_stop)
             if state == STOPPED and s.manual_stop and s.play_id:
@@ -346,6 +408,31 @@ class PlayerManager:
                 self._publish(s)
             prev = state
 
+    def _watch_end_point(self, s: Session, pos: float | None) -> None:
+        """Close to the video's end point: stop the TV right on time (the poll alone is every POLL_SECONDS)."""
+        if pos is None or s.current is None or s.end_play_id == s.play_id:
+            return
+        v = self.db.video(s.current)
+        end = (v or {}).get("play_end")
+        if end and pos >= end - POLL_SECONDS - 0.5:
+            s.end_play_id = s.play_id
+            s.end_timer = asyncio.create_task(self._stop_at_end(s, s.current, max(0.0, end - pos)))
+
+    async def _stop_at_end(self, s: Session, vid: int, delay: float) -> None:
+        await asyncio.sleep(delay)
+        if s.current != vid or s.manual_stop:
+            return
+        v = self.db.video(vid)
+        end = (v or {}).get("play_end")
+        if not end:
+            return
+        log.info("TV %s: video %s reached its end point %.0f s", s.tv_id, vid, end)
+        self._save_position(s, end)       # counts as watched to the end; the monitor then sees STOPPED → ended
+        try:
+            await self.target(s.tv_id).stop()
+        except TargetError as e:
+            log.info("stop at end point failed: %s", e)
+
     def _save_position(self, s: Session, pos: float | None) -> None:
         if s.current and pos is not None and pos > 0:
             self.db.run("UPDATE videos SET resume_position=? WHERE id=?", [pos, s.current])
@@ -359,9 +446,9 @@ class PlayerManager:
         if s.current is None:
             return False
         v = self.db.video(s.current)
-        dur = (v or {}).get("duration") or 0
+        end = bounds(v)[1] if v else 0
         pos = watch.position(self.db, s.user_id, s.current) if s.user_id is not None else (v or {}).get("resume_position") or 0
-        reached_end = bool(v) and (not dur or pos >= dur - 30)
+        reached_end = bool(v) and (not end or pos >= end - 30)
         if reached_end:
             self.db.update("videos", s.current, {"resume_position": 0})
             if s.user_id is not None:

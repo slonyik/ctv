@@ -36,7 +36,7 @@ def send_wol(mac: str, tv_ip: str) -> None:
 
 
 class LgWebOsTarget(DlnaTarget):
-    capabilities = frozenset({"pause", "seek", "volume", "wake", "power_off", "notify", "pair"})
+    capabilities = frozenset({"pause", "seek", "volume", "wake", "power_off", "notify", "pair", "mute"})
 
     def __init__(self, tv: dict, on_location_change=None, on_paired=None):
         super().__init__(tv, on_location_change)
@@ -116,6 +116,23 @@ class LgWebOsTarget(DlnaTarget):
             await (await self._webos()).set_volume(max(0, min(100, level)))
         except TargetError:
             await super().set_volume(level)
+
+    async def get_muted(self) -> bool | None:
+        async def get():
+            return await (await self._webos()).get_muted()
+        try:
+            return await asyncio.wait_for(get(), 2)
+        except Exception as e:
+            log.debug("webOS get_muted failed: %s", e)
+            return None
+
+    async def set_muted(self, on: bool) -> None:
+        async def put():
+            await (await self._webos()).set_mute(on)
+        try:
+            await asyncio.wait_for(put(), 2)
+        except Exception as e:
+            log.info("webOS mute=%s failed: %s", on, e)
 
     async def detect_max_height(self) -> int | None:
         try:

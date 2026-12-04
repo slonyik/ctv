@@ -182,7 +182,7 @@ function cardHtml(v, playingId) {
     <div class="media"><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt="">
       <input type="checkbox" class="sel-box" ${sel ? "checked" : ""} title="Select">
       ${v.pinned ? '<span class="pin" title="Pinned">★</span>' : ""}
-      <div class="badges">${lockBadge(v)}${v.my_play_count ? `<span class="badge" title="${state.me ? "You watched it" : "Watched"}">✓</span>` : ""}${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
+      <div class="badges">${lockBadge(v)}${trimBadge(v)}${v.my_play_count ? `<span class="badge" title="${state.me ? "You watched it" : "Watched"}">✓</span>` : ""}${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
       ${v.my_resume_position > 30 && v.duration ? `<div class="resume" title="Stopped at ${fmt.dur(v.my_resume_position)}"><i style="width:${Math.min(100, v.my_resume_position / v.duration * 100).toFixed(1)}%"></i></div>` : ""}
       ${cardState(v)}
     </div>
@@ -190,6 +190,10 @@ function cardHtml(v, playingId) {
   </div>`;
 }
 
+// ✂ on videos that play only a part (start and/or end point)
+const trimmed = (v) => v.play_start != null || v.play_end != null;
+const trimText = (v) => `Plays ${fmt.dur(v.play_start || 0)} – ${fmt.dur(v.play_end ?? v.duration)} (${fmt.dur((v.play_end ?? v.duration) - (v.play_start || 0))} of ${fmt.dur(v.duration)})`;
+const trimBadge = (v) => (trimmed(v) ? `<span class="badge" title="${trimText(v)}">✂</span>` : "");
 // 🔒 on private videos; admins also see whose it is
 const lockBadge = (v) => (v.private ? `<span class="badge lock" title="Private: only ${v.mine ? "you" : esc(v.submitted_by)} and admins can see it">🔒${v.mine ? "" : " " + esc(v.submitted_by)}</span>` : "");
 const LIST_COLS = [
@@ -202,7 +206,7 @@ function rowHtml(v, playingId) {
   return `<tr class="item${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}" data-id="${v.id}">
     <td><input type="checkbox" class="sel-box" ${sel ? "checked" : ""}></td>
     <td><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt=""></td>
-    <td class="tt">${plCtl()}${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}${status}</td>
+    <td class="tt">${plCtl()}${v.private ? "🔒 " : ""}${trimmed(v) ? `<span title="${trimText(v)}">✂</span> ` : ""}${v.pinned ? "★ " : ""}${esc(v.title)}${status}</td>
     <td class="hide-sm">${esc(v.channel)}</td>
     <td class="num">${fmt.dur(v.duration)}</td>
     <td class="num hide-sm">${fmt.res(v)}</td>
@@ -787,6 +791,7 @@ async function bpGo(i) {
   $("#bp-prev").disabled = i === 0;
   $("#bp-next").disabled = i === bp.ids.length - 1;
   video.poster = v ? thumbUrl(v) : "";
+  bp.v = v; bp.endDone = false;
   video.src = `/media/${id}`;
   video.play().catch(() => {});   // autoplay may be blocked until the user presses play
   const titles = await Promise.all(bp.ids.map(videoInfo));
@@ -804,6 +809,12 @@ async function browserWhenDone(id) {
 }
 function bpNext() { if ($("#bp-auto").checked && bp.i < bp.ids.length - 1) bpGo(bp.i + 1); }
 $("#bp-video").addEventListener("ended", bpNext);
+// start and end points of the video
+$("#bp-video").addEventListener("loadedmetadata", (e) => { if (bp.v?.play_start) e.target.currentTime = bp.v.play_start; });
+$("#bp-video").addEventListener("timeupdate", (e) => {
+  const end = bp.v?.play_end;
+  if (end && !bp.endDone && e.target.currentTime >= end) { bp.endDone = true; e.target.pause(); bpNext(); }
+});
 $("#bp-video").addEventListener("error", () => {
   if (!$("#bp-video").getAttribute("src")) return;
   const last = bp.i === bp.ids.length - 1;
@@ -824,13 +835,16 @@ async function openDrawer(id) {
   try { v = await api(`/api/videos/${id}`); } catch (err) { toast(err.message, "error"); return; }
   state.videoCache.set(id, v);
   const done = v.status === "done", ch = v.can_change;
+  const start = v.play_start || 0, end = v.play_end ?? v.duration ?? 0;
+  const resumeAt = v.my_resume_position > Math.max(30, start + 1) && (!end || v.my_resume_position < end - 30) && done ? v.my_resume_position : 0;
+  const editTrim = done && ch && v.duration > 2;
   const row = (k, val) => (val == null || val === "" || val === "–" ? "" : `<dt>${k}</dt><dd>${val}</dd>`);
   $("#drawer-body").innerHTML = `
-    <div class="hero">${done ? `<video controls preload="none" poster="${thumbUrl(v)}" src="/media/${v.id}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
+    <div class="hero">${done ? `<video controls preload="${editTrim ? "metadata" : "none"}" poster="${thumbUrl(v)}" src="/media/${v.id}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
     <h2>${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}</h2>
     <div class="acts">
-      ${v.status === "failed" || v.status === "cancelled" ?  (ch ? '<button data-d="retry" class="primary">Retry download</button>' : "") : `<button data-d="play" class="primary">▶ Play on TV${v.my_resume_position > 30 && done ? ` (resume ${fmt.dur(v.my_resume_position)})` : ""}</button>`}
-      ${v.my_resume_position > 30 && done ? '<button data-d="start">⏮ From start</button>' : ""}
+      ${v.status === "failed" || v.status === "cancelled" ?  (ch ? '<button data-d="retry" class="primary">Retry download</button>' : "") : `<button data-d="play" class="primary">▶ Play on TV${resumeAt ? ` (resume ${fmt.dur(resumeAt)})` : start && done ? ` (from ${fmt.dur(start)})` : ""}</button>`}
+      ${resumeAt ? `<button data-d="start">⏮ From ${start ? fmt.dur(start) : "start"}</button>` : ""}
       <button data-d="queue">＋ Queue</button>
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
       ${ch && ACTIVE.includes(v.status) ? '<button data-d="cancel">Cancel download</button>' : ""}
@@ -842,7 +856,18 @@ async function openDrawer(id) {
       ${done ? `<a href="/media/${v.id}" download><button>Download file</button></a>` : ""}
       ${ch ? `<button data-d="delete" class="danger">${v.external ? "Remove from library" : "Delete"}</button>` : ""}
     </div>
+    ${editTrim ? `<div class="trim">
+      <div class="trim-bar" id="trim-bar" title="Drag the handles to choose which part plays"><div class="trim-sel"></div>
+        <span class="trim-h" data-h="s" tabindex="0" role="slider" aria-label="Start point"></span><span class="trim-h" data-h="e" tabindex="0" role="slider" aria-label="End point"></span></div>
+      <div class="trim-row">
+        <label>Start <input id="trim-s" placeholder="0:00" size="7"></label><button data-trim="cur-s" title="Use the preview player's position">⇤ use current</button>
+        <label>End <input id="trim-e" placeholder="${fmt.dur(v.duration)}" size="7"></label><button data-trim="cur-e" title="Use the preview player's position">use current ⇥</button>
+      </div>
+      <div class="trim-row"><span id="trim-info" class="muted"></span><span style="flex:1"></span>
+        <button data-trim="reset">Reset</button><button data-trim="save" class="primary" disabled>Save</button></div>
+    </div>` : ""}
     <dl>
+      ${trimmed(v) && !editTrim ? row("Part", trimText(v)) : ""}
       ${row("Status", esc(v.status) + (v.error ? ` — <span style="color:var(--err)">${esc(v.error)}</span>` : ""))}
       ${row("Channel", v.channel_url ? `<a href="${esc(v.channel_url)}" target="_blank" rel="noopener">${esc(v.channel)}</a>` : esc(v.channel))}
       ${row("Uploaded", fmt.ymd(v.upload_date))}
@@ -868,6 +893,77 @@ async function openDrawer(id) {
   $("#drawer").hidden = false;
   $("#drawer").dataset.id = id;
   if (state.role === "admin") fillOwnerSelect(v);
+  if (editTrim) trimEditor(v);
+}
+
+// ---------- start / end points (details panel) ----------
+function parseTime(text) {   // "1:02:03", "2:05", "75" → seconds; "" → null; anything else → NaN
+  const t = String(text).trim();
+  if (!t) return null;
+  if (!/^\d+(:\d{1,2}){0,2}(\.\d+)?$/.test(t)) return NaN;
+  return t.split(":").reduce((acc, p) => acc * 60 + Number(p), 0);
+}
+function trimEditor(v) {
+  const dur = v.duration, bar = $("#trim-bar"), video = $("#drawer .hero video");
+  const saved = { s: v.play_start || 0, e: v.play_end ?? dur };
+  const t = { ...saved };
+  if (video && saved.s) video.addEventListener("loadedmetadata", () => { if (!video.currentTime) video.currentTime = saved.s; }, { once: true });
+  const render = () => {
+    const ps = t.s / dur * 100, pe = t.e / dur * 100;
+    $(".trim-h[data-h=s]", bar).style.left = ps + "%";
+    $(".trim-h[data-h=e]", bar).style.left = pe + "%";
+    Object.assign($(".trim-sel", bar).style, { left: ps + "%", width: pe - ps + "%" });
+    for (const [h, val] of [["s", t.s], ["e", t.e]]) $(`.trim-h[data-h=${h}]`, bar).setAttribute("aria-valuetext", fmt.dur(val));
+    if (document.activeElement !== $("#trim-s")) $("#trim-s").value = t.s > 0 ? fmt.dur(t.s) : "";
+    if (document.activeElement !== $("#trim-e")) $("#trim-e").value = t.e < dur ? fmt.dur(t.e) : "";
+    $("#trim-info").textContent = t.s > 0 || t.e < dur ? `Plays ${fmt.dur(t.e - t.s)} of ${fmt.dur(dur)}` : "Plays the whole video";
+    $("[data-trim=save]").disabled = t.s === saved.s && t.e === saved.e;
+  };
+  const set = (h, val, seek = true) => {
+    val = Math.round(Math.max(0, Math.min(dur, val)));
+    if (h === "s") t.s = Math.min(val, t.e - 1); else t.e = Math.max(val, t.s + 1);
+    if (seek && video) { try { video.currentTime = h === "s" ? t.s : t.e; } catch {} }
+    render();
+  };
+  const at = (e) => { const r = bar.getBoundingClientRect(); return (e.clientX - r.left) / r.width * dur; };
+  let drag = null;
+  bar.addEventListener("pointerdown", (e) => {
+    const handle = e.target.closest(".trim-h");
+    const x = at(e);
+    drag = handle ? handle.dataset.h : Math.abs(x - t.s) <= Math.abs(x - t.e) ? "s" : "e";   // a click moves the nearer one
+    bar.setPointerCapture(e.pointerId);
+    set(drag, x);
+    e.preventDefault();
+  });
+  bar.addEventListener("pointermove", (e) => { if (drag) set(drag, at(e)); });
+  const stop = () => { drag = null; };
+  bar.addEventListener("pointerup", stop);
+  bar.addEventListener("pointercancel", stop);
+  bar.addEventListener("keydown", (e) => {
+    const h = e.target.dataset?.h; if (!h) return;
+    const step = { ArrowLeft: -1, ArrowRight: 1, PageDown: -10, PageUp: 10 }[e.key];
+    if (step) { e.preventDefault(); set(h, (h === "s" ? t.s : t.e) + step); }
+  });
+  for (const [id, h] of [["#trim-s", "s"], ["#trim-e", "e"]]) {
+    $(id).addEventListener("change", (e) => {
+      const val = parseTime(e.target.value);
+      if (Number.isNaN(val)) { toast("Write the time as 1:23 or 1:02:03", "error"); render(); return; }
+      set(h, val ?? (h === "s" ? 0 : dur));
+      e.target.blur(); render();
+    });
+  }
+  $(".trim").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-trim]"); if (!b) return;
+    const act = b.dataset.trim;
+    if (act === "cur-s" || act === "cur-e") { if (video) set(act === "cur-s" ? "s" : "e", video.currentTime, false); return; }
+    const body = act === "reset" ? { play_start: null, play_end: null } : { play_start: t.s > 0 ? t.s : null, play_end: t.e < dur ? t.e : null };
+    try {
+      await api(`/api/videos/${v.id}`, { method: "PATCH", body });
+      toast(act === "reset" ? "Plays the whole video again" : "Start and end saved", "ok", 2000);
+      state.videoCache.delete(v.id); openDrawer(v.id); scheduleReload();
+    } catch (err) { toast(err.message, "error"); }
+  });
+  render();
 }
 $("#drawer-close").addEventListener("click", () => closeDrawer());
 function closeDrawer() { const vid = $("#drawer video"); if (vid) vid.pause(); $("#drawer").hidden = true; }

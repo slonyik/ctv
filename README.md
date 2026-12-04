@@ -114,6 +114,12 @@ add to a playlist, make private/share, set the owner (admins), delete.
 * **Watched state is per user:** play count, "last watched" and the resume position are kept for each signed-in user
   (the one who started playback on the TV; a queue keeps that person as it advances). ✓ on a card means you watched
   it, a red bar shows where you stopped. Guests see the totals of everyone, which the retention limit also uses.
+* **Start and end points** (✂): in a video's details, drag the two handles on the bar under the preview (or type the
+  times, or take the preview player's position with *use current*) and *Save*. The video then starts at the start point
+  and stops at the end point, on the TV and in the browser player, for everyone. Reaching the end point counts as
+  finished (watched, and the queue moves on). A resume position inside the range still wins; *From …* starts at the start
+  point. Only the video's owner or an admin can set them. A video still downloading (streamed) starts at 0, because the
+  stream can't seek yet.
 * **Saved views** (★ Views, left of the search box): save the current search, filters, sort and grouping under a name.
   They are personal. *Copy link* gives a `/#view=<id>` URL that opens the view, e.g. as a phone home-screen shortcut.
 * **Playlists:** named, ordered lists, separate from folders (a video can be in many). *Add to playlist…* in the

@@ -15,6 +15,16 @@ from .base import PAUSED, PLAYING, STOPPED, TRANSITIONING, UNKNOWN, PlayRequest,
 
 log = logging.getLogger(__name__)
 
+
+async def _raw_seek(dmr: DmrDevice, seconds: float) -> None:
+    """Call the AVTransport Seek action directly. DmrDevice.async_seek_rel_time silently does nothing while the TV
+    doesn't list Seek among its current actions (usual while it is stopped or loading), even when it would accept it."""
+    action = dmr._action("AVT", "Seek")
+    if not action:
+        raise UpnpError("The TV has no Seek action")
+    h, rem = divmod(max(0, int(seconds)), 3600)
+    await action.async_call(InstanceID=0, Unit="REL_TIME", Target=f"{h}:{rem // 60:02d}:{rem % 60:02d}")
+
 # DLNA.ORG_OP: 01 = byte-range seek supported, 00 = none (growing stream).
 # FLAGS: streaming transfer mode + background transfer + DLNA 1.5.
 _FLAGS = "DLNA.ORG_FLAGS=01700000000000000000000000000000"
@@ -95,8 +105,25 @@ class DlnaTarget(Target):
                 await dmr.async_wait_for_can_play(10)
             except asyncio.TimeoutError:
                 pass
+            if req.start_at and req.seekable:
+                # Seek before Play, so the TV starts right there instead of showing the beginning first.
+                # Not every renderer accepts it while stopped; the player then seeks once it plays.
+                try:
+                    await _raw_seek(dmr, req.start_at)
+                except (UpnpError, asyncio.TimeoutError) as e:
+                    log.info("TV did not accept a seek before play (%s): seeking once it plays", e)
             await dmr.async_play()
         await self._call(go)
+
+    async def try_seek(self, seconds: float) -> bool:
+        """One Seek attempt; False if the TV refuses (e.g. 711 while it is still loading). Not through _call():
+        a refusal is expected here and must not make us re-discover the TV."""
+        try:
+            await _raw_seek(await self._device(), seconds)
+            return True
+        except (UpnpError, OSError, asyncio.TimeoutError, TargetError) as e:
+            log.debug("seek to %.0f s refused: %s", seconds, e)
+            return False
 
     async def pause(self) -> None:
         await self._call(lambda d: d.async_pause())

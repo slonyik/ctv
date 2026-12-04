@@ -17,6 +17,7 @@ class PlayRequest:
     seekable: bool            # False while the file is still growing
     duration: float | None = None
     thumb_url: str | None = None
+    start_at: float = 0.0     # seconds: start here (resume / start point) if the TV accepts a seek before play
 
 
 # Status states normalised across targets.
@@ -47,6 +48,14 @@ class Target(ABC):
     @abstractmethod
     async def set_volume(self, level: int) -> None: ...
 
+    async def try_seek(self, seconds: float) -> bool:
+        """Seek if the TV accepts it right now (e.g. while it is still loading); False if it refuses."""
+        try:
+            await self.seek(seconds)
+            return True
+        except TargetError:
+            return False
+
     @abstractmethod
     async def status(self) -> dict:
         """{state, position, duration, volume, uri}"""
@@ -67,6 +76,13 @@ class Target(ABC):
 
     async def pair(self) -> dict:
         raise TargetError("Pairing is not needed for this TV")
+
+    async def get_muted(self) -> bool | None:
+        """Only with the "mute" capability; None if unknown."""
+        return None
+
+    async def set_muted(self, on: bool) -> None:
+        pass
 
     async def detect_max_height(self) -> int | None:
         return None

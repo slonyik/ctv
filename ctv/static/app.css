@@ -34,7 +34,7 @@ pre { padding: 10px; white-space: pre-wrap; }
   display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; padding: 10px 16px; align-items: center; }
 .brand { font-weight: 800; font-size: 18px; letter-spacing: .5px; color: var(--accent); }
 .send { display: flex; gap: 8px; }
-.send input { flex: 1; min-width: 120px; font-size: 15px; padding: 8px 10px; }
+.send input:not([type=checkbox]) { flex: 1; min-width: 120px; font-size: 15px; padding: 8px 10px; }
 .tabs { grid-column: 1 / -1; display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tabs button { background: none; border: none; color: var(--muted); padding: 6px 10px; border-radius: 6px; }
 .tabs button.active { color: var(--fg); background: var(--bg3); }
@@ -271,7 +271,8 @@ body[data-role=guest] .member-only, body:not([data-role=admin]) .admin-only { di
 .tabs::-webkit-scrollbar { display: none; }
 
 /* private videos */
-.private-toggle { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; }
+.private-toggle { display: inline-flex; align-items: center; gap: 4px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; }
+.private-toggle input { margin: 0; }
 .private-toggle:has(input:checked) { border-color: var(--warn); color: var(--fg); }
 .badge.lock { background: rgba(240,173,78,.9); color: #111; }
 .usage-bar { display: inline-block; width: 60px; height: 6px; background: var(--bg3); border-radius: 3px; vertical-align: middle; overflow: hidden; margin-right: 6px; }

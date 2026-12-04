@@ -6,10 +6,11 @@ import json
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from .. import access, library
+from .. import access, library, watch
 from ..auth import MEMBER, VIEWER
 from ..pipeline import safe_folder
 from ..targets import TargetError
+from . import playlists
 from .core import changeable_video
 from .deps import current_user, svc
 
@@ -43,8 +44,13 @@ def _visible(request: Request, vid: int) -> dict:
 async def get_video(request: Request, vid: int):
     s = svc(request)
     v = _visible(request, vid)
-    v["plays"] = s.db.all("SELECT p.*, t.name AS tv_name FROM plays p LEFT JOIN tvs t ON t.id=p.tv_id "
-                          "WHERE video_id=? ORDER BY p.id DESC LIMIT 50", [vid])
+    v["plays"] = s.db.all("SELECT p.*, t.name AS tv_name, u.username AS user FROM plays p LEFT JOIN tvs t ON t.id=p.tv_id "
+                          "LEFT JOIN users u ON u.id=p.user_id WHERE video_id=? ORDER BY p.id DESC LIMIT 50", [vid])
+    user = current_user(request)
+    mine = s.db.one("SELECT * FROM user_videos WHERE user_id=? AND video_id=?", [user["id"], vid]) or {} if user else {
+        "play_count": v["play_count"], "last_played_at": v["last_played_at"], "resume_position": v["resume_position"]}
+    for k in ("play_count", "last_played_at", "resume_position"):
+        v["my_" + k] = mine.get(k) or (None if k == "last_played_at" else 0)
     job = s.jobs.jobs.get(vid)
     v["job"] = job.to_dict() if job else None
     return v
@@ -95,13 +101,16 @@ async def delete_video(request: Request, vid: int):
 
 
 class Bulk(BaseModel):
-    action: str                        # delete | move | play | queue | pin | unpin | browser
+    action: str                        # delete | move | play | queue | pin | unpin | browser | private | share | owner
+                                       # | watched | unwatched
     ids: list[int] | None = None       # explicit selection ...
     filter: dict | None = None         # ... or "everything matching this filter"
     sort: str = "added"
     order: str = "desc"
     folder: str | None = None
     tv_id: int | None = None
+    owner_id: int | None = None        # action "owner" (admin): 0 = no owner
+    playlist_id: int | None = None     # action "playlist"
 
 
 @router.post("/videos/bulk", dependencies=[VIEWER])
@@ -122,7 +131,14 @@ async def bulk(request: Request, body: Bulk):
     # only videos this user may see, and for changes only their own (admins: all)
     rows = {r["id"]: r for r in s.db.all(
         f"SELECT id, private, owner_id FROM videos WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
-    check = access.can_see if body.action in ("play", "queue", "browser") else access.can_change
+    if body.action == "owner":
+        if not access.is_admin(user):
+            raise HTTPException(403, "Only an admin can change the owner")
+        if body.owner_id is None or (body.owner_id and not s.db.one("SELECT 1 FROM users WHERE id=?", [body.owner_id])):
+            raise HTTPException(400, "No such user")
+    if body.action == "playlist":
+        pl = playlists.changeable(s.db, user, body.playlist_id)
+    check = access.can_see if body.action in ("play", "queue", "browser", "watched", "unwatched", "playlist") else access.can_change
     allowed = [i for i in ids if i in rows and check(user, rows[i])]
     skipped, ids = len(ids) - len(allowed), allowed
     if body.action == "move":
@@ -136,6 +152,27 @@ async def bulk(request: Request, body: Bulk):
             raise HTTPException(400, "folder required")
         for vid in ids:
             s.jobs.move_video(vid, body.folder)
+    elif body.action in ("private", "share", "owner"):
+        errors: list[str] = []
+        done = []
+        for vid in ids:
+            try:
+                if body.action == "owner":
+                    s.jobs.set_owner(vid, body.owner_id or None)
+                else:
+                    s.jobs.set_private(vid, body.action == "private")
+                done.append(vid)
+            except ValueError as e:
+                if str(e) not in errors:
+                    errors.append(str(e))
+        return {"ok": True, "count": len(done), "skipped": skipped + len(ids) - len(done), "errors": errors}
+    elif body.action in ("watched", "unwatched"):
+        for vid in ids:
+            watch.mark(s.db, user["id"], vid, body.action == "watched")
+        s.bus.publish("video_updated", {"video_id": None})
+    elif body.action == "playlist":
+        added = playlists.add(s.db, pl["id"], ids)
+        return {"ok": True, "count": added, "skipped": skipped + len(ids) - added}
     elif body.action in ("pin", "unpin"):
         for vid in ids:
             s.db.update("videos", vid, {"pinned": 1 if body.action == "pin" else 0})
@@ -146,7 +183,8 @@ async def bulk(request: Request, body: Bulk):
         ids = [i for i in ids if i in playable]
         try:
             tv_id = s.player.tv(body.tv_id)["id"]
-            await s.player.enqueue(tv_id, ids, play_now=body.action == "play", replace=body.action == "play")
+            await s.player.enqueue(tv_id, ids, play_now=body.action == "play", replace=body.action == "play",
+                                   user_id=user["id"] if user else None)
         except TargetError as e:
             raise HTTPException(409, str(e))
     elif body.action == "browser":   # nothing changes: the finished files, in order, for the browser player

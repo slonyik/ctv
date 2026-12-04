@@ -87,9 +87,14 @@ const state = {
   jobs: new Map(),
   player: {},
   videoCache: new Map(),
+  views: [], viewId: null,   // saved views; the one applied (until something is changed)
+  playlists: [],
 };
-const persist = () => localStorage.setItem("ctv.view", JSON.stringify({
-  view: state.view, sort: state.sort, order: state.order, group: state.group, filters: state.filters, tvId: state.tvId }));
+const persist = () => {
+  localStorage.setItem("ctv.view", JSON.stringify({
+    view: state.view, sort: state.sort, order: state.order, group: state.group, filters: state.filters, tvId: state.tvId }));
+  if (state.viewId != null) { state.viewId = null; renderViewPick(); }   // changed: no longer exactly the saved view
+};
 
 // ---------- tabs ----------
 const ADMIN_TABS = ["settings", "logs"];
@@ -98,12 +103,12 @@ function showTab(name) {
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + name));
   if (name === "tvs") loadTvs(true);
-  if (name === "settings") { loadSettings(); loadSystem(); loadUpdates(); loadUsers(); }
+  if (name === "settings") { loadStorage(); loadSettings(); loadSystem(); loadUpdates(); loadUsers(); }
   if (name === "logs") { loadLogs(true); startLogPolling(); } else stopLogPolling();
   if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
-window.addEventListener("hashchange", () => { const t = location.hash.slice(1); if (["library", "tvs", "settings", "help", "logs"].includes(t)) showTab(t); });
+window.addEventListener("hashchange", () => { if (viewFromHash()) { showTab("library"); return; } const t = location.hash.slice(1); if (["library", "tvs", "settings", "help", "logs"].includes(t)) showTab(t); });
 document.addEventListener("click", (e) => { const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); showTab(g.dataset.goto); } });
 
 // ---------- sending links ----------
@@ -130,6 +135,7 @@ function filterObj() {
   if (state.q) f.q = state.q;
   if (f.length) { const [a, b] = f.length.split("-"); if (a) f.min_dur = a; if (b) f.max_dur = b; delete f.length; }
   if (f.date_field && !f.date_from && !f.date_to) delete f.date_field;
+  if (f.pinned === true) f.pinned = "true";   // the old "Pinned only" checkbox
   for (const k of Object.keys(f)) if (f[k] === "" || f[k] == null || f[k] === false) delete f[k];
   return f;
 }
@@ -176,10 +182,11 @@ function cardHtml(v, playingId) {
     <div class="media"><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt="">
       <input type="checkbox" class="sel-box" ${sel ? "checked" : ""} title="Select">
       ${v.pinned ? '<span class="pin" title="Pinned">★</span>' : ""}
-      <div class="badges">${lockBadge(v)}${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
+      <div class="badges">${lockBadge(v)}${v.my_play_count ? `<span class="badge" title="${state.me ? "You watched it" : "Watched"}">✓</span>` : ""}${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
+      ${v.my_resume_position > 30 && v.duration ? `<div class="resume" title="Stopped at ${fmt.dur(v.my_resume_position)}"><i style="width:${Math.min(100, v.my_resume_position / v.duration * 100).toFixed(1)}%"></i></div>` : ""}
       ${cardState(v)}
     </div>
-    <div class="info"><div class="title" title="${esc(v.title)}">${esc(v.title)}</div><div class="meta">${esc(meta)}${v.submitted_by ? " · " + esc(v.submitted_by) : ""}</div></div>
+    <div class="info"><div class="title" title="${esc(v.title)}">${plCtl()}${esc(v.title)}</div><div class="meta">${esc(meta)}${v.submitted_by ? " · " + esc(v.submitted_by) : ""}</div></div>
   </div>`;
 }
 
@@ -195,14 +202,14 @@ function rowHtml(v, playingId) {
   return `<tr class="item${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}" data-id="${v.id}">
     <td><input type="checkbox" class="sel-box" ${sel ? "checked" : ""}></td>
     <td><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt=""></td>
-    <td class="tt">${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}${status}</td>
+    <td class="tt">${plCtl()}${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}${status}</td>
     <td class="hide-sm">${esc(v.channel)}</td>
     <td class="num">${fmt.dur(v.duration)}</td>
     <td class="num hide-sm">${fmt.res(v)}</td>
     <td class="num hide-sm">${fmt.size(v.filesize)}</td>
     <td class="hide-sm">${fmt.date(v.created_at)}</td>
-    <td class="hide-sm">${fmt.ago(v.last_played_at)}</td>
-    <td class="num hide-sm">${v.play_count}</td>
+    <td class="hide-sm">${fmt.ago(v.my_last_played_at)}</td>
+    <td class="num hide-sm">${v.my_play_count}</td>
     <td class="hide-sm">${esc(v.submitted_by)}</td>
     <td class="hide-sm">${esc(v.folder || "")}</td>
   </tr>`;
@@ -265,6 +272,7 @@ $("#library").addEventListener("click", async (e) => {
     e.stopPropagation();
     if (act.dataset.act === "play") playOnTv(id);
     if (act.dataset.act === "queue") bulk("queue", [id]);
+    if (["up", "down", "plremove"].includes(act.dataset.act)) { playlistItem(act.dataset.act, id); return; }
     if (act.dataset.act === "retry") api(`/api/videos/${id}/retry`, { method: "POST" }).then(() => toast("Retrying", "ok")).catch((err) => toast(err.message, "error"));
     return;
   }
@@ -303,14 +311,52 @@ async function bulk(action, ids) {
   const count = ids ? ids.length : state.allMatching ? state.total : state.selected.size;
   if (action === "delete" && !confirm(`Delete ${count} video${count === 1 ? "" : "s"}?\n\nDownloaded videos: the file is deleted.\nVideos from server folders: only removed from the library (the file stays; a rescan adds it back unless you remove the folder in Settings).`)) return;
   if (action === "move") { const folder = await askFolder(); if (folder == null) return; body.folder = folder; }
+  if (action === "share" && !confirm(`Share ${count} video${count === 1 ? "" : "s"} with everyone? All users (and guests, if guest mode is on) will see them.`)) return;
+  if (action === "owner") {
+    const users = await api("/api/users");
+    const v = await pick({ title: `Owner of ${count} video${count === 1 ? "" : "s"}`, ok: "Set owner",
+      options: [{ value: "0", label: "— nobody (admins only)" }, ...users.map((u) => ({ value: String(u.id), label: u.username }))] });
+    if (v == null) return; body.owner_id = Number(v.value);
+  }
+  if (action === "playlist") {
+    const lists = (await api("/api/playlists")).filter((p) => p.can_change);
+    const v = await pick({ title: `Add ${count} video${count === 1 ? "" : "s"} to playlist`, ok: "Add", newPlaceholder: "…or new playlist name",
+      options: lists.map((p) => ({ value: String(p.id), label: `${p.name} — ${p.n}` })) });
+    if (v == null) return;
+    try { body.playlist_id = v.name ? (await api("/api/playlists", { method: "POST", body: { name: v.name } })).id : Number(v.value); }
+    catch (err) { toast(err.message, "error"); return; }
+    if (!body.playlist_id) return;
+  }
   try {
     const r = await api("/api/videos/bulk", { method: "POST", body });
     if (action === "browser") { browserPlay(r.ids, r.skipped); return; }
-    toast({ play: `Playing ${r.count} video(s) in order`, queue: `Queued ${r.count}`, delete: `Deleted ${r.count}`, move: `Moved ${r.count}`, pin: `Pinned ${r.count}`, unpin: `Unpinned ${r.count}` }[action] +
-      (r.skipped ? ` · ${r.skipped} skipped (${["delete", "move", "pin", "unpin"].includes(action) ? "not yours, or private" : "not available"})` : ""), r.skipped && !r.count ? "error" : "ok");
+    const changes = ["delete", "move", "pin", "unpin", "private", "share", "owner"];
+    toast({ play: `Playing ${r.count} video(s) in order`, queue: `Queued ${r.count}`, delete: `Deleted ${r.count}`, move: `Moved ${r.count}`, pin: `Pinned ${r.count}`, unpin: `Unpinned ${r.count}`,
+      private: `${r.count} made private`, share: `${r.count} shared`, owner: `Owner set on ${r.count}`, watched: `${r.count} marked watched`, unwatched: `${r.count} marked unwatched`,
+      playlist: `Added ${r.count} to the playlist` }[action] +
+      (r.skipped ? ` · ${r.skipped} skipped (${(r.errors || []).join("; ") || (changes.includes(action) ? "not yours, or private" : action === "playlist" ? "already in it" : "not available")})` : ""),
+      r.skipped && !r.count ? "error" : "ok", r.errors?.length ? 8000 : 4500);
     if (["delete", "move"].includes(action)) { state.selected.clear(); state.allMatching = false; }
+    if (["private", "share", "owner"].includes(action)) refreshMe();
+    if (action === "playlist") loadFacets();
     scheduleReload();
   } catch (err) { toast(err.message, "error"); }
+}
+
+// A small dialog: pick one of `options` ({value, label}) or, with newPlaceholder, type a new name.
+// Resolves to {value, name} (name = the typed text, "" if none) or null when cancelled.
+function pick({ title, options, ok = "OK", newPlaceholder = "" }) {
+  $("#pick-title").textContent = title;
+  $("#pick-ok").textContent = ok;
+  const sel = $("#pick-select"), inp = $("#pick-new");
+  sel.innerHTML = options.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("");
+  sel.hidden = !options.length;
+  inp.hidden = !newPlaceholder; inp.placeholder = newPlaceholder; inp.value = "";
+  const dlg = $("#pick-dialog");
+  dlg.showModal();
+  return new Promise((resolve) => {
+    dlg.addEventListener("close", () => resolve(dlg.returnValue === "ok" && (sel.value || inp.value.trim()) ? { value: sel.value, name: inp.value.trim() } : null), { once: true });
+  });
 }
 
 async function askFolder() {
@@ -341,13 +387,19 @@ function syncToolbar() {
   $("#view-list").classList.toggle("active", state.view === "list");
   for (const el of $$("#filters [id^=f-]")) {
     const k = el.id.slice(2), v = state.filters[k];
-    if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? (k === "date_field" ? "added" : "");
+    if (el.type === "checkbox") el.checked = !!v; else el.value = v === true ? "true" : v ?? (k === "date_field" ? "added" : "");
   }
+  $("#sort option[value=position]").hidden = !state.filters.playlist;
+  renderPlBar();
   const n = Object.entries(state.filters).filter(([k, v]) => v && k !== "date_field").length;
   $("#filter-count").hidden = !n; $("#filter-count").textContent = n;
 }
 let qTimer;
-$("#q").addEventListener("input", (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.q = e.target.value.trim(); state.allMatching = false; loadLibrary(); }, 250); });
+$("#q").addEventListener("input", (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => {
+  state.q = e.target.value.trim(); state.allMatching = false;
+  if (state.viewId != null) { state.viewId = null; renderViewPick(); }
+  loadLibrary();
+}, 250); });
 $("#sort").addEventListener("change", (e) => { state.sort = e.target.value; state.order = ["title", "channel"].includes(state.sort) ? "asc" : "desc"; syncToolbar(); persist(); loadLibrary(); });
 $("#order").addEventListener("click", () => { state.order = state.order === "asc" ? "desc" : "asc"; syncToolbar(); persist(); loadLibrary(); });
 $("#group").addEventListener("change", (e) => { state.group = e.target.value; state.collapsed.clear(); persist(); loadLibrary(); });
@@ -356,9 +408,10 @@ $("#view-list").addEventListener("click", () => { state.view = "list"; syncToolb
 $("#filters-toggle").addEventListener("click", () => { $("#filters").hidden = !$("#filters").hidden; });
 $$("#filters [id^=f-]").forEach((el) => el.addEventListener("change", () => {
   state.filters[el.id.slice(2)] = el.type === "checkbox" ? el.checked : el.value;
+  if (el.id === "f-playlist") playlistSort();
   state.allMatching = false; syncToolbar(); persist(); loadLibrary();
 }));
-$("#filters-clear").addEventListener("click", () => { state.filters = {}; syncToolbar(); persist(); loadLibrary(); });
+$("#filters-clear").addEventListener("click", () => { state.filters = {}; playlistSort(); syncToolbar(); persist(); loadLibrary(); });
 
 async function loadFacets() {
   try {
@@ -375,8 +428,152 @@ async function loadFacets() {
     fill("#f-channel", f.channels, "Any");
     fill("#f-source", f.sources, "Any");
     fill("#f-submitted_by", f.submitters, "Anyone");
+    if (state.me) {
+      state.playlists = await api("/api/playlists").catch(() => state.playlists);
+      $("#f-playlist").innerHTML = '<option value="">Any</option>' + state.playlists.map((p) => `<option value="${p.id}">${esc(p.name)} (${p.n})</option>`).join("");
+      $("#f-playlist").value = state.filters.playlist || "";
+      renderPlBar();
+    }
+    const own = $("#f-owner"), cur = state.filters.owner || "";
+    own.innerHTML = '<option value="">Anyone</option><option value="me">Mine</option>' + (state.role === "admin"
+      ? '<option value="none">— no owner</option>' + (f.owners || []).map((u) => `<option value="${u.id}">${esc(u.username)} (${u.n})</option>`).join("") : "");
+    own.value = cur;
   } catch {}
 }
+
+// ---------- playlists ----------
+// Choosing a playlist shows it in its own order; leaving it goes back to the usual sort.
+function playlistSort() {
+  if (state.filters.playlist) { state.sort = "position"; state.order = "asc"; state.group = ""; }
+  else if (state.sort === "position") { state.sort = "added"; state.order = "desc"; }
+}
+const currentPlaylist = () => state.playlists.find((p) => String(p.id) === String(state.filters.playlist || ""));
+const plEditable = () => { const p = currentPlaylist(); return !!p && p.can_change && state.sort === "position" && state.order === "asc" && !state.group; };
+const plCtl = () => (plEditable() ? '<span class="pl-ctl"><button data-act="up" title="Move up">↑</button><button data-act="down" title="Move down">↓</button><button data-act="plremove" title="Remove from this playlist (the video stays in the library)">✕</button></span>' : "");
+function renderPlBar() {
+  const p = currentPlaylist();
+  $("#pl-bar").hidden = !p;
+  if (!p) return;
+  $("#pl-name").textContent = p.name;
+  $("#pl-owner").textContent = `· ${p.n} video${p.n === 1 ? "" : "s"}${p.owner ? " · by " + p.owner : ""}${p.can_change ? " · use ↑ ↓ ✕ to arrange it" : ""}`;
+  $("#pl-edit").hidden = !p.can_change;
+}
+async function playlistItem(act, id) {
+  const p = currentPlaylist(); if (!p) return;
+  const i = state.items.findIndex((v) => v.id === id);
+  try {
+    if (act === "plremove") await api(`/api/playlists/${p.id}/remove`, { method: "POST", body: { ids: [id] } });
+    else {
+      if ((act === "up" && i <= 0) || (act === "down" && i >= state.items.length - 1)) return;
+      const before = act === "up" ? state.items[i - 1].id : state.items[i + 2]?.id ?? null;
+      await api(`/api/playlists/${p.id}/move`, { method: "POST", body: { video_id: id, before_id: before } });
+    }
+    await loadLibrary();
+    if (act === "plremove") loadFacets();
+  } catch (err) { toast(err.message, "error"); }
+}
+$("#pl-close").addEventListener("click", () => { delete state.filters.playlist; playlistSort(); syncToolbar(); persist(); loadLibrary(); });
+$("#pl-rename").addEventListener("click", async () => {
+  const p = currentPlaylist(); if (!p) return;
+  const name = prompt("New name of the playlist", p.name); if (!name) return;
+  try { await api(`/api/playlists/${p.id}`, { method: "PATCH", body: { name } }); await loadFacets(); } catch (err) { toast(err.message, "error"); }
+});
+$("#pl-delete").addEventListener("click", async () => {
+  const p = currentPlaylist(); if (!p) return;
+  if (!confirm(`Delete the playlist "${p.name}"? Its videos stay in the library.`)) return;
+  try {
+    await api(`/api/playlists/${p.id}`, { method: "DELETE" });
+    delete state.filters.playlist; playlistSort(); syncToolbar(); persist(); loadFacets(); loadLibrary();
+  } catch (err) { toast(err.message, "error"); }
+});
+
+// ---------- saved views ----------
+const viewParams = () => ({ q: state.q, filters: state.filters, sort: state.sort, order: state.order, group: state.group, view: state.view });
+async function loadViews() {
+  if (!state.me) return;
+  try { state.views = await api("/api/views"); } catch { state.views = []; }
+  renderViewPick();
+}
+function renderViewPick() {
+  const cur = state.views.find((v) => v.id === state.viewId);
+  $("#view-pick").innerHTML = `<option value="">${cur ? "" : "★ Views"}</option>` +
+    state.views.map((v) => `<option value="${v.id}">${esc(v.name)}</option>`).join("") +
+    `<option disabled>──────</option><option value="save">＋ Save this view…</option>` +
+    (cur ? `<option value="link">🔗 Copy link to "${esc(cur.name)}"</option><option value="delete">✕ Delete "${esc(cur.name)}"</option>` : "");
+  $("#view-pick").value = cur ? String(cur.id) : "";
+}
+function applyView(v) {
+  const p = v.params || {};
+  state.q = p.q || ""; $("#q").value = state.q;
+  state.filters = { ...(p.filters || {}) };
+  state.sort = p.sort || "added"; state.order = p.order || "desc"; state.group = p.group || ""; state.view = p.view || state.view;
+  state.selected.clear(); state.allMatching = false; state.collapsed.clear();
+  syncToolbar(); persist();
+  state.viewId = v.id; renderViewPick();
+  loadLibrary();
+}
+$("#view-pick").addEventListener("change", async (e) => {
+  const val = e.target.value, cur = state.views.find((v) => v.id === state.viewId);
+  try {
+    if (val === "save") {
+      const name = prompt("Name of this view (search, filters, sort and grouping).\nThe same name replaces a saved view.", cur?.name || "");
+      if (name) { const r = await api("/api/views", { method: "POST", body: { name, params: viewParams() } }); await loadViews(); state.viewId = r.id; toast(`Saved "${r.name}"`, "ok"); }
+    } else if (val === "delete" && cur) {
+      if (confirm(`Delete the view "${cur.name}"?`)) { await api(`/api/views/${cur.id}`, { method: "DELETE" }); state.viewId = null; await loadViews(); }
+    } else if (val === "link" && cur) {
+      const url = `${location.origin}/#view=${cur.id}`;
+      try { await navigator.clipboard.writeText(url); toast("Link copied: open it, or add it to your phone's home screen", "ok"); } catch { prompt("Link to this view", url); }
+    } else if (val) {
+      const v = state.views.find((x) => String(x.id) === val); if (v) applyView(v);
+    }
+  } catch (err) { toast(err.message, "error"); }
+  renderViewPick();
+});
+function viewFromHash() {
+  const m = location.hash.match(/^#view=(\d+)$/); if (!m) return false;
+  const v = state.views.find((x) => x.id === Number(m[1]));
+  if (v) applyView(v); else toast("That saved view does not exist (any more)", "error");
+  return true;
+}
+
+// ---------- storage (admin) ----------
+const sz = (b) => (b ? fmt.size(b) : "0 B");
+async function loadStorage() {
+  let st;
+  try { st = await api(`/api/storage?days=${Number($("#st-days").value) || 0}`); } catch (err) { toast(err.message, "error"); return; }
+  const pct = (b) => (st.disk_total ? (b / st.disk_total * 100).toFixed(2) : 0);
+  const other = Math.max(0, st.disk_used - st.library.bytes);
+  const ret = st.retention_gb > 0 ? st.retention_gb * 1024 ** 3 : 0;
+  $("#st-bar").innerHTML = `<i class="lib" style="width:${pct(st.library.bytes)}%" title="Library"></i><i class="other" style="width:${pct(other)}%" title="Other files"></i>` +
+    (ret ? `<b class="ret" style="left:${Math.min(100, pct(ret))}%" title="Keep library under ${st.retention_gb} GB"></b>` : "");
+  $("#st-legend").innerHTML = `<span class="sw lib"></span>Library ${sz(st.library.bytes)} (${st.library.n} videos) · <span class="sw other"></span>Other files ${sz(other)} · ` +
+    `<span class="sw free"></span>Free ${sz(st.disk_free)} of ${sz(st.disk_total)}` +
+    (ret ? ` · <span class="sw ret"></span>Limit ${st.retention_gb} GB (oldest unpinned shared videos are removed above it)` : " · no library size limit (Settings → Library)") +
+    (st.external.n ? ` · Server folders: ${st.external.n} videos, ${sz(st.external.bytes)} (not counted)` : "");
+  const line = (kind, label, x) => `<div class="row">${label}: <b>${x.n}</b> video${x.n === 1 ? "" : "s"}, <b>${sz(x.bytes)}</b>
+    ${x.n ? `<button data-clean="${kind}">Show in library</button>` : ""}</div>`;
+  $("#st-clean").innerHTML = line("stale", `Watched, last played on or before ${st.cutoff}`, st.stale_watched) +
+    line("never", `Never watched, added on or before ${st.cutoff}`, st.never_watched);
+  $("#st-clean").dataset.cutoff = st.cutoff;
+  const tbl = (rows, cols) => rows.map((r) => `<tr>${cols.map((c) => `<td class="${c[1] || ""}">${c[0](r)}</td>`).join("")}</tr>`).join("") || '<tr><td class="muted">–</td></tr>';
+  $("#st-folder").innerHTML = tbl(st.by_folder, [[(r) => esc(r.name || "(library root)")], [(r) => r.n, "num"], [(r) => sz(r.bytes), "num"]]);
+  $("#st-channel").innerHTML = tbl(st.by_channel, [[(r) => esc(r.name)], [(r) => r.n, "num"], [(r) => sz(r.bytes), "num"]]);
+  $("#st-owner").innerHTML = tbl(st.by_owner, [[(r) => esc(r.name)], [(r) => (r.shared_n ? `${sz(r.shared_bytes)} shared` : ""), "num"],
+    [(r) => (r.private_n ? `🔒 ${sz(r.private_bytes)}` : ""), "num"]]);
+}
+$("#st-days").addEventListener("change", loadStorage);
+$("#st-clean").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-clean]"); if (!b) return;
+  const stale = b.dataset.clean === "stale";
+  state.filters = { status: "done", pinned: "false", visibility: "shared", external: "false", watched: stale ? "anyone" : "nobody",
+    date_field: stale ? "watched_any" : "added", date_to: $("#st-clean").dataset.cutoff };
+  state.q = ""; $("#q").value = ""; state.sort = "size"; state.order = "desc"; state.group = "";
+  state.selected.clear(); state.allMatching = false;
+  syncToolbar(); persist(); loadLibrary();
+  showTab("library");
+  $("#filters").hidden = false;
+  toast("Select the videos to remove (or tick the box for all of them), then Delete", "info", 7000);
+});
 
 // ---------- jobs strip ----------
 function renderJobs() {
@@ -632,8 +829,8 @@ async function openDrawer(id) {
     <div class="hero">${done ? `<video controls preload="none" poster="${thumbUrl(v)}" src="/media/${v.id}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
     <h2>${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}</h2>
     <div class="acts">
-      ${v.status === "failed" || v.status === "cancelled" ?  (ch ? '<button data-d="retry" class="primary">Retry download</button>' : "") : `<button data-d="play" class="primary">▶ Play on TV${v.resume_position > 30 && done ? ` (resume ${fmt.dur(v.resume_position)})` : ""}</button>`}
-      ${v.resume_position > 30 && done ? '<button data-d="start">⏮ From start</button>' : ""}
+      ${v.status === "failed" || v.status === "cancelled" ?  (ch ? '<button data-d="retry" class="primary">Retry download</button>' : "") : `<button data-d="play" class="primary">▶ Play on TV${v.my_resume_position > 30 && done ? ` (resume ${fmt.dur(v.my_resume_position)})` : ""}</button>`}
+      ${v.my_resume_position > 30 && done ? '<button data-d="start">⏮ From start</button>' : ""}
       <button data-d="queue">＋ Queue</button>
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
       ${ch && ACTIVE.includes(v.status) ? '<button data-d="cancel">Cancel download</button>' : ""}
@@ -660,13 +857,14 @@ async function openDrawer(id) {
       ${row(v.external ? "" : "Sent by", v.external ? "" : esc(v.submitted_by))}
       ${row("Visibility", v.private ? `🔒 Private — only ${v.mine ? "you" : esc(v.submitted_by)} and admins can see it` : "Everyone")}
       ${state.role === "admin" ? `<dt>Owner</dt><dd><select id="d-owner"><option value="0">— nobody (admins only)</option></select></dd>` : row("Owner", v.owner_id == null ? "— (only admins can change it)" : "")}
-      ${row("Played", `${v.play_count}× · last ${fmt.ago(v.last_played_at)}`)}
-      ${row("Resume at", v.resume_position > 0 ? fmt.dur(v.resume_position) : "")}
+      ${state.me ? row("You played it", v.my_play_count ? `${v.my_play_count}× · last ${fmt.ago(v.my_last_played_at)}` : "never") : ""}
+      ${row(state.me ? "Everyone" : "Played", `${v.play_count}× · last ${fmt.ago(v.last_played_at)}`)}
+      ${row("Resume at", v.my_resume_position > 0 ? fmt.dur(v.my_resume_position) : "")}
       ${row("Source", esc(v.source))}
     </dl>
     ${v.tags && v.tags.length ? `<h3>Tags</h3><div class="tags">${v.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join("")}</div>` : ""}
     ${v.description ? `<h3>Description</h3><div class="desc">${esc(v.description)}</div>` : ""}
-    ${v.plays && v.plays.length ? `<h3>Play history</h3><table>${v.plays.map((p) => `<tr><td>${fmt.datetime(p.started_at)}</td><td>${esc(p.tv_name || "")}</td><td>up to ${fmt.dur(p.position)}</td></tr>`).join("")}</table>` : ""}`;
+    ${v.plays && v.plays.length ? `<h3>Play history</h3><table>${v.plays.map((p) => `<tr><td>${fmt.datetime(p.started_at)}</td><td>${esc(p.tv_name || "")}</td><td>${esc(p.user || "")}</td><td>up to ${fmt.dur(p.position)}</td></tr>`).join("")}</table>` : ""}`;
   $("#drawer").hidden = false;
   $("#drawer").dataset.id = id;
   if (state.role === "admin") fillOwnerSelect(v);
@@ -1157,9 +1355,11 @@ document.addEventListener("keydown", (e) => {
   jobs.forEach((j) => state.jobs.set(j.video_id, j));
   renderJobs();
   loadFacets();
-  await loadLibrary();
+  await loadViews();
+  const fromHash = viewFromHash();
+  if (!fromHash) await loadLibrary();
   if (state.tvId) refreshPlayer(state.tvId);
   if (state.role === "admin") loadUpdates();
   const tab = location.hash.slice(1);
-  showTab(["library", "tvs", "settings", "help", "logs"].includes(tab) ? tab : "library");
+  showTab(!fromHash && ["library", "tvs", "settings", "help", "logs"].includes(tab) ? tab : "library");
 })();

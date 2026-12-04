@@ -40,6 +40,7 @@
   <!-- LIBRARY -->
   <section id="tab-library" class="tab">
     <div class="toolbar">
+      <select id="view-pick" class="member-only" title="Saved views: a search with its filters, sort and grouping"></select>
       <input id="q" type="search" placeholder="Search title, channel, description, tags…">
       <label>Sort
         <select id="sort">
@@ -52,6 +53,7 @@
           <option value="size">File size</option>
           <option value="resolution">Resolution</option>
           <option value="plays">Times played</option>
+          <option value="position" hidden>Playlist order</option>
         </select>
       </label>
       <button id="order" class="icon" title="Toggle ascending / descending">↓</button>
@@ -97,13 +99,14 @@
       </label>
       <label>Date
         <select id="f-date_field">
-          <option value="added">added</option><option value="watched">watched</option><option value="uploaded">uploaded</option>
+          <option value="added">added</option><option value="watched">watched by me</option><option value="watched_any">watched by anyone</option><option value="uploaded">uploaded</option>
         </select>
       </label>
       <label>from <input id="f-date_from" type="date"></label>
       <label>to <input id="f-date_to" type="date"></label>
       <label>Watched
-        <select id="f-watched"><option value="">Any</option><option value="false">Never</option><option value="true">Yes</option></select>
+        <select id="f-watched"><option value="">Any</option><option value="false">Not by me</option><option value="true">By me</option>
+          <option value="nobody">By nobody</option><option value="anyone">By anyone</option></select>
       </label>
       <label>Min quality
         <select id="f-min_height"><option value="">Any</option><option value="720">720p+</option><option value="1080">1080p+</option><option value="2160">4K</option></select>
@@ -111,10 +114,21 @@
       <label class="member-only">Visibility
         <select id="f-visibility"><option value="">Any</option><option value="private">🔒 Private</option><option value="shared">Shared</option></select>
       </label>
-      <label class="check"><input id="f-pinned" type="checkbox"> Pinned only</label>
+      <label class="member-only">Playlist <select id="f-playlist"><option value="">Any</option></select></label>
+      <label class="member-only">Owner
+        <select id="f-owner"><option value="">Anyone</option><option value="me">Mine</option></select>
+      </label>
+      <label>Pinned
+        <select id="f-pinned"><option value="">Any</option><option value="true">★ Pinned</option><option value="false">Not pinned</option></select>
+      </label>
       <button id="filters-clear" class="link">Clear filters</button>
     </div>
 
+    <div id="pl-bar" class="pl-bar" hidden>
+      <span>▶ Playlist <b id="pl-name"></b> <span id="pl-owner" class="muted"></span></span>
+      <span id="pl-edit"><button id="pl-rename" class="link">Rename</button><button id="pl-delete" class="link danger">Delete playlist</button></span>
+      <button id="pl-close" class="link">Show whole library</button>
+    </div>
     <div class="summary">
       <label class="check"><input id="select-all" type="checkbox"> <span id="summary-text">…</span></label>
       <div id="bulk" class="bulk" hidden>
@@ -125,6 +139,12 @@
         <button data-bulk="move" class="member-only">Move to folder…</button>
         <button data-bulk="pin" class="member-only">★ Pin</button>
         <button data-bulk="unpin" class="member-only">☆ Unpin</button>
+        <button data-bulk="watched" class="member-only" title="Mark as watched (for you)">✓ Watched</button>
+        <button data-bulk="unwatched" class="member-only" title="Mark as not watched and forget where you stopped (for you)">Unwatched</button>
+        <button data-bulk="playlist" class="member-only">Add to playlist…</button>
+        <button data-bulk="private" class="member-only" title="Only the owner and admins can see them; they move into the owner's private space">🔒 Make private</button>
+        <button data-bulk="share" class="member-only" title="Everyone can see them">Share</button>
+        <button data-bulk="owner" class="admin-only">Owner…</button>
         <button data-bulk="delete" class="danger member-only">Delete</button>
         <button id="bulk-clear" class="link">Clear selection</button>
       </div>
@@ -159,6 +179,20 @@
 
   <!-- SETTINGS -->
   <section id="tab-settings" class="tab" hidden>
+    <div id="storage" class="panel storage">
+      <h2>Storage</h2>
+      <div id="st-bar" class="st-bar"></div>
+      <div id="st-legend" class="muted"></div>
+      <h3>Clean up</h3>
+      <p class="muted">Shared, unpinned videos downloaded by CTV. Opens them in the library, biggest first: select what to delete there.</p>
+      <div class="row">Not played for <input id="st-days" type="number" min="0" max="3650" value="30" style="width:5em"> days:</div>
+      <div id="st-clean" class="st-clean"></div>
+      <div class="st-tables">
+        <div><h3>By folder</h3><table id="st-folder"></table></div>
+        <div><h3>By channel (top 15)</h3><table id="st-channel"></table></div>
+        <div><h3>By owner</h3><table id="st-owner"></table></div>
+      </div>
+    </div>
     <form id="settings" class="panel settings">
       <h2>Playback quality</h2>
       <label>Minimum quality <select name="min_height"></select></label>
@@ -421,6 +455,14 @@
     <label class="check"><input id="bp-auto" type="checkbox" checked> Play next automatically</label>
   </div>
   <ol id="bp-list" class="bp-list"></ol>
+</dialog>
+<dialog id="pick-dialog">
+  <form method="dialog">
+    <h3 id="pick-title"></h3>
+    <select id="pick-select"></select>
+    <input id="pick-new" maxlength="80">
+    <menu><button value="cancel">Cancel</button><button id="pick-ok" value="ok" class="primary">OK</button></menu>
+  </form>
 </dialog>
 <dialog id="move-dialog">
   <form method="dialog">

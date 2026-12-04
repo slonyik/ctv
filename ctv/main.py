@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import logbuffer, streaming, system
-from .api import core, library, logs, tvs, updates, users
+from .api import core, library, logs, playlists, tvs, updates, users
 from .config import Config, config
 from .db import DB
 from .events import EventBus
@@ -82,6 +82,7 @@ def create_app(cfg: Config = config) -> FastAPI:
     app = FastAPI(title="CTV", lifespan=lifespan)
     app.include_router(core.router)
     app.include_router(library.router)
+    app.include_router(playlists.router)
     app.include_router(tvs.router)
     app.include_router(updates.router)
     app.include_router(logs.router)

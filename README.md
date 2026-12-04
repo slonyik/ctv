@@ -72,7 +72,7 @@ The first visit asks you to create the **admin** account. The admin adds the oth
 * Browsers stay signed in for a year (cookie). "Sent by" in the library is the user's name.
 * **Owners:** a video belongs to the user who sent it. Only they and admins can change or delete it; everyone can
   play it. Videos from before sign-in existed, and scanned server folders, have no owner (admin-only); an admin can
-  assign one in the video's details.
+  assign one in the video's details, or to many at once (filter *Owner → no owner*, select all, *Owner…*).
 * **🔒 Private videos** (tick 🔒 when sending, or *Make private* in the details) are visible only to their owner and
   admins. They live in `data/media/.private/<user id>/` and count toward the owner's **private space** (1 GB by
   default: *Settings → Access*, per user in *Settings → Users*). When it is full, new private downloads are refused;
@@ -106,9 +106,23 @@ To turn the TV on or off with one tap from a phone, use `http://server:8000/api/
 Grid or list view · animated preview on hover · search across title/channel/description/tags (SQLite FTS5) ·
 sort by date added/watched/uploaded, length, title, channel, size, resolution, play count ·
 group by any of those plus folder, source and sender · filters for folder, channel, source, sender, status, length, date range,
-watched/unwatched, minimum quality, pinned.
+watched (by you or by anyone), minimum quality, visibility, owner, playlist, pinned.
 Bulk actions work on a selection **or on everything matching the current filter**: play all in order (the TV
-advances by itself), add to queue, move to a folder (real subfolders under `data/media/`), pin, delete.
+advances by itself), add to queue, move to a folder (real subfolders under `data/media/`), pin, mark watched/unwatched,
+add to a playlist, make private/share, set the owner (admins), delete.
+
+* **Watched state is per user:** play count, "last watched" and the resume position are kept for each signed-in user
+  (the one who started playback on the TV; a queue keeps that person as it advances). ✓ on a card means you watched
+  it, a red bar shows where you stopped. Guests see the totals of everyone, which the retention limit also uses.
+* **Saved views** (★ Views, left of the search box): save the current search, filters, sort and grouping under a name.
+  They are personal. *Copy link* gives a `/#view=<id>` URL that opens the view, e.g. as a phone home-screen shortcut.
+* **Playlists:** named, ordered lists, separate from folders (a video can be in many). *Add to playlist…* in the
+  selection bar; pick it under *Filters → Playlist* to see it in its order, arrange it with ↑ ↓ ✕, and *Play all*
+  to play it on the TV. Everyone signed in sees every playlist; only its creator and admins change it. A private
+  video in a playlist shows only for those who may see it.
+* **Storage** (*Settings*, admins): disk use (library, other files, free, the size limit), space by folder, channel
+  and owner, and a clean-up helper: *Show in library* lists shared, unpinned downloads not played (or never watched)
+  for N days, biggest first, so you can select and delete them. Nothing is deleted automatically.
 The detail panel shows full metadata and play history, can play the file in the browser, and offers resume or play-from-start.
 **▶ Play in browser** (selection bar, video detail panel, the link dropdown, and *Play queue in browser* in the TV queue panel) plays the list in order right in the
 web page, with previous/next and automatic advance; the TV and its queue are not touched. Only finished downloads play there,

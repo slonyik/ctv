@@ -36,6 +36,7 @@ def _submit(request: Request, body: SubmitBody, owner_id: int | None = None) -> 
                             private=body.private)
     except SourceError as e:
         raise HTTPException(400, str(e))
+    uid = user["id"] if user else None
     if res["existing"] and body.action in ("play", "queue"):
         # Already in the library (or downloading): play/queue it straight away.
         try:
@@ -43,9 +44,9 @@ def _submit(request: Request, body: SubmitBody, owner_id: int | None = None) -> 
         except Exception as e:
             raise HTTPException(409, str(e))
         if body.action == "play":
-            asyncio.create_task(s.player.play_video(tv_id, res["video_id"], raise_errors=False))
+            asyncio.create_task(s.player.play_video(tv_id, res["video_id"], raise_errors=False, user_id=uid))
         else:
-            asyncio.create_task(s.player.enqueue(tv_id, [res["video_id"]]))
+            asyncio.create_task(s.player.enqueue(tv_id, [res["video_id"]], user_id=uid))
     return res
 
 
@@ -245,6 +246,41 @@ async def restart(request: Request, body: RestartBody):
     # respond first, then shut down
     asyncio.get_running_loop().call_later(0.5, system.control.request)
     return {"restarting": True, "mode": system.runtime_mode(), "boot_id": system.BOOT_ID}
+
+
+@router.get("/storage", dependencies=[ADMIN])
+async def storage(request: Request, days: int = 30):
+    """Where the disk space goes, and what could be cleaned up (shared, unpinned, downloaded videos)."""
+    import shutil
+    s = svc(request)
+    du = shutil.disk_usage(s.cfg.data_dir)
+    done = "status='done'"
+    by = lambda expr, extra="", limit=50: s.db.all(   # noqa: E731
+        f"SELECT {expr} AS name, COUNT(*) AS n, COALESCE(SUM(filesize),0) AS bytes FROM videos v WHERE {done}{extra} "
+        f"GROUP BY 1 ORDER BY bytes DESC LIMIT {limit}")
+    days = max(0, min(days, 36500))
+    cutoff = f"date('now', 'localtime', '-{days} days')"   # same as the library's date filter "to <that day>"
+    base = f"{done} AND pinned=0 AND private=0 AND external=0"
+    one = lambda where, args: s.db.one(   # noqa: E731
+        f"SELECT COUNT(*) AS n, COALESCE(SUM(filesize),0) AS bytes FROM videos WHERE {base} AND {where}", args)
+    return {
+        "disk_total": du.total, "disk_free": du.free, "disk_used": du.total - du.free,
+        "retention_gb": s.db.settings()["retention_gb"],
+        "library": s.db.one(f"SELECT COUNT(*) AS n, COALESCE(SUM(filesize),0) AS bytes FROM videos WHERE {done} AND external=0"),
+        "external": s.db.one(f"SELECT COUNT(*) AS n, COALESCE(SUM(filesize),0) AS bytes FROM videos WHERE {done} AND external=1"),
+        "by_folder": by("CASE WHEN private=1 THEN '🔒 private' ELSE folder END", " AND external=0"),
+        "by_channel": by("COALESCE(NULLIF(channel,''),'(unknown)')", " AND external=0", 15),
+        "by_owner": s.db.all(
+            f"SELECT COALESCE(u.username, '(no owner)') AS name, SUM(v.private=0) AS shared_n, "
+            f"COALESCE(SUM(CASE WHEN v.private=0 THEN v.filesize END),0) AS shared_bytes, SUM(v.private=1) AS private_n, "
+            f"COALESCE(SUM(CASE WHEN v.private=1 THEN v.filesize END),0) AS private_bytes "
+            f"FROM videos v LEFT JOIN users u ON u.id=v.owner_id WHERE v.{done} AND v.external=0 GROUP BY 1 "
+            f"ORDER BY shared_bytes + private_bytes DESC"),
+        "days": days,
+        "cutoff": s.db.one(f"SELECT {cutoff} AS d")["d"],
+        "stale_watched": one(f"play_count > 0 AND date(last_played_at, 'localtime') <= {cutoff}", []),
+        "never_watched": one(f"play_count = 0 AND date(created_at, 'localtime') <= {cutoff}", []),
+    }
 
 
 @router.get("/stats", dependencies=[VIEWER])

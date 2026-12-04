@@ -150,7 +150,8 @@ async def play(request: Request, tv_id: int, vid: int, from_start: bool = False)
     if not v or not access.can_see(current_user(request), v):
         raise HTTPException(404, "No such video")
     try:
-        await s.player.play_video(tv_id, vid, resume=False if from_start else None)
+        user = current_user(request)
+        await s.player.play_video(tv_id, vid, resume=False if from_start else None, user_id=user["id"] if user else None)
     except (TargetError, ValueError) as e:
         raise HTTPException(409, str(e))
     return s.player.session(tv_id).to_dict()

@@ -6,6 +6,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 
+from . import watch
 from .config import Config
 from .db import DB, now
 from .events import EventBus
@@ -23,6 +24,9 @@ WAKE_RETRY = 3
 IDLE_STOP_SECONDS = 600
 
 
+KEEP = object()   # play_video/enqueue: keep the session's current viewer
+
+
 @dataclass
 class Session:
     tv_id: int
@@ -31,6 +35,7 @@ class Session:
     current_kind: str = ""          # stream | file
     current_url: str = ""           # what we told the TV to play; status for other URIs is ignored
     play_id: int | None = None
+    user_id: int | None = None      # who started playback (watched state is per user); None = guest
     seen_playing: bool = False      # ignore STOPPED until the new item actually started
     manual_stop: bool = False
     status: dict = field(default_factory=dict)
@@ -95,12 +100,16 @@ class PlayerManager:
             self.bus.publish("toast", {"level": "error", "message": str(e)})
             return
         if job.action == "queue":
-            await self.enqueue(tv_id, [job.video_id])
+            await self.enqueue(tv_id, [job.video_id], user_id=job.owner_id)
         else:
-            await self.play_video(tv_id, job.video_id, raise_errors=False)
+            await self.play_video(tv_id, job.video_id, raise_errors=False, user_id=job.owner_id)
 
-    async def play_video(self, tv_id: int, vid: int, resume: bool | None = None, raise_errors: bool = True) -> None:
+    async def play_video(self, tv_id: int, vid: int, resume: bool | None = None, raise_errors: bool = True,
+                         user_id: int | None | object = KEEP) -> None:
+        """user_id: who is watching from now on; KEEP = whoever started the session (queue auto-advance)."""
         s = self.session(tv_id)
+        if user_id is not KEEP:
+            s.user_id = user_id
         try:
             async with s.lock:
                 await self._start(tv_id, vid, resume)
@@ -147,15 +156,18 @@ class PlayerManager:
         log.info("TV %s (%s): playing video %s \"%s\" (%s) %s", tv_id, tv["name"], vid, video["title"], kind, req.url)
         await self._play_waking(tv, target, req)
         s.current, s.current_kind, s.current_url, s.idle_since = vid, kind, req.url, None
-        s.play_id = self.db.insert("plays", {"video_id": vid, "tv_id": tv_id, "started_at": now()})
+        s.play_id = self.db.insert("plays", {"video_id": vid, "tv_id": tv_id, "started_at": now(), "user_id": s.user_id})
         self.db.run("UPDATE videos SET play_count=play_count+1, last_played_at=? WHERE id=?", [now(), vid])
+        if s.user_id is not None:
+            watch.started(self.db, s.user_id, vid)
         self.bus.publish("video_updated", {"video_id": vid})
         settings = self.db.settings()
         if settings["notify_on_tv"]:
             asyncio.create_task(target.notify(f"▶ {video['title']}"))
         if resume is None:
             resume = bool(settings["resume_playback"])
-        pos, dur = video["resume_position"] or 0, video["duration"] or 0
+        pos = watch.position(self.db, s.user_id, vid) if s.user_id is not None else video["resume_position"] or 0
+        dur = video["duration"] or 0
         if resume and kind == "file" and pos > 30 and (not dur or pos < dur - 30):
             asyncio.create_task(self._seek_when_playing(tv_id, pos))
         self._ensure_monitor(s)
@@ -200,12 +212,15 @@ class PlayerManager:
                     log.info("resume seek failed: %s", e)
                 return
 
-    async def enqueue(self, tv_id: int, ids: list[int], play_now: bool = False, replace: bool = False) -> None:
+    async def enqueue(self, tv_id: int, ids: list[int], play_now: bool = False, replace: bool = False,
+                      user_id: int | None | object = KEEP) -> None:
         s = self.session(tv_id)
+        idle = s.current is None or s.status.get("state") in (None, STOPPED)
+        if user_id is not KEEP and (replace or play_now or idle):
+            s.user_id = user_id   # adding to someone else's running queue does not take it over
         if replace:
             s.queue.clear()
         s.queue.extend(i for i in ids if i not in s.queue)
-        idle = s.current is None or s.status.get("state") in (None, STOPPED)
         if (play_now or idle) and s.queue:
             await self.play_next(tv_id)
         else:
@@ -245,7 +260,7 @@ class PlayerManager:
                 video = self.db.video(s.current)
                 if video and video["status"] == "done":
                     # download finished meanwhile: switch to the seekable library file at the requested spot
-                    self.db.update("videos", s.current, {"resume_position": value})
+                    self._save_position(s, value)
                     await self.play_video(tv_id, s.current, resume=True)
                     return s.to_dict()
                 raise TargetError("Seeking is available once the download finishes")
@@ -334,6 +349,8 @@ class PlayerManager:
     def _save_position(self, s: Session, pos: float | None) -> None:
         if s.current and pos is not None and pos > 0:
             self.db.run("UPDATE videos SET resume_position=? WHERE id=?", [pos, s.current])
+            if s.user_id is not None:
+                watch.save_position(self.db, s.user_id, s.current, pos)
             if s.play_id:
                 self.db.run("UPDATE plays SET position=? WHERE id=?", [pos, s.play_id])
 
@@ -343,9 +360,12 @@ class PlayerManager:
             return False
         v = self.db.video(s.current)
         dur = (v or {}).get("duration") or 0
-        reached_end = bool(v) and (not dur or (v["resume_position"] or 0) >= dur - 30)
+        pos = watch.position(self.db, s.user_id, s.current) if s.user_id is not None else (v or {}).get("resume_position") or 0
+        reached_end = bool(v) and (not dur or pos >= dur - 30)
         if reached_end:
             self.db.update("videos", s.current, {"resume_position": 0})
+            if s.user_id is not None:
+                watch.save_position(self.db, s.user_id, s.current, 0)
         self._close_play(s)
         s.current = None
         s.seen_playing = False

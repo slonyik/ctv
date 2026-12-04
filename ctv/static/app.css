@@ -278,3 +278,26 @@ body[data-role=guest] .member-only, body:not([data-role=admin]) .admin-only { di
 .usage-bar { display: inline-block; width: 60px; height: 6px; background: var(--bg3); border-radius: 3px; vertical-align: middle; overflow: hidden; margin-right: 6px; }
 .usage-bar > span { display: block; height: 100%; background: var(--accent); }
 .usage-bar.full > span { background: var(--err); }
+/* resume progress on cards; playlist controls and bar */
+.card .media .resume { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255,255,255,.25); }
+.card .media .resume > i { display: block; height: 100%; background: var(--err); }
+.pl-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: var(--bg2); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; }
+.pl-bar #pl-close { margin-left: auto; }
+.pl-ctl { display: inline-flex; gap: 2px; margin-right: 6px; vertical-align: middle; }
+.pl-ctl button { padding: 0 6px; font-size: 12px; line-height: 18px; border-radius: 4px; }
+#view-pick { max-width: 12em; }
+#pick-dialog select, #pick-dialog input { display: block; width: 100%; margin: 8px 0; }
+/* storage overview */
+.st-bar { position: relative; display: flex; height: 14px; background: var(--bg3); border-radius: 7px; overflow: hidden; margin: 4px 0 6px; }
+.st-bar > i { display: block; height: 100%; }
+.st-bar .lib, .sw.lib { background: var(--accent); }
+.st-bar .other, .sw.other { background: #6b7385; }
+.sw.free { background: var(--bg3); border: 1px solid var(--line); }
+.st-bar .ret { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--warn); }
+.sw.ret { background: var(--warn); }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 2px; vertical-align: -1px; }
+.st-clean .row { margin: 4px 0; }
+.st-tables { display: flex; gap: 24px; flex-wrap: wrap; }
+.st-tables table { border-collapse: collapse; font-size: 13px; }
+.st-tables td { padding: 2px 8px 2px 0; }
+.st-tables td.num { text-align: right; white-space: nowrap; }

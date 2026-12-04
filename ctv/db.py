@@ -113,6 +113,44 @@ SCHEMA = [
     CREATE INDEX videos_owner ON videos(owner_id, private);
     ALTER TABLE users ADD COLUMN private_quota_mb INTEGER;              -- NULL = the private_quota_gb setting
     """,
+    # v5: per-user watched state, saved views, playlists
+    """
+    CREATE TABLE user_videos (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        video_id INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        play_count INTEGER NOT NULL DEFAULT 0,
+        last_played_at TEXT,
+        resume_position REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, video_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX user_videos_video ON user_videos(video_id);
+    -- until now everyone shared one watched state: everybody starts with it
+    INSERT INTO user_videos (user_id, video_id, play_count, last_played_at, resume_position)
+        SELECT u.id, v.id, v.play_count, v.last_played_at, v.resume_position FROM users u, videos v
+        WHERE v.play_count > 0 OR v.resume_position > 0;
+    ALTER TABLE plays ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    CREATE TABLE saved_views (
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        params TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        UNIQUE (user_id, name)
+    );
+    CREATE TABLE playlists (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE playlist_items (
+        playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+        video_id INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        position REAL NOT NULL,
+        PRIMARY KEY (playlist_id, video_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX playlist_items_video ON playlist_items(video_id);
+    """,
 ]
 
 

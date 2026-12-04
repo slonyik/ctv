@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import logbuffer, streaming, system
+from . import backup, logbuffer, streaming, system
 from .api import core, library, logs, playlists, tvs, updates, users
 from .config import Config, config
 from .db import DB
@@ -52,6 +52,7 @@ def create_app(cfg: Config = config) -> FastAPI:
         cfg.ensure_dirs()
         logbuffer.install(cfg.data_dir)
         log.info("──── CTV %s starting (pid %s, %s) ────", system.info()["ctv_version"], os.getpid(), system.runtime_mode())
+        backup.apply_pending(cfg.data_dir)   # a restore waiting for this start
         db = DB(cfg.db_path)
         bus = EventBus()
         jobs = JobManager(cfg, db, bus)

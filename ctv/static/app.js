@@ -953,6 +953,37 @@ $("#scan-now").addEventListener("click", async () => {
   } catch (err) { toast(err.message, "error"); }
 });
 
+// ---------- full backup / restore ----------
+$("#bk-download").addEventListener("click", () => { location.href = "/api/backup/download"; });
+$("#bk-restore").addEventListener("click", () => { $("#bk-file").value = ""; $("#bk-file").click(); });
+$("#bk-file").addEventListener("change", async () => {
+  const file = $("#bk-file").files[0]; if (!file) return;
+  const form = () => { const fd = new FormData(); fd.append("file", file); return fd; };
+  const send = async (url, fd) => {
+    const r = await fetch(url, { method: "POST", body: fd });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : r.statusText);
+    return j;
+  };
+  let sum;
+  try { sum = await send("/api/backup/restore?dry_run=true", form()); } catch (err) { toast("Can't restore: " + err.message, "error", 8000); return; }
+  $("#bk-summary").innerHTML = `<p><b>${esc(file.name)}</b> (${fmt.size(file.size)})</p><ul>
+    <li>${sum.videos} videos${sum.newest_video ? `, newest added ${esc(fmt.datetime(sum.newest_video + "Z"))}` : ""}</li>
+    <li>${sum.users} user(s)${sum.admins.length ? ` · admins: ${sum.admins.map(esc).join(", ")}` : sum.users ? "" : " (you will create the first admin again)"}</li>
+    <li>${sum.tvs} TV(s) · ${sum.playlists} playlist(s) · ${sum.plays} plays in the history</li>
+    ${sum.version < sum.current_version ? `<li>From an older CTV (database version ${sum.version}): it is upgraded when it starts</li>` : ""}</ul>`;
+  $("#bk-confirm").value = ""; $("#bk-go").disabled = true;
+  const dlg = $("#bk-dialog");
+  dlg.showModal();
+  dlg.addEventListener("close", async () => {
+    if (dlg.returnValue !== "ok") return;
+    const fd = form(); fd.append("confirm", $("#bk-confirm").value);
+    try { const r = await send("/api/backup/restore", fd); showRestartOverlay(r.boot_id); }
+    catch (err) { toast("Restore refused: " + err.message, "error", 8000); }
+  }, { once: true });
+});
+$("#bk-confirm").addEventListener("input", (e) => { $("#bk-go").disabled = e.target.value.trim() !== "RESTORE"; });
+
 // ---------- configuration export / import ----------
 $("#cfg-export").addEventListener("click", () => { location.href = `/api/config/export?keys=${$("#cfg-keys").checked}`; });
 $("#cfg-import").addEventListener("click", () => { $("#cfg-file").value = ""; $("#cfg-file").click(); });

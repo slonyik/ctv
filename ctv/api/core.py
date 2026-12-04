@@ -4,11 +4,15 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+import secrets
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel
 
-from .. import access, configio, system
+from .. import access, backup, configio, system
 from ..sources import SourceError
 from ..auth import ADMIN, MEMBER, VIEWER
 from .deps import client_name, current_user, submitter, svc
@@ -177,6 +181,45 @@ async def config_import(request: Request, data: dict, dry_run: bool = False, rep
     if "scan_folders" in changed or ("scan_interval_minutes" in changed and before["scan_folders"]):
         s.scanner.start()
     return res
+
+
+# -- full backup / restore (the whole database) ----------------------------------------
+@router.get("/backup/download", dependencies=[ADMIN])
+async def backup_download(request: Request):
+    s = svc(request)
+    tmp = s.cfg.data_dir / f"backup-{secrets.token_hex(6)}.tmp"
+    await asyncio.to_thread(backup.snapshot, s.db, tmp)
+    log.info("Full backup downloaded by %s (%s)", client_name(request), f"{tmp.stat().st_size / 1024**2:.1f} MB")
+    name = f"ctv-backup-{datetime.now():%Y-%m-%d-%H%M}.db"
+    return FileResponse(tmp, filename=name, media_type="application/vnd.sqlite3",
+                        background=BackgroundTask(tmp.unlink, missing_ok=True))
+
+
+@router.post("/backup/restore", dependencies=[ADMIN])
+async def backup_restore(request: Request, file: UploadFile, confirm: str = Form(""), dry_run: bool = False):
+    """Check an uploaded backup (dry_run) or schedule it and restart. confirm must be RESTORE."""
+    s = svc(request)
+    if not dry_run and confirm.strip() != "RESTORE":
+        raise HTTPException(400, "Type RESTORE to confirm")
+    tmp = s.cfg.data_dir / f"restore-{secrets.token_hex(6)}.tmp"
+    try:
+        with tmp.open("wb") as out:
+            while chunk := await file.read(1 << 20):
+                out.write(chunk)
+        summary = await asyncio.to_thread(backup.check, tmp)
+        if dry_run:
+            return summary
+        tmp.replace(s.cfg.data_dir / backup.PENDING)
+    except backup.BackupError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        tmp.unlink(missing_ok=True)
+    log.warning("FULL RESTORE of the database requested by %s (%d videos, %d users): restarting",
+                client_name(request), summary["videos"], summary["users"])
+    s.bus.publish("toast", {"level": "error", "message": f"CTV is restoring a backup and restarting ({client_name(request)})…"})
+    s.bus.publish("restarting", {})
+    asyncio.get_running_loop().call_later(0.5, system.control.request)
+    return {"restarting": True, "boot_id": system.BOOT_ID, **summary}
 
 
 @router.get("/scan", dependencies=[ADMIN])

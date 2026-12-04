@@ -269,7 +269,17 @@
     </div>
 
     <div class="panel" id="config-panel">
-      <h2>Backup &amp; restore configuration</h2>
+      <h2>Backup &amp; restore</h2>
+      <h3>Full backup</h3>
+      <p class="muted">The whole database: videos and their details, users and passwords, private videos, watched state,
+        playlists, saved views, play history, settings and TVs. The video files themselves (<code>data/media</code>) are not
+        included. The file contains password hashes, API tokens and LG pairing keys: keep it private.</p>
+      <div class="row">
+        <button id="bk-download">Download full backup</button>
+        <button id="bk-restore">Restore full backup…</button>
+        <input id="bk-file" type="file" accept=".db,.sqlite,application/vnd.sqlite3,application/octet-stream" hidden>
+      </div>
+      <h3>Configuration only</h3>
       <p class="muted">Saves the settings on this page, your TVs and the library folder names to one file. Use it as a backup, or to
         set up CTV on another server. Videos, play history and environment settings (port, data folder) are not included.</p>
       <div class="row">
@@ -417,6 +427,18 @@
     <input id="me-new2" type="password" placeholder="Repeat new password" autocomplete="new-password">
     <menu><button id="me-logout" type="button" class="danger">Sign out</button><span style="flex:1"></span>
       <button value="cancel" formnovalidate>Close</button><button id="me-save" type="button" class="primary">Change password</button></menu>
+  </form>
+</dialog>
+<dialog id="bk-dialog" class="danger-dialog">
+  <form method="dialog">
+    <h3>⚠ Restore full backup</h3>
+    <div id="bk-summary"></div>
+    <p>This <b>replaces everything in the database</b> with the backup and restarts CTV (downloads in progress are cancelled,
+      playback may stop). The current database is kept in the data folder as <code>ctv-before-restore-&lt;time&gt;.db</code>.</p>
+    <p class="muted">Video files are not touched: videos added after the backup stay on disk but are no longer in the library,
+      and videos deleted since then are listed but can't play. You may need to sign in again with the backup's passwords.</p>
+    <label class="block"><span>Type <b>RESTORE</b> to confirm</span><input id="bk-confirm" autocomplete="off" spellcheck="false"></label>
+    <menu><button value="cancel" class="primary">Cancel</button><button id="bk-go" value="ok" class="danger-btn" disabled>Restore and restart</button></menu>
   </form>
 </dialog>
 <dialog id="cfg-dialog">

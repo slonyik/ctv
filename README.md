@@ -210,6 +210,21 @@ The log is kept in `data/logs/ctv.log`, rotated at 4 × 2 MB, and shown across r
 last restart appear above a "current run" marker. That includes the boot guard's messages when it rolls back an update.
 The process also logs to stdout, so `docker compose logs` and `journalctl -u ctv` still work.
 
+## Full backup and restore
+*Settings → Backup & restore → Download full backup* saves the whole database (`ctv-backup-<date>.db`): videos and their
+details, users and passwords, private videos, per-user watched state, playlists, saved views, play history, settings and
+TVs. It is a consistent snapshot taken while CTV runs. The video files, thumbnails and previews are **not** included:
+back up `data/media` (and `data/thumbs`, `data/previews`) separately if you need them. The file holds password hashes,
+API tokens and LG pairing keys, so keep it private.
+
+**Restore full backup…** checks the file first (a CTV database, not damaged, not from a newer CTV) and shows what is in
+it. After you type RESTORE, CTV restarts and puts the backup in place before it opens the database; the database it
+replaces is kept as `data/ctv-before-restore-<time>.db`. A backup from an older CTV is upgraded when it starts. Video
+files are not touched: videos added after the backup stay on disk but leave the library, and videos deleted since then
+are listed but can't play. You may need to sign in again with the passwords from the backup.
+
+API (admins): `GET /api/backup/download`, `POST /api/backup/restore[?dry_run=true]` (multipart: `file`, `confirm=RESTORE`).
+
 ## Backup and restore of the configuration
 *Settings → Backup & restore configuration* saves the settings, the TVs (with LG pairing keys unless you untick the box)
 and the library folder names to `ctv-config-<date>.json`. **Import configuration…** shows what would change before

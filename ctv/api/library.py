@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from .. import access, library, watch
 from ..auth import MEMBER, VIEWER
 from ..pipeline import safe_folder
+from ..sources import SourceError
 from ..targets import TargetError
 from . import playlists
 from .core import changeable_video
@@ -84,6 +85,22 @@ async def cut_video(request: Request, vid: int):
         raise HTTPException(409, f"It is playing on {tv}: stop it first")
     user = current_user(request)
     s.jobs.start_cut(vid, user["id"] if user else None)
+    return {"ok": True}
+
+
+@router.post("/videos/{vid}/download", dependencies=[MEMBER])
+async def download_video(request: Request, vid: int):
+    """Keep a video that was played without saving: download it into the library (same video, same id)."""
+    s = svc(request)
+    v = changeable_video(request, vid)
+    if not v["stream_only"]:
+        raise HTTPException(400, "Already in the library")
+    if v["private"] and (msg := access.check_room(s.db, v["owner_id"])):
+        raise HTTPException(400, msg)
+    try:
+        s.jobs.download_placeholder(vid)
+    except SourceError as e:
+        raise HTTPException(400, str(e))
     return {"ok": True}
 
 

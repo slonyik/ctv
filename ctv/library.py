@@ -57,7 +57,7 @@ class Filter:
     folder: str | None = None
     channel: str | None = None
     source: str | None = None
-    status: str | None = None          # done | failed | active | any
+    status: str | None = None          # done | failed | active | linked (played without saving) | any
     submitted_by: str | None = None
     min_dur: float | None = None       # seconds
     max_dur: float | None = None
@@ -71,6 +71,7 @@ class Filter:
     visibility: str | None = None      # private | shared
     owner: str | None = None           # me | none | <user id>  (none and ids: admins only)
     playlist: int | None = None
+    streams: str | None = None         # hide = leave out videos played without saving (not in a playlist's view)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Filter":
@@ -164,6 +165,8 @@ def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None
         where.append(f"v.external = {1 if f.external else 0}")
     if f.visibility in ("private", "shared"):
         where.append(f"v.private = {1 if f.visibility == 'private' else 0}")
+    if f.streams == "hide" and f.playlist is None:
+        where.append("v.stream_only = 0")
     return _per_viewer((" WHERE " + " AND ".join(where)) if where else "", user), args
 
 

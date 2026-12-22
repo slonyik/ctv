@@ -126,10 +126,26 @@ $("#send").addEventListener("submit", async (e) => {
     $("#send-url").value = "";
     if (action === "browser") { browserWhenDone(r.video_id); return; }
     toast(r.existing ? "Already in the library" + (action === "download" ? "" : " — sending to TV") :
-      { play: "Sent — will start on the TV in a few seconds", queue: "Added to queue", download: "Downloading" }[action], "ok");
+      { play: "Sent — will start on the TV in a few seconds", queue: "Added to queue", download: "Downloading",
+        stream: "Sent — will start on the TV in a few seconds (not saved)" }[action], "ok");
   } catch (err) { toast(err.message, "error"); }
 });
 const tvIdOrNull = (v) => (v ? Number(v) : null);
+
+// ---------- preferences (per account; per browser for guests) ----------
+const GUEST_PREFS = "ctv.prefs";
+const prefs = () => (state.me ? state.me.prefs || {} : JSON.parse(localStorage.getItem(GUEST_PREFS) || "{}"));
+const showStreams = () => prefs().show_stream_placeholders !== false;
+async function setPref(key, value) {
+  if (state.me) state.me.prefs = await api("/api/auth/prefs", { method: "PUT", body: { [key]: value } });
+  else localStorage.setItem(GUEST_PREFS, JSON.stringify({ ...prefs(), [key]: value }));
+}
+// videos played without saving: left out of the library when the viewer turned them off
+const streamsParam = () => (showStreams() ? {} : { streams: "hide" });
+$("#show-streams").addEventListener("change", async (e) => {
+  try { await setPref("show_stream_placeholders", e.target.checked); } catch (err) { toast(err.message, "error"); e.target.checked = showStreams(); return; }
+  loadLibrary();
+});
 
 // ---------- library ----------
 function filterObj() {
@@ -145,7 +161,7 @@ function filterObj() {
 let loadSeq = 0;
 async function loadLibrary() {
   const seq = ++loadSeq;
-  const p = new URLSearchParams({ sort: state.sort, order: state.order, ...filterObj() });
+  const p = new URLSearchParams({ sort: state.sort, order: state.order, ...filterObj(), ...streamsParam() });
   if (state.group) p.set("group", state.group);
   try {
     const res = await api("/api/videos?" + p);
@@ -168,23 +184,29 @@ function cardState(v) {
   const j = state.jobs.get(v.id);
   if (ACTIVE.includes(v.status) || (j && ACTIVE.includes(j.state))) {
     const st = j ? j.state : v.status, pct = j && j.progress != null ? j.progress : 0;
-    const label = { queued: "Queued…", resolving: "Getting video info…", downloading: `Downloading ${pct.toFixed(0)}%`, finalizing: "Creating preview…" }[st] || st;
+    const streaming = j ? j.action === "stream" : v.stream_only;
+    const label = { queued: "Queued…", resolving: "Getting video info…", downloading: `${streaming ? "Streaming" : "Downloading"} ${pct.toFixed(0)}%`, finalizing: "Creating preview…" }[st] || st;
     return `<div class="state"><div>${esc(label)}</div><div class="bar"><i style="width:${st === "downloading" ? pct : st === "finalizing" ? 100 : 3}%"></i></div></div>`;
   }
   if (v.status === "failed" || v.status === "cancelled")
     return `<div class="state failed"><div>⚠ ${esc(v.error || v.status)}</div>${v.can_change ? '<button data-act="retry">Retry</button>' : ""}</div>`;
+  if (v.status === "linked")
+    return `<div class="quick"><button data-act="play" title="Play on TV (not saved: it is streamed again)">▶</button><button data-act="queue" title="Add to TV queue">＋</button>${v.can_change ? '<button data-act="keep" title="Download it into the library">⤓</button>' : ""}</div>`;
   return `<div class="quick"><button data-act="play" title="Play on TV">▶</button><button data-act="queue" title="Add to TV queue">＋</button></div>`;
 }
+const keepVideo = (id) => api(`/api/videos/${id}/download`, { method: "POST" }).then(() => toast("Downloading into the library", "ok")).catch((err) => toast(err.message, "error"));
+// played without saving: a placeholder (no file)
+const streamBadge = (v) => (v.status === "linked" ? '<span class="badge stream" title="Played without saving: no file in the library. ▶ streams it again, ⤓ keeps it.">Not saved</span>' : "");
 
 function cardHtml(v, playingId) {
   const sel = state.selected.has(v.id) || state.allMatching;
   const res = fmt.res(v);
   const meta = [v.channel, fmt.size(v.filesize), fmt.ago(v.created_at)].filter((x) => x && x !== "–").join(" · ");
-  return `<div class="card${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}" data-id="${v.id}">
+  return `<div class="card${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}${v.status === "linked" ? " linked" : ""}" data-id="${v.id}">
     <div class="media"><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt="">
       <input type="checkbox" class="sel-box" ${sel ? "checked" : ""} title="Select">
       ${v.pinned ? '<span class="pin" title="Pinned">★</span>' : ""}
-      <div class="badges">${lockBadge(v)}${trimBadge(v)}${v.my_play_count ? `<span class="badge" title="${state.me ? "You watched it" : "Watched"}">✓</span>` : ""}${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
+      <div class="badges">${streamBadge(v)}${lockBadge(v)}${trimBadge(v)}${v.my_play_count ? `<span class="badge" title="${state.me ? "You watched it" : "Watched"}">✓</span>` : ""}${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
       ${v.my_resume_position > 30 && v.duration ? `<div class="resume" title="Stopped at ${fmt.dur(v.my_resume_position)}"><i style="width:${Math.min(100, v.my_resume_position / v.duration * 100).toFixed(1)}%"></i></div>` : ""}
       ${cardState(v)}
     </div>
@@ -204,7 +226,8 @@ const LIST_COLS = [
 ];
 function rowHtml(v, playingId) {
   const sel = state.selected.has(v.id) || state.allMatching;
-  const status = ACTIVE.includes(v.status) ? ` <span class="pill">${esc(v.status)}</span>` : v.status === "failed" ? ' <span class="pill" style="color:var(--err)">failed</span>' : "";
+  const status = ACTIVE.includes(v.status) ? ` <span class="pill">${esc(v.status)}</span>` : v.status === "failed" ? ' <span class="pill" style="color:var(--err)">failed</span>' :
+    v.status === "linked" ? ' <span class="pill" title="Played without saving: no file in the library">not saved</span>' : "";
   return `<tr class="item${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}" data-id="${v.id}">
     <td><input type="checkbox" class="sel-box" ${sel ? "checked" : ""}></td>
     <td><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt=""></td>
@@ -278,6 +301,7 @@ $("#library").addEventListener("click", async (e) => {
     e.stopPropagation();
     if (act.dataset.act === "play") playOnTv(id);
     if (act.dataset.act === "queue") bulk("queue", [id]);
+    if (act.dataset.act === "keep") keepVideo(id);
     if (["up", "down", "plremove"].includes(act.dataset.act)) { playlistItem(act.dataset.act, id); return; }
     if (act.dataset.act === "retry") api(`/api/videos/${id}/retry`, { method: "POST" }).then(() => toast("Retrying", "ok")).catch((err) => toast(err.message, "error"));
     return;
@@ -312,7 +336,7 @@ $("#bulk-clear").addEventListener("click", () => { state.selected.clear(); state
 $$("[data-bulk]").forEach((b) => b.addEventListener("click", () => bulk(b.dataset.bulk)));
 
 async function bulk(action, ids) {
-  const body = { action, sort: state.sort, order: state.order, filter: filterObj(), tv_id: state.tvId };
+  const body = { action, sort: state.sort, order: state.order, filter: { ...filterObj(), ...streamsParam() }, tv_id: state.tvId };
   if (ids) body.ids = ids; else if (!state.allMatching) body.ids = [...state.selected];
   const count = ids ? ids.length : state.allMatching ? state.total : state.selected.size;
   if (action === "delete" && !confirm(`Delete ${count} video${count === 1 ? "" : "s"}?\n\nDownloaded videos: the file is deleted.\nVideos from server folders: only removed from the library (the file stays; a rescan adds it back unless you remove the folder in Settings).`)) return;
@@ -849,11 +873,12 @@ async function openDrawer(id) {
     <div class="hero">${done ? `<video controls preload="${editTrim ? "metadata" : "none"}" poster="${thumbUrl(v)}" src="/media/${v.id}${fileVer(v)}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
     <h2>${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}</h2>
     <div class="acts">
-      ${v.status === "failed" || v.status === "cancelled" ?  (ch ? '<button data-d="retry" class="primary">Retry download</button>' : "") : `<button data-d="play" class="primary">▶ Play on TV${resumeAt ? ` (resume ${fmt.dur(resumeAt)})` : start && done ? ` (from ${fmt.dur(start)})` : ""}</button>`}
+      ${v.status === "failed" || v.status === "cancelled" ?  (ch ? `<button data-d="retry" class="primary">${v.stream_only ? "Retry" : "Retry download"}</button>` : "") : `<button data-d="play" class="primary">▶ Play on TV${v.status === "linked" ? " (not saved)" : resumeAt ? ` (resume ${fmt.dur(resumeAt)})` : start && done ? ` (from ${fmt.dur(start)})` : ""}</button>`}
+      ${ch && v.stream_only && v.status !== "failed" ? '<button data-d="keep" title="Download it into the library">⤓ Download to library</button>' : ""}
       ${resumeAt ? `<button data-d="start">⏮ From ${start ? fmt.dur(start) : "start"}</button>` : ""}
       <button data-d="queue">＋ Queue</button>
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
-      ${ch && ACTIVE.includes(v.status) ? '<button data-d="cancel">Cancel download</button>' : ""}
+      ${ch && ACTIVE.includes(v.status) ? `<button data-d="cancel">${v.stream_only ? "Stop streaming" : "Cancel download"}</button>` : ""}
       ${ch && !v.private ? '<button data-d="move">Move…</button>' : ""}
       ${ch ? `<button data-d="pin">${v.pinned ? "☆ Unpin" : "★ Pin"}</button><button data-d="rename">Rename</button>` : ""}
       ${ch && !v.external ? (v.private ? '<button data-d="share" title="Everyone can see it; it no longer uses your private space">Share with everyone</button>'
@@ -1003,6 +1028,7 @@ $("#drawer-body").addEventListener("click", async (e) => {
       case "play": await playOnTv(id); break;
       case "start": await playOnTv(id, true); break;
       case "queue": await bulk("queue", [id]); break;
+      case "keep": await keepVideo(id); openDrawer(id); return;
       case "browser": browserPlay([id]); return;
       case "cancel": await api(`/api/jobs/${id}/cancel`, { method: "POST" }); break;
       case "retry": await api(`/api/videos/${id}/retry`, { method: "POST" }); closeDrawer(); toast("Retrying", "ok"); return;
@@ -1014,7 +1040,7 @@ $("#drawer-body").addEventListener("click", async (e) => {
         await api(`/api/videos/${id}`, { method: "PATCH", body: { private: false } }); refreshMe(); break;
       case "uncut": if (!confirm("Put the original file back? The cut file is deleted; the start and end points from before the cut are restored.")) return;
         await api(`/api/videos/${id}/uncut`, { method: "POST" }); toast("Original restored", "ok", 2000); break;
-      case "delete": if (!confirm(v.external ? "Remove from the library? The file on the server is kept (a rescan adds it back)." : "Delete this video and its file?")) return; await api(`/api/videos/${id}`, { method: "DELETE" }); closeDrawer(); scheduleReload(); return;
+      case "delete": if (!confirm(v.external ? "Remove from the library? The file on the server is kept (a rescan adds it back)." : v.status === "linked" ? "Remove this video from the library? It was played without saving, so there is no file." : "Delete this video and its file?")) return; await api(`/api/videos/${id}`, { method: "DELETE" }); closeDrawer(); scheduleReload(); return;
     }
     if (["move", "pin", "rename", "cancel", "private", "share"].includes(b.dataset.d)) { openDrawer(id); scheduleReload(); }
   } catch (err) { toast(err.message, "error"); }
@@ -1338,7 +1364,7 @@ function initHelp() {
   $("#android-url").textContent = `${o}/api/submit/form`;
   $("#ios-url").textContent = `${o}/api/submit/form`;
   $("#curl-example").textContent = `curl -H 'Authorization: Bearer ${token}' -d url='https://youtu.be/VIDEO_ID' ${o}/api/submit/form\n` +
-    `curl -d token=${token} -d url='https://youtu.be/VIDEO_ID' -d action=download ${o}/api/submit/form\n# action = play | queue | download\n` +
+    `curl -d token=${token} -d url='https://youtu.be/VIDEO_ID' -d action=download ${o}/api/submit/form\n# action = play | stream (play without saving) | queue | download\n` +
     `curl -X POST '${o}/api/tv/on?token=${token}'     # or /api/tv/off`;
   for (const [id, path, label] of [["#tv-on-url", "/api/tv/on", "⏻ Turn TV on"], ["#tv-off-url", "/api/tv/off", "⏻ Turn TV off"]]) {
     const url = `${o}${path}?token=${encodeURIComponent(token)}`;
@@ -1505,6 +1531,7 @@ document.addEventListener("keydown", (e) => {
   if (st.needs_setup) { showAuth("setup"); return; }
   if (!st.user && !st.guest_access) { showAuth("login"); return; }
   state.me = st.user;
+  $("#show-streams").checked = showStreams();
   state.role = st.user ? (st.user.is_admin ? "admin" : "user") : "guest";
   document.body.dataset.role = state.role;
   $("#me-btn").textContent = st.user ? "👤 " + st.user.username : "Sign in";

@@ -8,6 +8,7 @@ Levels (every /api route uses exactly one, see tests/test_auth.py):
 from __future__ import annotations
 
 import hashlib
+import json
 import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -52,9 +53,35 @@ def _check_password(password: str) -> None:
 
 
 # -- users ----------------------------------------------------------------------------------------
+# Per-user preferences (users.prefs, JSON) and their defaults.
+DEFAULT_PREFS = {"show_stream_placeholders": True}   # list videos played without saving in the library
+
+
+def prefs(u: dict) -> dict:
+    try:
+        stored = json.loads(u.get("prefs") or "{}")
+    except ValueError:
+        stored = {}
+    return {k: stored.get(k, v) if isinstance(stored.get(k, v), type(v)) else v for k, v in DEFAULT_PREFS.items()}
+
+
+def set_prefs(db, user_id: int, values: dict) -> dict:
+    """Merge known preferences (wrong type → AuthError) into the user's; returns all of them."""
+    u = db.one("SELECT * FROM users WHERE id=?", [user_id])
+    cur = prefs(u)
+    for k, v in values.items():
+        if k not in DEFAULT_PREFS:
+            raise AuthError(f"Unknown preference: {k}")
+        if not isinstance(v, type(DEFAULT_PREFS[k])):
+            raise AuthError(f"Wrong value for {k}")
+        cur[k] = v
+    db.run("UPDATE users SET prefs=? WHERE id=?", [json.dumps(cur), user_id])
+    return cur
+
+
 def public_user(u: dict, with_token: bool = False) -> dict:
     out = {"id": u["id"], "username": u["username"], "is_admin": bool(u["is_admin"]),
-           "created_at": u["created_at"], "last_login": u["last_login"]}
+           "created_at": u["created_at"], "last_login": u["last_login"], "prefs": prefs(u)}
     if with_token:
         out["api_token"] = u["api_token"]
     return out

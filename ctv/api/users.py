@@ -96,6 +96,15 @@ async def change_password(request: Request, body: PasswordChange):
     return {"ok": True}
 
 
+@router.put("/auth/prefs", dependencies=[MEMBER])
+async def put_prefs(request: Request, values: dict):
+    """Your own preferences (see auth.DEFAULT_PREFS); only the keys sent change."""
+    try:
+        return auth.set_prefs(svc(request).db, request.state.user["id"], values)
+    except auth.AuthError as e:
+        raise HTTPException(400, str(e))
+
+
 @router.post("/auth/token", dependencies=[MEMBER])
 async def new_token(request: Request):
     """Replace your API token: shortcuts that use the old one stop working."""

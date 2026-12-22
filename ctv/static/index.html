@@ -16,6 +16,7 @@
     <input id="send-url" type="url" placeholder="Paste a video link (YouTube, …) and press Enter" required>
     <select id="send-action" title="What to do">
       <option value="play">▶ Play now</option>
+      <option value="stream">▶ Play without saving</option>
       <option value="queue">＋ Queue</option>
       <option value="download">⤓ Download only</option>
       <option value="browser">▶ Play in browser</option>
@@ -85,7 +86,7 @@
       <label>Status
         <select id="f-status">
           <option value="">Any</option><option value="done">Downloaded</option>
-          <option value="active">In progress</option><option value="failed">Failed</option>
+          <option value="active">In progress</option><option value="linked">Not saved (played without saving)</option><option value="failed">Failed</option>
         </select>
       </label>
       <label>Length
@@ -121,6 +122,8 @@
       <label>Pinned
         <select id="f-pinned"><option value="">Any</option><option value="true">★ Pinned</option><option value="false">Not pinned</option></select>
       </label>
+      <label class="check" title="Videos played without saving stay in the library as placeholders (no file): ▶ streams them again, ⤓ keeps them. Saved for your account (for guests: in this browser).">
+        <input id="show-streams" type="checkbox" checked> Show videos played without saving</label>
       <button id="filters-clear" class="link">Clear filters</button>
     </div>
 

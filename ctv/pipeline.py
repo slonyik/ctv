@@ -5,6 +5,11 @@
     yt-dlp (audio) ─┘ FIFO                     │
                                                └─► GET /stream/<id> follows the file → TV
     finalize: remux to media/<folder>/<title> [<id>].mp4, ffprobe, screenshot, animated preview.
+
+Play without saving (action "stream"): the same, but instead of finalizing, the row becomes a placeholder
+(status 'linked', stream_only=1: metadata, thumbnail and link, no file). The cache file is kept while the TV plays
+it (seekable once complete) and deleted when playback ends (release_stream). Playing the placeholder streams it
+again on the same row; downloading it turns it into a normal library video.
 """
 from __future__ import annotations
 
@@ -29,6 +34,7 @@ from .sources import Quality, Resolved, SourceError, source_for
 log = logging.getLogger(__name__)
 
 ACTIVE = ("queued", "resolving", "downloading", "finalizing")
+STREAM_CHECK_SECONDS = 60   # how often a finished stream checks whether a TV still plays it
 REMOVE_PREFIX = "__remove__"   # the kept original of a cut video, removed first when space runs low
 CUT_SAVED = ("duration", "width", "height", "vcodec", "acodec", "fps", "bitrate", "filesize", "play_start", "play_end")
 
@@ -37,7 +43,7 @@ CUT_SAVED = ("duration", "width", "height", "vcodec", "acodec", "fps", "bitrate"
 class Job:
     video_id: int
     url: str
-    action: str                      # play | download | queue
+    action: str                      # play | download | queue | stream (play without saving)
     tv_id: int | None
     title: str = ""
     state: str = "queued"
@@ -58,6 +64,8 @@ class Job:
     cache_obsolete: bool = False     # finalized; delete cache once no reader is left
     owner_id: int | None = None
     private: bool = False
+    notify_ready: bool = True        # call on_ready at the buffer threshold (False: the player waits itself)
+    released: bool = False           # stream: playback left it; stop downloading, keep the placeholder
 
     @property
     def failed(self) -> bool:
@@ -82,6 +90,7 @@ class JobManager:
         self._sem = asyncio.Semaphore(cfg.max_parallel_downloads)
         self.on_ready = None   # async callback(job) -> start playback; set by PlayerManager
         self.on_resolved = None  # async callback(job, Resolved) for playlists etc.
+        self.in_use = lambda vid: False  # is a TV playing this video right now? set by PlayerManager
         self.cutting: set[int] = set()   # videos being cut right now
         self._cut_tasks: set[asyncio.Task] = set()
 
@@ -97,14 +106,29 @@ class JobManager:
         existing = self.db.one(f"SELECT id, status FROM videos WHERE url=? AND {cond} AND status IN ('done','queued','resolving','downloading','finalizing') ORDER BY id DESC LIMIT 1", [url, *cargs])
         if existing:
             log.info("Link already in library as video %s: %s", existing["id"], url)
+            if action != "stream" and self.db.one("SELECT stream_only FROM videos WHERE id=?", [existing["id"]])["stream_only"]:
+                self.download_placeholder(existing["id"])   # being streamed right now: keep it after all
             return {"video_id": existing["id"], "existing": True}
-        if private and (msg := access.check_room(self.db, owner_id)):
-            raise SourceError(msg)
+        placeholder = self.db.one(f"SELECT id FROM videos WHERE url=? AND {cond} AND status='linked' ORDER BY id DESC LIMIT 1",
+                                  [url, *cargs])
+        if placeholder:
+            if action == "stream":   # the player streams it again (start_on) when it plays it
+                log.info("Link already in library as video %s (not saved): %s", placeholder["id"], url)
+                return {"video_id": placeholder["id"], "existing": True}
+            if private and (msg := access.check_room(self.db, owner_id)):
+                raise SourceError(msg)
+            log.info("Video %s: %s requested by %s (was played without saving): %s", placeholder["id"], action,
+                     submitted_by or "?", url)
+            self.start_on(placeholder["id"], action, tv_id)
+            return {"video_id": placeholder["id"], "existing": False}
+        if private and action != "stream" and (msg := access.check_room(self.db, owner_id)):
+            raise SourceError(msg)   # played without saving uses no private space
         settings = self.db.settings()
         vid = self.db.insert("videos", {
             "url": url, "title": url, "status": "queued", "submitted_by": submitted_by, "created_at": now(),
             "folder": access.private_dir(owner_id) if private else folder if folder is not None else settings["default_folder"],
             "owner_id": owner_id, "private": int(private), "media_key": secrets.token_urlsafe(12) if private else "",
+            "stream_only": int(action == "stream"),
         })
         job = Job(video_id=vid, url=url, action=action, tv_id=tv_id, owner_id=owner_id, private=private)
         self.jobs[vid] = job
@@ -112,6 +136,102 @@ class JobManager:
         job.task = asyncio.create_task(self._run(job, submitted_by, folder))
         self._emit(job)
         return {"video_id": vid, "existing": False}
+
+    def start_on(self, vid: int, action: str, tv_id: int | None = None, notify_ready: bool = True) -> Job:
+        """Run a job on an existing row (a placeholder that is streamed again or downloaded): same id, so playlists,
+        watched state and resume positions stay. Any running job of the row is returned as it is."""
+        job = self.jobs.get(vid)
+        if job and job.state in ACTIVE:
+            return job
+        row = self.db.video(vid)
+        if row is None:
+            raise SourceError("No such video")
+        prev = job.task if job and job.task and not job.task.done() else None
+        if job:   # an earlier stream of this row, finished: let its cache go
+            self._release_finished(job)
+        self.db.update("videos", vid, {"status": "queued", "error": "", "stream_only": int(action == "stream")})
+        job = Job(video_id=vid, url=row["url"], action=action, tv_id=tv_id, owner_id=row["owner_id"],
+                  private=bool(row["private"]), title=row["title"], notify_ready=notify_ready)
+        self.jobs[vid] = job
+        job.task = asyncio.create_task(self._run_after(prev, job, row["submitted_by"], row["folder"]))
+        self._emit(job)
+        self.bus.publish("video_updated", {"video_id": vid})
+        return job
+
+    async def _run_after(self, prev: asyncio.Task | None, job: Job, submitted_by: str, folder: str | None) -> None:
+        if prev:   # the row's previous job is still cleaning up (same cache file name): let it finish first
+            await asyncio.wait([prev])
+        await self._run(job, submitted_by, folder)
+
+    def download_placeholder(self, vid: int) -> None:
+        """Keep a video that was played without saving: finish the running stream into the library, or download it."""
+        row = self.db.video(vid)
+        if row is None or not row["stream_only"]:
+            return
+        job = self.jobs.get(vid)
+        if job and job.action == "stream" and job.state in ACTIVE and not job.released:
+            job.action = "download"          # _run finalizes it once the download is complete
+            self.db.update("videos", vid, {"stream_only": 0})
+            log.info("Video %s: will be kept in the library", vid)
+            self._emit(job)
+            self.bus.publish("video_updated", {"video_id": vid})
+            return
+        if job and job.action == "stream" and not job.released and job.finished.is_set() \
+                and job.cache_path and job.cache_path.exists():
+            # complete in the cache (maybe still playing): put that file in the library, no new download
+            job.action = "download"
+            task = asyncio.create_task(self._keep_cached(job, row))
+            self._cut_tasks.add(task)
+            task.add_done_callback(self._cut_tasks.discard)
+            return
+        log.info("Video %s: downloading (was played without saving)", vid)
+        self.start_on(vid, "download")
+
+    async def _keep_cached(self, job: Job, row: dict) -> None:
+        log.info("Video %s: keeping it in the library (from the temporary file)", job.video_id)
+        r = Resolved(source=row["source"], source_id=row["source_id"], url=row["url"], title=row["title"],
+                     duration=row["duration"])
+        try:
+            await self._finalize(job, r)
+        except Exception as e:
+            log.exception("job %s failed", job.video_id)
+            self._fail(job, f"{type(e).__name__}: {e}")
+            job.cache_obsolete = True
+            if job.readers <= 0:
+                self._drop_cache(job)
+        asyncio.get_running_loop().call_later(300, self._forget, job)
+
+    def release_stream(self, vid: int) -> None:
+        """Playback left a video that is played without saving: stop downloading it and delete its cache file."""
+        job = self.jobs.get(vid)
+        if not job or job.action != "stream" or job.released:
+            return
+        job.released = True
+        if job.state in ACTIVE:
+            log.info("Video %s: playback ended before the download finished: stopping it (not saved)", vid)
+            self.cancel(vid)
+        else:
+            self._release_finished(job)
+
+    def _release_finished(self, job: Job) -> None:
+        job.released = True
+        job.cache_obsolete = True
+        if job.readers <= 0:
+            self._drop_cache(job)
+            log.info("Video %s: temporary file deleted (played without saving)", job.video_id)
+
+    async def _watch_stream(self, job: Job) -> None:
+        """Safety net: a finished stream nobody plays any more (the TV never started it, or something else took
+        over the TV) is released after two checks a minute apart."""
+        idle = 0
+        while not job.released and job.action == "stream" and self.jobs.get(job.video_id) is job:
+            await asyncio.sleep(STREAM_CHECK_SECONDS)
+            idle = 0 if (self.in_use(job.video_id) or job.readers > 0) else idle + 1
+            if idle >= 2:
+                log.info("Video %s: not playing any more: releasing its temporary file", job.video_id)
+                self.release_stream(job.video_id)
+        if job.action == "stream":   # a kept one (_keep_cached) schedules its own
+            asyncio.get_running_loop().call_later(300, self._forget, job)
 
     @staticmethod
     def _reusable(owner_id: int | None, private: bool) -> tuple[str, list]:
@@ -153,16 +273,26 @@ class JobManager:
             if r.playlist is not None:
                 await self._expand_playlist(job, r, submitted_by, folder)
                 return
-            if job.action == "play":           # play-now jumps the download queue
+            if job.action in ("play", "stream"):   # play-now jumps the download queue
                 await self._download(job, r)
             else:
                 async with self._sem:
                     await self._download(job, r)
-            await self._finalize(job, r)
+            if job.action == "stream":
+                await self._end_stream(job)
+            else:
+                await self._finalize(job, r)
         except asyncio.CancelledError:
-            self._fail(job, "Cancelled", state="cancelled")
+            if job.action == "stream":   # playback ended early or cancelled: nothing to keep but the placeholder
+                job.released = True
+                await self._end_stream(job, partial=True)
+            else:
+                self._fail(job, "Cancelled", state="cancelled")
         except SourceError as e:
-            self._fail(job, str(e))
+            if job.action == "stream" and job.released:   # killed by release_stream before the cancel landed
+                await self._end_stream(job, partial=True)
+            else:
+                self._fail(job, str(e))
         except Exception as e:  # keep the server alive, surface the error in the UI
             log.exception("job %s failed", job.video_id)
             self._fail(job, f"{type(e).__name__}: {e}")
@@ -172,11 +302,14 @@ class JobManager:
             for p in job.procs:
                 if p.returncode is None:
                     p.kill()
-            if job.failed and job.cache_path:
+            if (job.failed or job.released) and job.cache_path:
                 job.cache_obsolete = True
                 if job.readers <= 0:
                     self._drop_cache(job)
-            asyncio.get_running_loop().call_later(300, self._forget, job)
+            if job.action == "stream" and not job.released and job.state == "done":
+                asyncio.create_task(self._watch_stream(job))   # _forget keeps it while the cache file is needed
+            else:
+                asyncio.get_running_loop().call_later(300, self._forget, job)
 
     async def _resolve(self, job: Job) -> Resolved | None:
         self._set_state(job, "resolving")
@@ -196,25 +329,36 @@ class JobManager:
         # source_id update below, so two simultaneous requests cannot both pass it.
         cond, cargs = self._reusable(job.owner_id, job.private)
         dup = self.db.one(
-            f"SELECT id, status, title FROM videos WHERE source=? AND source_id=? AND id<>? AND {cond} "
-            f"AND status IN ('done', {', '.join('?' * len(ACTIVE))}) ORDER BY status='done' DESC, id LIMIT 1",
+            f"SELECT id, status, title, stream_only FROM videos WHERE source=? AND source_id=? AND id<>? AND {cond} "
+            f"AND status IN ('done', 'linked', {', '.join('?' * len(ACTIVE))}) "
+            "ORDER BY status='done' DESC, status='linked', id LIMIT 1",
             [r.source, r.source_id, job.video_id, *cargs, *ACTIVE])
         if dup:
             self.db.run("DELETE FROM videos WHERE id=?", [job.video_id])
             self.bus.publish("video_removed", {"video_id": job.video_id})
             self.jobs.pop(job.video_id, None)
             job.state = "done"
-            if dup["status"] != "done":
+            if dup["status"] == "linked" and job.action != "stream":
+                # played without saving earlier: download it on that row (keeps its watched state)
+                log.info("Video %s is the same as video %s (not saved): downloading that one", job.video_id, dup["id"])
+                self.start_on(dup["id"], job.action, job.tv_id)
+                return None
+            if job.action != "stream" and dup["stream_only"]:
+                self.download_placeholder(dup["id"])   # being streamed right now: keep it after all
+            if dup["status"] not in ("done", "linked"):
                 log.info("Video %s is the same as video %s, which is still downloading: attaching", job.video_id, dup["id"])
                 self.bus.publish("toast", {"level": "info", "message":
                                  f"Already downloading: {dup['title']}" +
-                                 (" (will play when ready)" if job.action == "play" else "")}, only_for=job.owner_id)
-            if job.action in ("play", "queue") and self.on_ready:
+                                 (" (will play when ready)" if job.action in ("play", "stream") else "")},
+                                 only_for=job.owner_id)
+            if job.action in ("play", "queue", "stream") and self.on_ready:
                 # playback waits for the running download's buffer if it isn't finished yet
+                # (a placeholder is streamed again by the player)
                 handle = Job(video_id=dup["id"], url=job.url, action=job.action, tv_id=job.tv_id)
                 asyncio.create_task(self.on_ready(handle, existing=True))
             return None
-        if job.private and r.est_size and (msg := access.check_room(self.db, job.owner_id, r.est_size)):
+        if job.private and job.action != "stream" and r.est_size and \
+                (msg := access.check_room(self.db, job.owner_id, r.est_size)):
             raise SourceError(msg)
         self.db.update("videos", job.video_id, {
             "source": r.source, "source_id": r.source_id, "url": r.url, "title": r.title or job.url,
@@ -230,13 +374,50 @@ class JobManager:
         self.db.run("DELETE FROM videos WHERE id=?", [job.video_id])
         self.bus.publish("video_removed", {"video_id": job.video_id})
         job.state = "done"
+        first: int | None = None
+        later: list[int] = []   # played without saving: placeholders queued on the TV after the first one
         for i, entry in enumerate(r.playlist or []):
             action = job.action if i == 0 else ("queue" if job.action in ("play", "queue") else job.action)
             try:
-                self.submit(entry, action, job.tv_id, submitted_by, folder, job.owner_id, job.private)
+                if action == "stream" and i > 0:   # no download yet: streamed when its turn comes
+                    later.append(self._placeholder_for(entry, job, submitted_by, folder))
+                    continue
+                res = self.submit(entry, action, job.tv_id, submitted_by, folder, job.owner_id, job.private)
+                if i == 0:
+                    first = res["video_id"]
+                    if res["existing"] and action == "stream" and self.on_ready:
+                        await self.on_ready(Job(video_id=first, url=entry, action="stream", tv_id=job.tv_id,
+                                                owner_id=job.owner_id), existing=True)
             except SourceError as e:   # e.g. private space full: skip the rest
                 self._toast(job, f"Playlist stopped after {i} video(s): {e}", "error")
                 break
+        if later and self.on_ready:
+            # queue them only once the first one plays, or the idle TV would start the queue first
+            fj = self.jobs.get(first) if first is not None else None
+            if fj and fj.state in ACTIVE:
+                await fj.ready.wait()
+                await asyncio.sleep(5)
+            for vid in later:
+                await self.on_ready(Job(video_id=vid, url="", action="queue", tv_id=job.tv_id, owner_id=job.owner_id),
+                                    existing=True)
+
+    def _placeholder_for(self, url: str, job: Job, submitted_by: str, folder: str | None) -> int:
+        """A playlist entry played without saving: its existing row, or a new placeholder (title = the link until
+        it is streamed)."""
+        cond, cargs = self._reusable(job.owner_id, job.private)
+        row = self.db.one(f"SELECT id FROM videos WHERE url=? AND {cond} AND status IN ('done','linked',"
+                          f"{', '.join('?' * len(ACTIVE))}) ORDER BY id DESC LIMIT 1", [url, *cargs, *ACTIVE])
+        if row:
+            return row["id"]
+        vid = self.db.insert("videos", {
+            "url": url, "title": url, "status": "linked", "stream_only": 1, "submitted_by": submitted_by,
+            "created_at": now(), "owner_id": job.owner_id, "private": int(job.private),
+            "folder": access.private_dir(job.owner_id) if job.private else folder if folder is not None
+            else self.db.settings()["default_folder"],
+            "media_key": secrets.token_urlsafe(12) if job.private else "",
+        })
+        self.bus.publish("video_updated", {"video_id": vid})
+        return vid
 
     async def _download(self, job: Job, r: Resolved) -> None:
         self._set_state(job, "downloading")
@@ -311,7 +492,7 @@ class JobManager:
                     wrote = job.out_time > 0
                     if not job.ready.is_set() and wrote and (job.out_time >= buffer_s or val == "end"):
                         job.ready.set()
-                        if job.action in ("play", "queue") and self.on_ready:
+                        if job.action in ("play", "queue", "stream") and job.notify_ready and self.on_ready:
                             asyncio.create_task(self.on_ready(job))
                     if loop.time() - last_emit > 1 or val == "end":
                         last_emit = loop.time()
@@ -366,6 +547,31 @@ class JobManager:
         job.procs.clear()
         return paths
 
+    async def _end_stream(self, job: Job, partial: bool = False) -> None:
+        """Played without saving: the row becomes a placeholder (status 'linked'). The cache file stays for the TV
+        (complete: seekable) until release_stream; a partial one (playback ended early) is deleted by _run."""
+        row = self.db.video(job.video_id)
+        if row is None or self.jobs.get(job.video_id) is not job:   # deleted while streaming, or replaced
+            job.cache_obsolete = True
+            job.state = "done"
+            return
+        fields: dict = {"status": "linked", "error": "", "path": "", "filesize": None}
+        src = job.cache_path if job.cache_path and job.cache_path.exists() else None
+        if src and not partial:
+            info = await media.probe(src)
+            fields.update({k: v for k, v in info.items() if v not in (None, "") and k != "filesize"})
+        if src and not row["thumb"]:
+            thumb = self.cfg.thumbs_dir / f"{_art_name(row)}.jpg"
+            dur = (None if partial else fields.get("duration")) or job.out_time or row["duration"]
+            if await media.screenshot(src, thumb, dur):
+                fields["thumb"] = thumb.name
+        self.db.update("videos", job.video_id, fields)
+        job.state = "done"
+        job.done.set()
+        log.info("Video %s: played without saving%s", job.video_id, " (stopped before the end)" if partial else "")
+        self._emit(job)
+        self.bus.publish("video_updated", {"video_id": job.video_id})
+
     async def _finalize(self, job: Job, r: Resolved) -> None:
         self._set_state(job, "finalizing")
         settings = self.db.settings()
@@ -395,7 +601,7 @@ class JobManager:
             **{k: v for k, v in info.items() if v not in (None, "")},
             "path": str(dest.relative_to(self.cfg.media_dir)), "folder": folder,
             "thumb": thumb.name if ok_t else "", "preview": prev.name if ok_p else "",
-            "status": "done", "error": "",
+            "status": "done", "error": "", "stream_only": 0,
         })
         info_json = self.cfg.cache_dir / f"{r.source}-{r.source_id}.info.json"
         job.cache_obsolete = True
@@ -710,6 +916,9 @@ class JobManager:
 
     def recover_interrupted(self) -> None:
         """On startup: anything left mid-pipeline by a crash/restart is marked failed (retry from UI)."""
+        # played without saving: there is nothing to keep, the placeholder stays
+        self.db.run("UPDATE videos SET status='linked', error='', path='', filesize=NULL "
+                    "WHERE external=0 AND stream_only=1 AND status IN (?,?,?,?)", ACTIVE)
         self.db.run("UPDATE videos SET status='failed', error='Interrupted by server restart' "
                     "WHERE external=0 AND status IN (?,?,?,?)", ACTIVE)
         # scanned files: the scanner picks 'queued' ones up again

@@ -58,6 +58,13 @@ finalize: remux → media/<folder>/<title> [<id>].mp4 · ffprobe · screenshot �
   that TV's *Start playing* option to "after download".
 * If a site serves an MP4 that can't be streamed through a pipe, the server downloads it to disk first and then plays it.
 * A link that's already in the library replays the local copy instantly. Links to playlists queue every video in the playlist.
+* **Play without saving** (`action=stream`) plays the same way but keeps no file. While the TV plays it, the video is in
+  `cache/`: seekable once the download is complete, deleted when playback ends (stopped, finished, or another video
+  started; also when no TV has played it for about two minutes, or on restart). Stopped early, the download stops too.
+  The library keeps a **placeholder** (title, channel, thumbnail, link, watched state; status *not saved*) that uses no
+  space. ▶ on it streams the video again, and ⤓ downloads it into the library (same video, same playlists and watched state).
+  Sending the same link again with *play*, *queue* or *download* also turns the placeholder into a library video. Each user
+  can hide placeholders with *Filters → Show videos played without saving* (saved for the account; for guests, in the browser).
 
 ## Users and sign-in
 The first visit asks you to create the **admin** account. The admin adds the other users in *Settings → Users*.
@@ -99,7 +106,7 @@ The first visit asks you to create the **admin** account. The admin adds the oth
 | iPhone | Shortcuts → *Get contents of URL*, POST form `url=` (Share Sheet input) and `token=` |
 | Shell | `curl -H 'Authorization: Bearer TOKEN' -d url='https://youtu.be/…' -d action=play http://server:8000/api/submit/form` |
 
-`action` is `play` (default), `queue` or `download`.
+`action` is `play` (default), `stream` (play without saving), `queue` or `download`.
 To turn the TV on or off with one tap from a phone, use `http://server:8000/api/tv/on?token=TOKEN` and `/api/tv/off?token=TOKEN` (GET or POST; default TV, or `&tv_id=`). The *Send from phone* tab shows them with your token filled in. The full API is at `http://server:8000/docs`.
 
 ## Library

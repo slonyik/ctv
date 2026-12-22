@@ -39,7 +39,7 @@ class Session:
     tv_id: int
     queue: list[int] = field(default_factory=list)
     current: int | None = None
-    current_kind: str = ""          # stream | file
+    current_kind: str = ""          # stream (still downloading, not seekable) | file (seekable)
     current_url: str = ""           # what we told the TV to play; status for other URIs is ignored
     play_id: int | None = None
     user_id: int | None = None      # who started playback (watched state is per user); None = guest
@@ -65,6 +65,7 @@ class PlayerManager:
         self._targets: dict[int, Target] = {}
         self.sessions: dict[int, Session] = {}
         jobs.on_ready = self._on_job_ready
+        jobs.in_use = self._in_use
         db.run("UPDATE plays SET ended_at=COALESCE(ended_at, started_at) WHERE ended_at IS NULL")  # after restart
 
     # -- targets ------------------------------------------------------------
@@ -136,6 +137,9 @@ class PlayerManager:
         if not video:
             raise ValueError(f"Video {vid} not found")
         job = self.jobs.jobs.get(vid)
+        if video["status"] == "linked" and not self._live_stream(job):
+            # played without saving earlier: stream it again (on the same row)
+            job = self.jobs.start_on(vid, "stream", tv_id, notify_ready=False)
         if video["status"] != "done" and job and not job.failed:
             if tv["stream_mode"] == "wait":
                 await job.done.wait()
@@ -153,9 +157,11 @@ class PlayerManager:
                               seekable=True, duration=video["duration"])
             kind = "file"
         elif job and job.cache_path and not job.failed:
+            # complete (played without saving): /stream serves the cache file with seeking
+            complete = job.finished.is_set() and job.cache_path.exists()
             req = PlayRequest(url=f"{base}/stream{key}/{vid}.{job.container}", title=video["title"],
-                              mime=MIME[job.container], seekable=False, duration=video["duration"])
-            kind = "stream"
+                              mime=MIME[job.container], seekable=complete, duration=video["duration"])
+            kind = "file" if complete else "stream"
         else:
             raise ValueError(f"'{video['title']}' is not playable (status: {video['status']})")
 
@@ -180,6 +186,7 @@ class PlayerManager:
         self._close_play(s)
         if s.end_timer:
             s.end_timer.cancel()
+        previous = s.current
         s.manual_stop, s.seen_playing = False, False
         s.current, s.current_url = None, ""   # don't attribute polls during the switch to any video
         log.info("TV %s (%s): playing video %s \"%s\" (%s) %s", tv_id, tv["name"], vid, video["title"], kind, req.url)
@@ -190,6 +197,8 @@ class PlayerManager:
                 await self._unmute(s)
             raise
         s.current, s.current_kind, s.current_url, s.idle_since = vid, kind, req.url, None
+        if previous is not None and previous != vid:
+            self._left(previous)
         s.play_id = self.db.insert("plays", {"video_id": vid, "tv_id": tv_id, "started_at": now(), "user_id": s.user_id})
         self.db.run("UPDATE videos SET play_count=play_count+1, last_played_at=? WHERE id=?", [now(), vid])
         if s.user_id is not None:
@@ -318,8 +327,9 @@ class PlayerManager:
         elif action == "seek" and value is not None:
             if s.current_kind == "stream" and s.current:
                 video = self.db.video(s.current)
-                if video and video["status"] == "done":
-                    # download finished meanwhile: switch to the seekable library file at the requested spot
+                job = self.jobs.jobs.get(s.current)
+                if video and (video["status"] == "done" or (self._live_stream(job) and job.finished.is_set())):
+                    # download finished meanwhile: switch to the seekable file at the requested spot
                     self._save_position(s, value)
                     await self.play_video(tv_id, s.current, resume=True)
                     return s.to_dict()
@@ -338,6 +348,7 @@ class PlayerManager:
                     await t.stop()
                 except TargetError:
                     pass
+                self._left(s.current, but=s)
             await t.power_off()
         else:
             raise ValueError(f"Unknown action {action}")
@@ -389,6 +400,7 @@ class PlayerManager:
                      and prev in (PLAYING, PAUSED, TRANSITIONING) and not s.manual_stop)
             if state == STOPPED and s.manual_stop and s.play_id:
                 self._close_play(s)          # stopped from our UI: keep resume position, close history row
+                self._left(s.current, but=s)
             if ended:
                 ended_vid = s.current
                 reached_end = self._finish_current(s)
@@ -454,9 +466,26 @@ class PlayerManager:
             if s.user_id is not None:
                 watch.save_position(self.db, s.user_id, s.current, 0)
         self._close_play(s)
-        s.current = None
+        vid, s.current = s.current, None
         s.seen_playing = False
+        self._left(vid)
         return reached_end
+
+    def _live_stream(self, job: Job | None) -> bool:
+        """A stream job (played without saving) whose cache file the TV can still play."""
+        return bool(job and job.action == "stream" and not job.released and not job.failed and job.cache_path
+                    and (job.state in ("queued", "resolving", "downloading") or job.cache_path.exists()))
+
+    def _in_use(self, vid: int) -> bool:
+        return any(s.current == vid and s.status.get("state") in (PLAYING, PAUSED, TRANSITIONING)
+                   for s in self.sessions.values())
+
+    def _left(self, vid: int | None, but: Session | None = None) -> None:
+        """Playback left `vid` (ended, stopped, replaced): a video played without saving loses its temporary file,
+        unless another TV still plays it."""
+        if vid is None or any(o.current == vid for o in self.sessions.values() if o is not but):
+            return
+        self.jobs.release_stream(vid)
 
     def _close_play(self, s: Session) -> None:
         if s.play_id:

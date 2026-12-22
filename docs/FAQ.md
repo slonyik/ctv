@@ -6,6 +6,7 @@ The **Send from phone** tab in the web UI shows the same instructions with your 
 - [Sign in, add users, guest mode, forgotten password](#sign-in-add-users-guest-mode-forgotten-password)
 - [Keep a video private, or share it](#keep-a-video-private-or-share-it)
 - [Play, queue or just download a video from my phone](#play-queue-or-just-download-a-video-from-my-phone)
+- [Watch a video without keeping it](#watch-a-video-without-keeping-it)
 - [Set up the Share button on Android / iPhone](#set-up-the-share-button-on-android--iphone)
 - [Turn the TV on or off from my phone](#turn-the-tv-on-or-off-from-my-phone)
 - [Does CTV download a video twice?](#does-ctv-download-a-video-twice)
@@ -54,6 +55,7 @@ Every link is sent with one of three **actions**:
 | Action | What happens | Web UI dropdown | `action=` |
 |---|---|---|---|
 | Play now | Starts on the TV after a few seconds of buffering (replaces what is playing) | ▶ Play now | `play` |
+| Play without saving | Like Play now, but no file is kept: the library gets a placeholder to play again or download later | ▶ Play without saving | `stream` |
 | Queue | Plays after the current video (immediately if the TV is idle) | ＋ Queue | `queue` |
 | Download only | Saved to the library and nothing is sent to the TV; play it later from the library | ⤓ Download only | `download` |
 | Play in browser | Downloads it, then plays it in the web page once the download is finished (the TV is not used) | ▶ Play in browser | web UI only |
@@ -74,6 +76,19 @@ dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser m
   and turns a paired LG TV off.
 - **Playlists:** a playlist link with *play* plays the first video and queues the rest. With *queue* or *download*
   it queues or downloads every video.
+
+## Watch a video without keeping it
+
+Pick **▶ Play without saving** in the dropdown (or send `action=stream`). It starts on the TV just like *Play now*, but the
+file is only temporary: it is deleted when you stop the video, it ends, or the TV plays something else. Seeking works once
+the whole video has arrived. It uses no library or private space.
+
+The video stays in the library as a dimmed card marked **Not saved**, with its thumbnail and link:
+- **▶** streams it again (fetched from the site again).
+- **⤓** (or *⤓ Download to library* in its details) keeps it for good: it becomes a normal library video. If it is
+  still on the TV, the temporary file is used and nothing is downloaded again.
+- Don't want to see them? Open **Filters** and untick **Show videos played without saving**. The choice is saved for your
+  account (guests: in this browser). *Status → Not saved* lists only these.
 
 ## Set up the Share button on Android / iPhone
 

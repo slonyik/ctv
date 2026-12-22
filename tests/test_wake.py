@@ -119,14 +119,15 @@ def control(target, current):
     s.current = current
     target.stop = lambda: calls.append("stop") or asyncio.sleep(0)
     target.power_off = lambda: calls.append("off") or asyncio.sleep(0)
-    pm = SimpleNamespace(target=lambda i: target, session=lambda i: s, _ensure_monitor=lambda s: None, _publish=lambda s: None)
+    pm = SimpleNamespace(target=lambda i: target, session=lambda i: s, _ensure_monitor=lambda s: None, _publish=lambda s: None,
+                         _left=lambda vid, but=None: calls.append(f"left {vid}"))
     asyncio.run(PlayerManager.control(pm, 1, "power_off"))
     return calls, s
 
 
 def test_power_off_stops_playback_first_and_keeps_the_queue():
     calls, s = control(FakeTv(on=True), current=7)
-    assert calls == ["stop", "off"] and s.manual_stop
+    assert calls == ["stop", "left 7", "off"] and s.manual_stop
 
 
 def test_power_off_when_idle_just_turns_off():

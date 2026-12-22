@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 class SubmitBody(BaseModel):
     url: str
-    action: str = "play"         # play | download | queue
+    action: str = "play"         # play | download | queue | stream (play without saving)
     tv_id: int | None = None
     folder: str | None = None
     private: bool = False        # keep it in the sender's private space
@@ -32,8 +32,8 @@ class SubmitBody(BaseModel):
 def _submit(request: Request, body: SubmitBody, owner_id: int | None = None) -> dict:
     """owner_id: who the video belongs to (default: the caller). Retry passes the original owner."""
     s, user = svc(request), current_user(request)
-    if body.action not in ("play", "download", "queue"):
-        raise HTTPException(400, "action must be play, download or queue")
+    if body.action not in ("play", "download", "queue", "stream"):
+        raise HTTPException(400, "action must be play, download, queue or stream")
     try:
         res = s.jobs.submit(body.url, body.action, body.tv_id, submitter(request), body.folder,
                             owner_id=owner_id if owner_id is not None else (user["id"] if user else None),
@@ -41,13 +41,13 @@ def _submit(request: Request, body: SubmitBody, owner_id: int | None = None) -> 
     except SourceError as e:
         raise HTTPException(400, str(e))
     uid = user["id"] if user else None
-    if res["existing"] and body.action in ("play", "queue"):
+    if res["existing"] and body.action in ("play", "queue", "stream"):
         # Already in the library (or downloading): play/queue it straight away.
         try:
             tv_id = s.player.tv(body.tv_id)["id"]
         except Exception as e:
             raise HTTPException(409, str(e))
-        if body.action == "play":
+        if body.action in ("play", "stream"):
             asyncio.create_task(s.player.play_video(tv_id, res["video_id"], raise_errors=False, user_id=uid))
         else:
             asyncio.create_task(s.player.enqueue(tv_id, [res["video_id"]], user_id=uid))
@@ -72,8 +72,10 @@ async def submit_get(request: Request, url: str = Query(...), action: str = "pla
     """Bookmarklet-friendly: opens a tiny confirmation page."""
     try:
         res = _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id, private=private))
-        msg = "Already in library — sent to TV" if res["existing"] else {
-            "play": "Sent to TV ▶", "download": "Downloading ⤓", "queue": "Added to queue"}[action]
+        msg = {"play": "Already in library — sent to TV ▶", "download": "Already in library",
+               "queue": "Already in library — added to queue", "stream": "Already in library — sent to TV ▶"}[action] \
+            if res["existing"] else {"play": "Sent to TV ▶", "download": "Downloading ⤓", "queue": "Added to queue",
+                                     "stream": "Playing without saving ▶"}[action]
     except HTTPException as e:
         msg = f"Error: {e.detail}"
     from html import escape
@@ -115,6 +117,10 @@ async def retry(request: Request, vid: int):
         raise HTTPException(400, "Only failed videos can be retried")
     if v.get("external"):
         asyncio.create_task(s.scanner.reprocess(vid))
+        return {"video_id": vid, "existing": True}
+    if v.get("stream_only"):   # played without saving: back to a placeholder, ▶ streams it again
+        s.db.update("videos", vid, {"status": "linked", "error": ""})
+        s.bus.publish("video_updated", {"video_id": vid})
         return {"video_id": vid, "existing": True}
     s.jobs.delete_video(vid)
     return _submit(request, SubmitBody(url=v["url"], action="download", folder=v["folder"], private=v["private"]),

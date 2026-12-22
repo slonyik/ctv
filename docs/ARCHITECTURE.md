@@ -181,6 +181,14 @@ sequenceDiagram
   played; a download-only video is never sent to a TV.
 - **Already in the library:** the existing file is played straight from `/media/<id>.<ext>`, which is seekable.
 - **Seeking while streaming** is not possible. Once the download finishes, a seek switches the TV to the finished file at that position.
+- **Play without saving** (`action=stream`, `videos.stream_only=1`) runs the same pipeline without the finalize step.
+  When the download is complete, the row gets status `linked` (a placeholder: metadata and a thumbnail from the cache
+  file, no `path`, `filesize` NULL), so quota, retention and size totals leave it out. The cache file is served by
+  `/stream` (seekable once complete) until the player leaves the video (`PlayerManager._left` → `JobManager.release_stream`).
+  A safety check deletes it when no TV has played it for two checks a minute apart. Playback that stops early cancels
+  the download, and the row still becomes `linked`. Playing a `linked` row runs a new stream job on the same row
+  (`JobManager.start_on`). Downloading it (`/api/videos/<id>/download`) finalizes the cache file if it is complete,
+  or downloads it again. A restart turns stream rows that were in progress into `linked`.
 - **Play in browser** uses only `/media/<id>`: the browser's `<video>` plays finished files in order, and the TV is not involved.
 
 ### Live UI updates

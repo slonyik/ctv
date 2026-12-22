@@ -32,7 +32,7 @@ SCHEMA = [
         path TEXT NOT NULL DEFAULT '',             -- relative to media dir
         folder TEXT NOT NULL DEFAULT '',
         thumb TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'queued',     -- queued|resolving|downloading|finalizing|done|failed|cancelled
+        status TEXT NOT NULL DEFAULT 'queued',     -- queued|resolving|downloading|finalizing|done|failed|cancelled|linked (played without saving: no file)
         error TEXT NOT NULL DEFAULT '',
         submitted_by TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
@@ -167,6 +167,11 @@ SCHEMA = [
         saved TEXT NOT NULL DEFAULT '{}', -- the original's metadata and start/end points (JSON)
         created_at TEXT NOT NULL
     );
+    """,
+    # v8: played without saving (status 'linked' = placeholder with no file), per-user preferences
+    """
+    ALTER TABLE videos ADD COLUMN stream_only INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}';
     """,
 ]
 

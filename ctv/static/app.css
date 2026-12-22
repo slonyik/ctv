@@ -311,3 +311,7 @@ body[data-role=guest] .member-only, body:not([data-role=admin]) .admin-only { di
 .trim-h:focus-visible { outline: 2px solid var(--warn); outline-offset: 1px; }
 .trim-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; margin-top: 6px; }
 .trim-row input { width: 5.5em; }
+/* played without saving: a placeholder with no file */
+.badge.stream { background: rgba(120,140,170,.9); color: #fff; }
+.card.linked .media img { opacity: .55; filter: saturate(.6); }
+.card.linked { border-style: dashed; }

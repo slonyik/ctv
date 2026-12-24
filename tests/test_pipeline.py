@@ -133,3 +133,21 @@ def test_same_video_requested_while_downloading_is_not_downloaded_twice(client, 
     assert [(v["id"], v["status"]) for v in rows] == [(first["video_id"], "done")]
     assert c.get(f"/api/videos/{second['video_id']}").status_code == 404
     assert c.get("/api/jobs").json() == []
+
+
+def test_failed_input_does_not_leave_the_download_hanging(client, clip, monkeypatch):
+    """One input fails before ffmpeg opens the next: that writer used to wait forever to open its FIFO
+    ('Downloading 0%' for good)."""
+    monkeypatch.setattr(pipeline_mod, "INPUT_GRACE_SECONDS", 0.5)
+
+    class TwoInputs(FakeSource):
+        def resolve(self, url, quality, work_dir):
+            r = super().resolve(url, quality, work_dir)
+            r.inputs = [Input(cmd=["sh", "-c", "echo 'HTTP Error 403: Forbidden' >&2; exit 1"]),
+                        Input(cmd=["cat", str(self.clip)])]
+            return r
+
+    monkeypatch.setattr(pipeline_mod, "source_for", lambda url: TwoInputs(clip))
+    vid = client.post("/api/submit", json={"url": "https://example.com/v/403", "action": "download"}).json()["video_id"]
+    v = wait_done(client, vid, timeout=20)
+    assert v["status"] == "failed" and "403" in v["error"]

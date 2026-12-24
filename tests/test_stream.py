@@ -193,3 +193,71 @@ def test_tv_plays_the_stream_stop_deletes_it_and_play_streams_again(client, monk
     assert fake.played[1].endswith(f"/stream/{vid}.ts") and svc.jobs.jobs[vid] is not job
     assert wait_status(c, vid, ("linked",))["stream_only"] == 1
     assert media_files(c) == []
+
+
+def _stuck_tv(c):
+    """A TV like the LG on 2026-12-22: takes a growing stream's address but can't start it (Play fails after a
+    while, it stays loading); complete (seekable) files play."""
+    from test_trim import FakeTv
+    from ctv.targets import TargetError
+
+    class StuckOnGrowing(FakeTv):
+        uri = ""
+
+        async def play(self, req):
+            self.uri = req.url
+            if not req.seekable:
+                self.played.append(req.url)
+                self.state = "TRANSITIONING"
+                raise TargetError("Error during async_call(), action: Play, upnp error: 501 (Action Failed)")
+            await super().play(req)
+
+        async def status(self):
+            return {**await super().status(), "uri": self.uri}
+
+    svc = c.app.state.svc
+    tv_id = svc.db.insert("tvs", {"name": "Test TV"})
+    fake = StuckOnGrowing()
+    svc.player._targets[tv_id] = fake
+    return svc, tv_id, fake
+
+
+def until(cond, timeout=30):
+    end = time.time() + timeout
+    while not cond():
+        assert time.time() < end, "timeout"
+        time.sleep(0.1)
+
+
+def test_tv_that_cant_start_a_growing_stream_plays_it_when_the_download_is_complete(client, monkeypatch):
+    from ctv import player as player_mod
+    monkeypatch.setattr(player_mod, "POLL_SECONDS", 0.1)
+    c = client
+    svc, tv_id, fake = _stuck_tv(c)
+    vid = c.post("/api/submit", json={"url": "https://example.com/v/h", "action": "stream", "tv_id": tv_id}).json()["video_id"]
+    until(lambda: len(fake.played) >= 2)
+    assert fake.played[0] == fake.played[1] and fake.played[1].endswith(f"/stream/{vid}.ts")
+    assert fake.stops >= 1                                  # the stuck load was stopped, not retried for 60 s
+    s = svc.player.session(tv_id)
+    assert s.current == vid and s.waiting is None and s.current_kind == "file"   # the complete file: seekable
+    assert wait_status(c, vid, ("linked",))["stream_only"] == 1
+
+
+def test_stop_while_waiting_for_the_download_cancels_it(client, monkeypatch):
+    from ctv import player as player_mod
+    monkeypatch.setattr(player_mod, "POLL_SECONDS", 0.1)
+    c = client
+    svc, tv_id, fake = _stuck_tv(c)
+    vid = c.post("/api/submit", json={"url": "https://example.com/slow/i", "action": "stream", "tv_id": tv_id}).json()["video_id"]
+    s = svc.player.session(tv_id)
+    until(lambda: s.waiting == vid)
+    assert c.get(f"/api/player/{tv_id}").json()["waiting"] == vid
+    # the queue doesn't start something else over the waiting video
+    other = svc.db.insert("videos", {"url": "u", "title": "Other", "status": "linked", "stream_only": 1,
+                                     "created_at": "2026-01-01T00:00:00+00:00"})
+    c.portal.call(svc.player.enqueue, tv_id, [other])
+    assert s.queue == [other] and len(fake.played) == 1
+    assert c.post(f"/api/player/{tv_id}/stop").status_code == 200
+    assert s.waiting is None
+    v = wait_status(c, vid, ("linked",))                  # the download stopped: nothing to keep
+    assert not v["error"] and len(fake.played) == 1

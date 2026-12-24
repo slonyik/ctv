@@ -742,14 +742,18 @@ async function videoInfo(id) {
 }
 async function renderPlayer() {
   const p = state.player[state.tvId];
-  const active = p && p.current && ["PLAYING", "PAUSED", "TRANSITIONING"].includes(p.state);
-  const show = !!p && (active || (p.queue && p.queue.length));
+  // UNKNOWN: some TVs report odd states while loading; Stop must stay reachable then
+  const active = p && p.current && ["PLAYING", "PAUSED", "TRANSITIONING", "UNKNOWN"].includes(p.state);
+  const waiting = p && p.waiting;   // the TV couldn't start it while downloading: starts when the download is complete
+  const show = !!p && (active || waiting || (p.queue && p.queue.length));
   $("#np").hidden = !show;
   if (!show) return;
-  const v = p.current ? await videoInfo(p.current) : null;
-  $("#np-title").textContent = v ? v.title : p.current ? "🔒 Private video" : active ? "Playing" : "Queue ready";
+  const id = waiting || p.current;
+  const v = id ? await videoInfo(id) : null;
+  $("#np-title").textContent = v ? v.title : id ? "🔒 Private video" : active ? "Playing" : "Queue ready";
   $("#np-thumb").src = v ? thumbUrl(v) : PLACEHOLDER;
-  $("#np-state").textContent = (p.state || "").toLowerCase() + (p.current_kind === "stream" ? " · streaming" : "");
+  $("#np-state").textContent = waiting ? "starts when the download is complete" :
+    (p.state || "").toLowerCase() + (p.current_kind === "stream" ? " · streaming" : "");
   const dur = p.duration || (v && v.duration) || 0;
   $("#np-dur").textContent = fmt.dur(dur);
   $("#np-pos").textContent = fmt.dur(p.position || 0);

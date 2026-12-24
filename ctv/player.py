@@ -29,6 +29,10 @@ IDLE_STOP_SECONDS = 600
 KEEP = object()   # play_video/enqueue: keep the session's current viewer
 
 
+class NotStarted(TargetError):
+    """The TV took the video's address but could not start it (e.g. an LG stuck loading a growing stream)."""
+
+
 def bounds(video: dict) -> tuple[float, float]:
     """The part of a video that plays: (start, end) in seconds; end is 0 when the length is unknown."""
     return video.get("play_start") or 0.0, video.get("play_end") or video.get("duration") or 0.0
@@ -49,6 +53,7 @@ class Session:
     seek_gen: int = 0                       # which play the running jump belongs to
     seen_playing: bool = False      # ignore STOPPED until the new item actually started
     manual_stop: bool = False
+    waiting: int | None = None      # couldn't start while downloading: plays when the download is complete
     status: dict = field(default_factory=dict)
     monitor: asyncio.Task | None = None
     idle_since: float | None = None
@@ -56,7 +61,7 @@ class Session:
 
     def to_dict(self) -> dict:
         return {"tv_id": self.tv_id, "queue": list(self.queue), "current": self.current,
-                "current_kind": self.current_kind, **self.status}
+                "current_kind": self.current_kind, "waiting": self.waiting, **self.status}
 
 
 class PlayerManager:
@@ -187,18 +192,49 @@ class PlayerManager:
         if s.end_timer:
             s.end_timer.cancel()
         previous = s.current
-        s.manual_stop, s.seen_playing = False, False
-        s.current, s.current_url = None, ""   # don't attribute polls during the switch to any video
-        log.info("TV %s (%s): playing video %s \"%s\" (%s) %s", tv_id, tv["name"], vid, video["title"], kind, req.url)
-        try:
-            await self._play_waking(tv, target, req)
-        except BaseException:
-            if s.muted_by_us:
-                await self._unmute(s)
-            raise
-        s.current, s.current_kind, s.current_url, s.idle_since = vid, kind, req.url, None
+        s.manual_stop, s.seen_playing, s.waiting = False, False, None
+        # Known while the TV loads it (an LG can take 30 s to answer Play): Stop works, and the queue waits.
+        s.current, s.current_kind, s.current_url = vid, kind, req.url
         if previous is not None and previous != vid:
             self._left(previous)
+        self._ensure_monitor(s)
+        self._publish(s)
+        log.info("TV %s (%s): playing video %s \"%s\" (%s) %s", tv_id, tv["name"], vid, video["title"], kind, req.url)
+        try:
+            await self._play_waking(tv, target, req, s)
+        except NotStarted as e:
+            stopped = s.manual_stop
+            try:
+                await target.stop()          # the TV is stuck loading it: free it for the next video
+            except TargetError:
+                pass
+            if s.muted_by_us:
+                await self._unmute(s)
+            s.current, s.current_url = None, ""
+            if stopped:   # Stop pressed while the TV was loading it
+                log.info("TV %s: stopped while loading video %s", tv_id, vid)
+                self._left(vid)
+            elif kind == "stream" and job and not job.failed:
+                # The TV can't start it while it is still downloading (a growing stream): play the complete file
+                log.info("TV %s could not start video %s while it downloads (%s): playing it when the download is "
+                         "complete", tv_id, vid, e)
+                s.waiting = vid
+                self.bus.publish("toast", {"level": "info", "message":
+                                 f"{tv['name']} can't start '{video['title']}' while it downloads: "
+                                 "it starts when the download is complete"})
+                asyncio.create_task(self._play_when_downloaded(tv_id, vid, job))
+            else:
+                self._publish(s)
+                raise TargetError(f"{tv['name']} could not start '{video['title']}': {e}") from None
+            self._publish(s)
+            return
+        except BaseException:
+            s.current, s.current_url = None, ""
+            if s.muted_by_us:
+                await self._unmute(s)
+            self._publish(s)
+            raise
+        s.current, s.current_kind, s.current_url, s.idle_since = vid, kind, req.url, None
         s.play_id = self.db.insert("plays", {"video_id": vid, "tv_id": tv_id, "started_at": now(), "user_id": s.user_id})
         self.db.run("UPDATE videos SET play_count=play_count+1, last_played_at=? WHERE id=?", [now(), vid])
         if s.user_id is not None:
@@ -212,7 +248,25 @@ class PlayerManager:
         self._ensure_monitor(s)
         self._publish(s)
 
-    async def _play_waking(self, tv: dict, target: Target, req: PlayRequest) -> None:
+    async def _play_when_downloaded(self, tv_id: int, vid: int, job: Job) -> None:
+        await job.done.wait()
+        s = self.session(tv_id)
+        if s.waiting != vid:   # stopped, or something else was played meanwhile
+            return
+        s.waiting = None
+        if job.failed:
+            self._publish(s)
+            return
+        await self.play_video(tv_id, vid, raise_errors=False)
+
+    async def _holds(self, target: Target, url: str) -> bool:
+        """Is the TV on and loaded with `url`? (Then a failed Play means it could not start it, not that it is off.)"""
+        try:
+            return (await target.status()).get("uri") == url
+        except TargetError:
+            return False
+
+    async def _play_waking(self, tv: dict, target: Target, req: PlayRequest, s: Session | None = None) -> None:
         """Play; with auto_wake, turn the TV on first if it says it is off, or after a failed attempt,
         then keep retrying while it boots (its DLNA renderer appears some seconds after the screen)."""
         can_wake = self.db.settings()["auto_wake"] and "wake" in target.capabilities
@@ -222,6 +276,8 @@ class PlayerManager:
             try:
                 return await target.play(req)
             except TargetError as e:
+                if (s is not None and s.manual_stop) or await self._holds(target, req.url):
+                    raise NotStarted(str(e)) from None   # stopped meanwhile, or the TV is on but can't start it
                 if not can_wake:
                     raise
                 log.info("TV %s did not accept playback (%s); turning it on", tv["name"], e)
@@ -284,7 +340,7 @@ class PlayerManager:
     async def enqueue(self, tv_id: int, ids: list[int], play_now: bool = False, replace: bool = False,
                       user_id: int | None | object = KEEP) -> None:
         s = self.session(tv_id)
-        idle = s.current is None or s.status.get("state") in (None, STOPPED)
+        idle = (s.current is None or s.status.get("state") in (None, STOPPED)) and s.waiting is None
         if user_id is not KEEP and (replace or play_now or idle):
             s.user_id = user_id   # adding to someone else's running queue does not take it over
         if replace:
@@ -321,6 +377,9 @@ class PlayerManager:
             await t.resume()
         elif action == "stop":
             s.manual_stop = True
+            if s.waiting is not None:   # don't start it when the download completes
+                self._left(s.waiting, but=s)
+                s.waiting = None
             await t.stop()
         elif action == "next":
             await self.play_next(tv_id)

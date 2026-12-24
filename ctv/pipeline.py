@@ -34,6 +34,7 @@ from .sources import Quality, Resolved, SourceError, source_for
 log = logging.getLogger(__name__)
 
 ACTIVE = ("queued", "resolving", "downloading", "finalizing")
+INPUT_GRACE_SECONDS = 10   # after ffmpeg exits, how long an input process may take to finish before it is killed
 STREAM_CHECK_SECONDS = 60   # how often a finished stream checks whether a TV still plays it
 REMOVE_PREFIX = "__remove__"   # the kept original of a cut video, removed first when space runs low
 CUT_SAVED = ("duration", "width", "height", "vcodec", "acodec", "fps", "bitrate", "filesize", "play_start", "play_end")
@@ -501,7 +502,13 @@ class JobManager:
             err = (await stderr_task).decode(errors="replace").strip()
             sub_errors = []
             for p in job.procs[:-1]:
-                prc = await p.wait()
+                try:
+                    prc = await asyncio.wait_for(p.wait(), INPUT_GRACE_SECONDS)
+                except asyncio.TimeoutError:
+                    # ffmpeg is gone (e.g. the other input failed): a writer still waiting to open its FIFO
+                    # would wait forever
+                    p.kill()
+                    prc = await p.wait()
                 perr = (await p.stderr.read()).decode(errors="replace").strip() if p.stderr else ""
                 if prc != 0:
                     sub_errors.append(_last_line(perr) or f"exit {prc}")
@@ -566,6 +573,7 @@ class JobManager:
             if await media.screenshot(src, thumb, dur):
                 fields["thumb"] = thumb.name
         self.db.update("videos", job.video_id, fields)
+        self._drop_info_json(row["source"], row["source_id"])
         job.state = "done"
         job.done.set()
         log.info("Video %s: played without saving%s", job.video_id, " (stopped before the end)" if partial else "")
@@ -603,7 +611,6 @@ class JobManager:
             "thumb": thumb.name if ok_t else "", "preview": prev.name if ok_p else "",
             "status": "done", "error": "", "stream_only": 0,
         })
-        info_json = self.cfg.cache_dir / f"{r.source}-{r.source_id}.info.json"
         job.cache_obsolete = True
         if job.readers <= 0:
             self._drop_cache(job)
@@ -612,9 +619,7 @@ class JobManager:
         log.info("Video %s: added to library as %s", job.video_id, dest.relative_to(self.cfg.media_dir))
         self._emit(job)
         self.bus.publish("video_updated", {"video_id": job.video_id})
-        for p in self.cfg.cache_dir.glob("*.info.json"):
-            if p.name.lower() == info_json.name.lower():
-                p.unlink(missing_ok=True)
+        self._drop_info_json(r.source, r.source_id)
         await self.enforce_space(keep_id=job.video_id)
 
     async def enforce_retention(self, keep_id: int | None = None) -> list[int]:
@@ -951,6 +956,13 @@ class JobManager:
 
     def _toast(self, job: Job, message: str, level: str = "info") -> None:
         self.bus.publish("toast", {"level": level, "message": message}, only_for=job.owner_id)
+
+    def _drop_info_json(self, source: str, source_id: str) -> None:
+        """yt-dlp's metadata file for the download (kept in the cache folder until the video is done)."""
+        name = f"{source}-{source_id}.info.json".lower()
+        for p in self.cfg.cache_dir.glob("*.info.json"):
+            if p.name.lower() == name:
+                p.unlink(missing_ok=True)
 
     def _drop_cache(self, job: Job) -> None:
         if job.cache_path:

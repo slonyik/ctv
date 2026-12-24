@@ -39,6 +39,17 @@ _STATE = {
     TransportState.NO_MEDIA_PRESENT: STOPPED,
     TransportState.TRANSITIONING: TRANSITIONING,
 }
+# Vendor states (TransportState.VENDOR_DEFINED) by their raw value. LG reports LG_TRANSITIONING while it is stuck
+# loading a video; it then accepts only Stop.
+_VENDOR_STATE = {"LG_TRANSITIONING": TRANSITIONING}
+
+
+def _state(dmr: DmrDevice) -> str:
+    st = dmr.transport_state
+    if st == TransportState.VENDOR_DEFINED:
+        var = dmr._state_variable("AVT", "TransportState")
+        return _VENDOR_STATE.get(((var.value if var else "") or "").strip().upper(), UNKNOWN)
+    return _STATE.get(st, UNKNOWN)
 
 
 class DlnaTarget(Target):
@@ -89,7 +100,8 @@ class DlnaTarget(Target):
     async def play(self, req: PlayRequest) -> None:
         async def go(dmr: DmrDevice):
             await dmr.async_update(do_ping=False)
-            if dmr.transport_state in (TransportState.PLAYING, TransportState.PAUSED_PLAYBACK, TransportState.TRANSITIONING):
+            # Anything but stopped (also vendor states such as LG_TRANSITIONING) refuses a new video with 701: stop it
+            if dmr.transport_state not in (TransportState.STOPPED, TransportState.NO_MEDIA_PRESENT):
                 try:
                     await dmr.async_stop()
                 except UpnpError:
@@ -144,7 +156,7 @@ class DlnaTarget(Target):
         async def get(dmr: DmrDevice):
             await dmr.async_update(do_ping=False)
             return {
-                "state": _STATE.get(dmr.transport_state, UNKNOWN),
+                "state": _state(dmr),
                 "position": dmr.media_position,
                 "duration": dmr.media_duration,
                 "volume": round(dmr.volume_level * 100) if dmr.volume_level is not None else None,

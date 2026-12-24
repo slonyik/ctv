@@ -47,8 +47,14 @@ from ctv.targets import PlayRequest, TargetError
 class FakeTv:
     capabilities = frozenset({"wake"})
 
-    def __init__(self, on, fail_first=0):
+    def __init__(self, on, fail_first=0, stuck=False):
         self.on, self.fail_first, self.plays, self.wakes = on, fail_first, 0, 0
+        self.stuck, self.uri = stuck, ""   # stuck: takes the address, then Play fails (an LG loading a growing stream)
+
+    async def status(self):
+        if not self.on:
+            raise TargetError("not reachable")
+        return {"state": "TRANSITIONING", "uri": self.uri}
 
     async def is_on(self):
         return self.on
@@ -58,6 +64,9 @@ class FakeTv:
 
     async def play(self, req):
         self.plays += 1
+        if self.stuck:
+            self.uri = req.url
+            raise TargetError("501 Action Failed")
         if self.plays <= self.fail_first:
             raise TargetError("not reachable")
 
@@ -67,6 +76,7 @@ def run(target, auto_wake=True):
     pm = SimpleNamespace(db=SimpleNamespace(settings=lambda: {"auto_wake": auto_wake}),
                          bus=SimpleNamespace(publish=lambda kind, data: toasts.append(data["message"])))
     pm._wake = lambda tv, t: PlayerManager._wake(pm, tv, t)
+    pm._holds = lambda t, url: PlayerManager._holds(pm, t, url)
     tv = {"id": 1, "name": "LG"}
     asyncio.run(PlayerManager._play_waking(pm, tv, target, PlayRequest(url="http://x/1.mp4", title="t", mime="video/mp4", seekable=True)))
     return toasts
@@ -99,6 +109,14 @@ def test_setting_off_never_wakes():
     with pytest.raises(TargetError, match="not reachable"):
         run(t, auto_wake=False)
     assert t.wakes == 0
+
+
+def test_tv_on_but_unable_to_start_the_video_is_not_woken():
+    # Before: an LG stuck loading a growing stream was taken for "off", and CTV retried for 60 s
+    t = FakeTv(on=True, stuck=True)
+    with pytest.raises(player_mod.NotStarted):
+        run(t)
+    assert (t.wakes, t.plays) == (0, 1)
 
 
 def test_gives_up_when_the_tv_never_comes_on():

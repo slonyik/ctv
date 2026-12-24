@@ -507,10 +507,23 @@
     <span id="tm-in-box"><input id="tm-min" type="number" min="1" max="43200" step="1" value="30"> min</span>
     <input id="tm-at" type="datetime-local">
   </div>
+  <div id="tm-rep-row" class="tm-when">
+    <select id="tm-repeat" title="Repeat">
+      <option value="">once</option>
+      <option value="0123456">every day</option>
+      <option value="01234">Mon–Fri</option>
+      <option value="56">Sat–Sun</option>
+      <option value="custom">on days…</option>
+    </select>
+    <input id="tm-time" type="time" value="07:00">
+  </div>
+  <div id="tm-days" class="tm-days"></div>
   <label id="tm-off-row" class="check"><input id="tm-off" type="checkbox"> also turn the TV off</label>
-  <menu><button type="button" id="tm-close">Close</button><button type="button" id="tm-add" class="primary">Set timer</button></menu>
+  <menu><button type="button" id="tm-close">Close</button><button type="button" id="tm-save" class="member-only" title="Keep this timer under a name, to set it again with one click">Save…</button><button type="button" id="tm-add" class="primary">Set timer</button></menu>
   <h4>Set on this TV</h4>
   <div id="tm-list" class="tm-list"></div>
+  <h4>Saved timers</h4>
+  <div id="tm-presets" class="tm-list"></div>
 </dialog>
 <dialog id="pick-dialog">
   <form method="dialog">

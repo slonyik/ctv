@@ -1,7 +1,8 @@
-"""Timers: start or stop playback on a TV later (one-time).
+"""Timers: start or stop playback on a TV later, once or repeating on chosen weekdays.
 
 A timer fires at a time (fire_at), or, for stop timers, when the current video or the queue ends
-(after = video | queue). Start timers play a list of videos (replacing the TV queue) or, with no list, what is
+(after = video | queue). A repeating timer (repeat_days + time_of_day in the browser's time zone) moves on to its
+next day after firing instead of being removed. Start timers play a list of videos (replacing the TV queue) or, with no list, what is
 queued on the TV then. Stop timers stop playback, and with power_off also turn the TV off.
 """
 from __future__ import annotations
@@ -10,6 +11,9 @@ import asyncio
 import json
 import logging
 import time
+from datetime import datetime, timedelta
+from datetime import time as dtime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import access
 from .auth import get_user
@@ -21,6 +25,40 @@ log = logging.getLogger(__name__)
 
 OVERDUE_DROP_SECONDS = 600   # CTV was off longer than this past a timer's time: it is dropped, not fired late
 MAX_AHEAD_SECONDS = 30 * 86400
+
+
+def zone(tz: str | None):
+    """The browser's time zone, or this server's local zone."""
+    try:
+        return ZoneInfo(tz) if tz else None
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+
+
+def parse_time_of_day(text: str) -> tuple[int, int]:
+    try:
+        h, m = (int(x) for x in text.split(":"))
+    except ValueError:
+        raise ValueError("Write the time as HH:MM") from None
+    if not (0 <= h < 24 and 0 <= m < 60):
+        raise ValueError("Write the time as HH:MM")
+    return h, m
+
+
+def next_occurrence(time_of_day: str, days: str | None, tz: str | None, after: float) -> float:
+    """The first time_of_day after `after` on one of `days` (0=Mon..6=Sun; None = any day)."""
+    h, m = parse_time_of_day(time_of_day)
+    z = zone(tz)
+    base = datetime.fromtimestamp(after, z).astimezone(z)
+    for d in range(8):
+        day = (base + timedelta(days=d)).date()
+        if days and str(day.weekday()) not in days:
+            continue
+        cand = datetime.combine(day, dtime(h, m), z)
+        ts = cand.timestamp() if z else cand.astimezone().timestamp()
+        if ts > after:
+            return ts
+    raise ValueError("Choose at least one day")
 
 
 class TimerManager:
@@ -40,13 +78,15 @@ class TimerManager:
         for r in rows:
             r["video_ids"] = json.loads(r["video_ids"]) if r["video_ids"] else None
             r["power_off"] = bool(r["power_off"])
+            r["repeat_days"] = r["repeat_days"] or None
             if r["playlist_id"]:
                 r["label"] = f"Playlist: {r['playlist']}"   # follows a rename
         return rows
 
     def create(self, tv_id: int, kind: str, *, fire_at: float | None = None, after: str | None = None,
                video_ids: list[int] | None = None, playlist_id: int | None = None, label: str = "", power_off: bool = False,
-               user_id: int | None = None) -> dict:
+               user_id: int | None = None, repeat_days: str | None = None, time_of_day: str | None = None,
+               tz: str | None = None) -> dict:
         if kind not in ("start", "stop"):
             raise ValueError("A timer starts or stops playback")
         if (fire_at is None) == (after is None):
@@ -62,6 +102,8 @@ class TimerManager:
                 raise ValueError("That time has already passed")
             if fire_at > time.time() + MAX_AHEAD_SECONDS:
                 raise ValueError("Timers can be set up to 30 days ahead")
+        if repeat_days and not time_of_day:
+            raise ValueError("A repeating timer needs a time of day")
         if kind == "stop":
             video_ids = playlist_id = None
         if playlist_id is not None:
@@ -69,9 +111,11 @@ class TimerManager:
         tid = self.db.insert("timers", {
             "tv_id": tv_id, "kind": kind, "fire_at": fire_at, "after": after,
             "video_ids": json.dumps(video_ids) if video_ids else None, "playlist_id": playlist_id, "label": label[:200],
-            "power_off": 1 if power_off else 0, "user_id": user_id, "created_at": now()})
-        log.info("timer %s set on TV %s: %s%s%s", tid, tv_id, kind, f" {label}" if label else "",
-                 f" at {time.strftime('%Y-%m-%d %H:%M', time.localtime(fire_at))}" if fire_at else f" when the {after} ends")
+            "power_off": 1 if power_off else 0, "user_id": user_id, "created_at": now(),
+            "repeat_days": repeat_days or None, "time_of_day": time_of_day if repeat_days else None, "tz": tz if repeat_days else None})
+        log.info("timer %s set on TV %s: %s%s%s%s", tid, tv_id, kind, f" {label}" if label else "",
+                 f" at {time.strftime('%Y-%m-%d %H:%M', time.localtime(fire_at))}" if fire_at else f" when the {after} ends",
+                 f", repeating on days {repeat_days}" if repeat_days else "")
         self._changed_now(tv_id)
         return next(t for t in self.list(tv_id) if t["id"] == tid)
 
@@ -89,10 +133,15 @@ class TimerManager:
 
     # -- the clock -------------------------------------------------------------------------------
     def drop_overdue(self) -> None:
-        """At startup: timers whose time passed long ago (CTV was off) are dropped, not fired late."""
-        for r in self.db.all("SELECT id, tv_id, kind, label FROM timers WHERE fire_at < ?", [time.time() - OVERDUE_DROP_SECONDS]):
-            log.info("timer %s (%s %s) was due while CTV was off: dropped", r["id"], r["kind"], r["label"])
-            self.db.run("DELETE FROM timers WHERE id=?", [r["id"]])
+        """At startup: timers whose time passed long ago (CTV was off) are dropped, not fired late.
+        A repeating one skips to its next day."""
+        for r in self.db.all("SELECT * FROM timers WHERE fire_at < ?", [time.time() - OVERDUE_DROP_SECONDS]):
+            if r["repeat_days"]:
+                self.db.run("UPDATE timers SET fire_at=? WHERE id=?", [self._next(r, time.time()), r["id"]])
+                log.info("timer %s (%s %s) was due while CTV was off: skipped to its next day", r["id"], r["kind"], r["label"])
+            else:
+                log.info("timer %s (%s %s) was due while CTV was off: dropped", r["id"], r["kind"], r["label"])
+                self.db.run("DELETE FROM timers WHERE id=?", [r["id"]])
             self._changed_now(r["tv_id"])
         # "when it ends" timers belonged to playback that is gone after a restart
         for r in self.db.all("SELECT id, tv_id FROM timers WHERE after IS NOT NULL"):
@@ -113,7 +162,11 @@ class TimerManager:
 
     async def fire_due(self) -> None:
         for r in self.db.all("SELECT * FROM timers WHERE fire_at <= ? ORDER BY fire_at, id", [time.time()]):
-            if not self.db.run("DELETE FROM timers WHERE id=?", [r["id"]]):
+            if r["repeat_days"]:   # on to its next day (from now: a late firing doesn't fire twice)
+                done = self.db.run("UPDATE timers SET fire_at=? WHERE id=?", [self._next(r, max(time.time(), r["fire_at"])), r["id"]])
+            else:
+                done = self.db.run("DELETE FROM timers WHERE id=?", [r["id"]])
+            if not done:
                 continue   # cancelled meanwhile
             self.bus.publish("timers", {"tv_id": r["tv_id"]})
             try:
@@ -121,6 +174,10 @@ class TimerManager:
             except Exception as e:   # noqa: BLE001 - a broken timer must not stop the others
                 log.warning("timer %s failed: %s", r["id"], e)
                 self.bus.publish("toast", {"level": "error", "message": f"Timer: {e}"})
+
+    @staticmethod
+    def _next(r: dict, after: float) -> float:
+        return next_occurrence(r["time_of_day"], r["repeat_days"], r["tz"], after)
 
     async def _fire(self, r: dict) -> None:
         tv_id = r["tv_id"]

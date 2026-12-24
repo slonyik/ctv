@@ -217,3 +217,100 @@ def test_playlist_timer_plays_only_what_its_owner_may_see(tv):
 def test_missing_playlist_is_refused(tv):
     r = tv.c.post("/api/timers", json={"tv_id": tv.tv_id, "kind": "start", "in_minutes": 5, "playlist_id": 999})
     assert r.status_code == 404
+
+
+# -- repeating timers ------------------------------------------------------------------------------
+from ctv.timers import next_occurrence  # noqa: E402
+
+
+def test_next_occurrence_follows_days_and_the_time_zone():
+    tz = "Europe/Bratislava"
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    z = ZoneInfo(tz)
+    thu_8 = datetime(2026, 12, 24, 8, 0, tzinfo=z).timestamp()          # a Thursday, 08:00
+    at = lambda ts: datetime.fromtimestamp(ts, z).strftime("%a %H:%M")  # noqa: E731
+    assert at(next_occurrence("07:00", None, tz, thu_8)) == "Fri 07:00"
+    assert at(next_occurrence("09:30", None, tz, thu_8)) == "Thu 09:30"
+    assert at(next_occurrence("07:00", "01234", tz, thu_8)) == "Fri 07:00"
+    assert at(next_occurrence("07:00", "56", tz, thu_8)) == "Sat 07:00"
+    assert next_occurrence("08:00", "3", tz, thu_8) - thu_8 == 7 * 86400   # exactly now on its only day: next week
+    # across the switch to summer time the wall clock stays 07:00
+    sat = datetime(2027, 3, 27, 12, 0, tzinfo=z).timestamp()
+    assert at(next_occurrence("07:00", None, tz, sat)) == "Sun 07:00"
+    assert datetime.fromtimestamp(next_occurrence("07:00", None, tz, sat), z).utcoffset().seconds == 7200
+
+
+def test_repeating_timer_fires_and_moves_to_its_next_day(tv, monkeypatch):
+    t = tv
+    r = t.c.post("/api/timers", json={"tv_id": t.tv_id, "kind": "start", "time": "07:00", "days": [0, 1, 2, 3, 4],
+                                      "tz": "Europe/Bratislava", "video_ids": [t.ids[0]]})
+    assert r.status_code == 200, r.text
+    tm = r.json()
+    assert tm["repeat_days"] == "01234" and tm["time_of_day"] == "07:00"
+    # make it due now
+    t.svc.db.run("UPDATE timers SET fire_at=? WHERE id=?", [time.time() - 1, tm["id"]])
+    t.svc.timers._changed.set()
+    until(lambda: t.fake.played)
+    until(lambda: timers(t) and timers(t)[0]["fire_at"] > time.time())
+    left = timers(t)
+    assert len(left) == 1 and left[0]["id"] == tm["id"]
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    nxt = datetime.fromtimestamp(left[0]["fire_at"], ZoneInfo("Europe/Bratislava"))
+    assert nxt.strftime("%H:%M") == "07:00" and nxt.weekday() < 5
+
+
+def test_overdue_repeating_timer_skips_to_its_next_day(tmp_path):
+    db = DB(tmp_path / "t.db")
+    tv_id = db.insert("tvs", {"name": "TV"})
+    tid = db.insert("timers", {"tv_id": tv_id, "kind": "stop", "fire_at": time.time() - 86400, "repeat_days": "0123456",
+                               "time_of_day": "07:00", "tz": "Europe/Bratislava", "created_at": now()})
+    tm = TimerManager(db, SimpleNamespace(publish=lambda *a, **k: None), SimpleNamespace())
+    tm.drop_overdue()
+    row = db.one("SELECT fire_at FROM timers WHERE id=?", [tid])
+    assert row and time.time() < row["fire_at"] <= time.time() + 86400
+
+
+@pytest.mark.parametrize("body, error", [
+    ({"kind": "start", "time": "25:00"}, "HH:MM"),
+    ({"kind": "start", "time": "07:00", "days": []}, "at least one day"),
+    ({"kind": "start", "days": [1]}, "time of day"),
+    ({"kind": "start", "time": "07:00", "tz": "Mars/Base"}, "time zone"),
+])
+def test_invalid_repeating_timers_are_refused(tv, body, error):
+    r = tv.c.post("/api/timers", json={"tv_id": tv.tv_id, **body})
+    assert r.status_code == 400 and error in r.json()["detail"], r.text
+
+
+# -- saved timers ----------------------------------------------------------------------------------
+def test_saved_timer_is_set_again_with_one_click(tv):
+    t = tv
+    pid = t.c.post("/api/playlists", json={"name": "Morning"}).json()["id"]
+    body = {"name": "Weekday mornings", "timer": {"tv_id": t.tv_id, "kind": "start", "time": "07:00", "days": [0, 1, 2, 3, 4],
+                                                  "tz": "Europe/Bratislava", "playlist_id": pid}}
+    p = t.c.post("/api/timer-presets", json=body)
+    assert p.status_code == 200, p.text
+    p = p.json()
+    assert p["spec"]["label"] == "Playlist: Morning" and timers(t) == []
+    listed = t.c.get(f"/api/timer-presets?tv_id={t.tv_id}").json()
+    assert [x["name"] for x in listed] == ["Weekday mornings"]
+    assert t.c.post(f"/api/timer-presets/{p['id']}/use").status_code == 200
+    assert t.c.post(f"/api/timer-presets/{p['id']}/use").status_code == 200   # can be set more than once
+    got = timers(t)
+    assert len(got) == 2 and all(x["repeat_days"] == "01234" and x["playlist_id"] == pid for x in got)
+    # "in N min" presets start counting when used
+    q = t.c.post("/api/timer-presets", json={"name": "Sleep", "timer": {"tv_id": t.tv_id, "kind": "stop", "in_minutes": 45, "power_off": True}}).json()
+    before = time.time()
+    s = t.c.post(f"/api/timer-presets/{q['id']}/use").json()
+    assert before + 45 * 60 - 5 < s["fire_at"] < time.time() + 45 * 60 + 5 and s["power_off"]
+    assert t.c.delete(f"/api/timer-presets/{q['id']}").status_code == 200
+    assert t.c.post(f"/api/timer-presets/{q['id']}/use").status_code == 404
+
+
+def test_saved_timer_checks(tv):
+    t = tv
+    bad = t.c.post("/api/timer-presets", json={"name": "x", "timer": {"tv_id": t.tv_id, "kind": "start", "at": time.time() + 600}})
+    assert bad.status_code == 400 and "time of day" in bad.json()["detail"]
+    assert t.c.post("/api/timer-presets", json={"name": " ", "timer": {"tv_id": t.tv_id, "kind": "stop", "in_minutes": 5}}).status_code == 400
+    assert t.c.post("/api/timer-presets", json={"name": "y", "timer": {"tv_id": t.tv_id, "kind": "stop"}}).status_code == 400

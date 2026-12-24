@@ -1,6 +1,7 @@
 """TVs (discovery, add by IP, pairing) and remote control."""
 from __future__ import annotations
 
+import json
 import logging
 import time
 
@@ -11,9 +12,10 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from .. import access
-from ..auth import ADMIN, VIEWER
+from ..auth import ADMIN, MEMBER, VIEWER
 from ..db import now
 from ..targets import KINDS, TargetError, discovery
+from ..timers import next_occurrence, zone
 from .deps import client_name, current_user, svc
 
 router = APIRouter(prefix="/api")
@@ -185,6 +187,9 @@ class TimerBody(BaseModel):
     kind: str                       # start | stop
     in_minutes: float | None = None
     at: float | None = None         # unix seconds (the browser converts its local date and time)
+    time: str | None = None         # 'HH:MM': the next such time, or with days a repeating timer
+    days: list[int] | None = None   # with time: repeat on these weekdays (0=Mon..6=Sun)
+    tz: str | None = None           # the browser's time zone (IANA name) for time
     after: str | None = None        # stop only: video | queue
     video_ids: list[int] | None = None   # start: these, in order (replace the queue); none = what is queued then
     playlist_id: int | None = None       # start: this playlist as it is when the timer fires
@@ -197,42 +202,126 @@ async def list_timers(request: Request, tv_id: int | None = None):
     return svc(request).timers.list(tv_id)
 
 
-@router.post("/timers", dependencies=[VIEWER])
-async def create_timer(request: Request, body: TimerBody):
+def _timer_args(request: Request, body: TimerBody) -> dict:
+    """Checks a timer request and turns it into TimerManager.create arguments."""
     s, user = svc(request), current_user(request)
     try:
         tv_id = s.player.tv(body.tv_id)["id"]
     except TargetError as e:
         raise HTTPException(409, str(e))
-    whens = [x is not None for x in (body.in_minutes, body.at, body.after)]
+    whens = [x is not None for x in (body.in_minutes, body.at, body.time, body.after)]
     if sum(whens) != 1:
-        raise HTTPException(400, "Give one of: in how many minutes, a date and time, or when it ends")
-    fire_at = time.time() + body.in_minutes * 60 if body.in_minutes is not None else body.at
-    ids = None
+        raise HTTPException(400, "Give one of: in how many minutes, a date and time, a time of day, or when it ends")
+    repeat = None
+    if body.days is not None and body.time is None:
+        raise HTTPException(400, "Repeating needs a time of day")
+    if body.time is not None:
+        if body.tz and not zone(body.tz):
+            raise HTTPException(400, f"Unknown time zone {body.tz}")
+        if body.days is not None:
+            if not body.days or any(d not in range(7) for d in body.days):
+                raise HTTPException(400, "Choose at least one day")
+            repeat = "".join(str(d) for d in sorted(set(body.days)))
+        try:
+            fire_at = next_occurrence(body.time, repeat, body.tz, time.time())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    else:
+        fire_at = time.time() + body.in_minutes * 60 if body.in_minutes is not None else body.at
+    ids, label = None, body.label
     if body.kind == "start" and body.playlist_id is not None:
         if user is None:
             raise HTTPException(401, "Sign in first")
         pl = s.db.one("SELECT name FROM playlists WHERE id=?", [body.playlist_id])
         if not pl:
             raise HTTPException(404, "No such playlist")
-        body.label = f"Playlist: {pl['name']}"
+        label = f"Playlist: {pl['name']}"
     elif body.kind == "start" and body.video_ids:
         rows = {r["id"]: r for r in s.db.all(
             f"SELECT id, private, owner_id FROM videos WHERE id IN ({','.join('?' * len(body.video_ids))})", body.video_ids)}
         ids = [i for i in body.video_ids if i in rows and access.can_see(user, rows[i])]
         if not ids:
             raise HTTPException(404, "No such video")
+    return dict(tv_id=tv_id, kind=body.kind, fire_at=fire_at, after=body.after, video_ids=ids,
+                playlist_id=body.playlist_id if body.kind == "start" else None, label=label, power_off=body.power_off,
+                user_id=user["id"] if user else None, repeat_days=repeat, time_of_day=body.time if repeat else None,
+                tz=body.tz if repeat else None)
+
+
+def _create_timer(request: Request, body: TimerBody) -> dict:
+    args = _timer_args(request, body)
     try:
-        return s.timers.create(tv_id, body.kind, fire_at=fire_at, after=body.after, video_ids=ids, playlist_id=body.playlist_id if body.kind == "start" else None, label=body.label,
-                               power_off=body.power_off, user_id=user["id"] if user else None)
+        return svc(request).timers.create(args.pop("tv_id"), args.pop("kind"), **args)
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+@router.post("/timers", dependencies=[VIEWER])
+async def create_timer(request: Request, body: TimerBody):
+    return _create_timer(request, body)
 
 
 @router.delete("/timers/{tid}", dependencies=[VIEWER])
 async def delete_timer(request: Request, tid: int):
     if not svc(request).timers.delete(tid):
         raise HTTPException(404, "No such timer")
+    return {"ok": True}
+
+
+# saved timers: a timer kept under a name, set again with one click
+class PresetBody(BaseModel):
+    name: str
+    timer: TimerBody
+
+
+def _preset(row: dict) -> dict:
+    return {**row, "spec": json.loads(row["spec"])}
+
+
+@router.get("/timer-presets", dependencies=[VIEWER])
+async def list_presets(request: Request, tv_id: int | None = None):
+    s = svc(request)
+    where, args = ("WHERE p.tv_id=?", [tv_id]) if tv_id is not None else ("", [])
+    return [_preset(r) for r in s.db.all(
+        "SELECT p.*, u.username AS user FROM timer_presets p LEFT JOIN users u ON u.id = p.user_id "
+        f"{where} ORDER BY p.name COLLATE NOCASE", args)]
+
+
+@router.post("/timer-presets", dependencies=[MEMBER])
+async def save_preset(request: Request, body: PresetBody):
+    s, user = svc(request), current_user(request)
+    name = body.name.strip()[:80]
+    if not name:
+        raise HTTPException(400, "Give it a name")
+    if body.timer.at is not None:
+        raise HTTPException(400, "A saved timer uses a time of day, not a date")
+    args = _timer_args(request, body.timer)   # checks it now, so using it later works
+    spec = body.timer.model_dump(exclude_none=True, exclude={"tv_id", "at"})
+    spec["label"] = args["label"]
+    pid = s.db.insert("timer_presets", {"name": name, "tv_id": args["tv_id"], "spec": json.dumps(spec),
+                                        "user_id": user["id"], "created_at": now()})
+    s.bus.publish("timers", {"tv_id": args["tv_id"]})
+    return _preset(s.db.one("SELECT * FROM timer_presets WHERE id=?", [pid]))
+
+
+@router.post("/timer-presets/{pid}/use", dependencies=[VIEWER])
+async def use_preset(request: Request, pid: int):
+    row = svc(request).db.one("SELECT * FROM timer_presets WHERE id=?", [pid])
+    if not row:
+        raise HTTPException(404, "No such saved timer")
+    return _create_timer(request, TimerBody(**json.loads(row["spec"]), tv_id=row["tv_id"]))
+
+
+@router.delete("/timer-presets/{pid}", dependencies=[MEMBER])
+async def delete_preset(request: Request, pid: int):
+    s, user = svc(request), current_user(request)
+    row = s.db.one("SELECT * FROM timer_presets WHERE id=?", [pid])
+    if not row:
+        raise HTTPException(404, "No such saved timer")
+    if not (access.is_admin(user) or row["user_id"] == user["id"]):
+        raise HTTPException(403, "Only who saved it or an admin can delete it")
+    s.db.run("DELETE FROM timer_presets WHERE id=?", [pid])
+    s.bus.publish("timers", {"tv_id": row["tv_id"]})
     return {"ok": True}
 
 

@@ -87,8 +87,14 @@ dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser m
 - **Sleep timer:** press **⏰** in the now-playing bar and choose **Stop**: in N minutes, at a time, *when this video
   ends* or *when the queue ends*. Tick *also turn the TV off* to switch it off too.
 - **Start the queue later:** ⏰ in the now-playing bar → *Start playing* plays what is queued on the TV at that time.
+- **Every day / weekdays:** choose *at*, then *every day*, *Mon–Fri*, *Sat–Sun* or *on days…* and a time, e.g. the
+  Morning playlist Mon–Fri at 07:00, or a sleep stop every night at 23:30. It stays until you cancel it (🔁 in the
+  now-playing bar).
+- **Reuse a timer:** fill it in and press **Save…** and give it a name. Under **Saved timers**, **Set** sets it again
+  (a *30 min* sleep timer counts from when you press Set; *at 07:00* means the next 07:00). Only who saved it (or an
+  admin) can delete it.
 - The pending timers are listed in the same dialog (and the next one in the now-playing bar); *Cancel* removes one.
-  Timers fire once. Pressing Stop yourself cancels a *when it ends* timer.
+  Pressing Stop yourself cancels a *when it ends* timer.
 
 ## Watch a video without keeping it
 

@@ -192,6 +192,20 @@ SCHEMA = [
     """
     ALTER TABLE timers ADD COLUMN playlist_id INTEGER REFERENCES playlists(id) ON DELETE CASCADE;
     """,
+    # v11: repeating timers (a time of day on chosen weekdays) and saved timers to set again with one click
+    """
+    ALTER TABLE timers ADD COLUMN repeat_days TEXT;   -- weekdays 0=Mon..6=Sun, e.g. '01234'; NULL = once
+    ALTER TABLE timers ADD COLUMN time_of_day TEXT;   -- 'HH:MM' of a repeating timer
+    ALTER TABLE timers ADD COLUMN tz TEXT;            -- the browser's time zone for time_of_day (IANA name)
+    CREATE TABLE timer_presets (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        tv_id INTEGER NOT NULL REFERENCES tvs(id) ON DELETE CASCADE,
+        spec TEXT NOT NULL,             -- the timer to set (JSON, as POST /api/timers takes it)
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL
+    );
+    """,
 ]
 
 

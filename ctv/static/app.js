@@ -826,15 +826,32 @@ async function loadTimers(tvId) {
   try { state.timers[tvId] = await api(`/api/timers?tv_id=${tvId}`); } catch { return; }
   if (tvId === state.tvId) { renderPlayer(); if ($("#timer-dialog").open) renderTimerList(); }
 }
-function whenText(t) {
-  if (!t.fire_at) return t.after === "video" ? "when the video ends" : "when the queue ends";
-  const d = new Date(t.fire_at * 1000), today = new Date().toDateString() === d.toDateString();
+// weekday names, Monday first (0 = Mon … 6 = Sun, as the server counts)
+const DAYS = [...Array(7)].map((_, i) => new Date(2024, 0, 1 + i).toLocaleDateString([], { weekday: "short" }));
+function repeatText(days, time) {
+  const d = String(days);
+  const which = d === "0123456" ? "every day" : d === "01234" ? `${DAYS[0]}–${DAYS[4]}` : d === "56" ? `${DAYS[5]}–${DAYS[6]}` : [...d].map((x) => DAYS[x]).join(", ");
+  return `${which} at ${time}`;
+}
+function dateText(ts) {
+  const d = new Date(ts * 1000), today = new Date().toDateString() === d.toDateString();
   const clock = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return "at " + (today ? clock : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + " " + clock);
+  return today ? clock : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + " " + clock;
+}
+function whenText(t, short = false) {
+  if (!t.fire_at) return t.after === "video" ? "when the video ends" : "when the queue ends";
+  if (t.repeat_days) return short ? "at " + dateText(t.fire_at) + " 🔁" : `${repeatText(t.repeat_days, t.time_of_day)} (next ${dateText(t.fire_at)})`;
+  return "at " + dateText(t.fire_at);
+}
+// a saved timer's spec (as POST /api/timers takes it) in words
+function specText(sp) {
+  const when = sp.in_minutes != null ? `in ${sp.in_minutes} min` : sp.time ? (sp.days ? repeatText(sp.days.join(""), sp.time) : `at ${sp.time}`)
+    : sp.after === "video" ? "when the video ends" : "when the queue ends";
+  return sp.kind === "stop" ? `stop${sp.power_off ? " and turn off" : ""} ${when}` : `play ${sp.label || "the queue"} ${when}`;
 }
 function timerText(t, short = false) {
-  if (t.kind === "stop") return (t.power_off ? (short ? "off " : "stop and turn off ") : "stop ") + whenText(t);
-  return short ? "start " + whenText(t) : `play ${t.label || "the queue"} ${whenText(t)}`;
+  if (t.kind === "stop") return (t.power_off ? (short ? "off " : "stop and turn off ") : "stop ") + whenText(t, short);
+  return short ? "start " + whenText(t, true) : `play ${t.label || "the queue"} ${whenText(t)}`;
 }
 function openTimers(kind, what) {
   if (!state.tvId) { toast("No TV yet: add one on the TVs page", "error"); return; }
@@ -842,20 +859,29 @@ function openTimers(kind, what) {
   $(`#timer-dialog [name=tm-kind][value=${kind}]`).checked = true;
   const at = new Date(Math.ceil((Date.now() + 3600e3) / 300e3) * 300e3);   // in an hour (on a 5-minute mark), local time for the input
   $("#tm-at").value = new Date(at - at.getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
+  $("#tm-time").value = $("#tm-at").value.slice(11, 16);
+  $("#tm-repeat").value = "";
+  if (!$("#tm-days").children.length)
+    $("#tm-days").innerHTML = DAYS.map((d, i) => `<label class="check"><input type="checkbox" value="${i}"${i < 5 ? " checked" : ""}> ${d}</label>`).join("");
   $("#tm-tv").textContent = "· " + (state.tvs.find((t) => t.id === state.tvId)?.name || "");
   timerForm();
   renderTimerList();
   if (tm.mini) tmMinimize(false);
   else if (!$("#timer-dialog").open) $("#timer-dialog").showModal();
   loadTimers(state.tvId);
+  loadPresets(state.tvId);
 }
 function timerForm() {
   const kind = $("#timer-dialog [name=tm-kind]:checked").value, sel = $("#tm-when");
   const p = state.player[state.tvId] || {}, playing = p.current != null && ["PLAYING", "PAUSED", "TRANSITIONING"].includes(p.state);
   for (const o of sel.options) if (o.dataset.stop != null) o.hidden = o.disabled = kind !== "stop" || !playing;
   if (sel.selectedOptions[0]?.disabled) sel.value = "in";
+  const at = sel.value === "at", rep = $("#tm-repeat").value;
   $("#tm-in-box").hidden = sel.value !== "in";
-  $("#tm-at").hidden = sel.value !== "at";
+  $("#tm-rep-row").hidden = !at;
+  $("#tm-at").hidden = !at || !!rep;
+  $("#tm-time").hidden = !at || !rep;
+  $("#tm-days").hidden = !at || rep !== "custom";
   const tv = state.tvs.find((t) => t.id === state.tvId);
   $("#tm-off-row").hidden = kind !== "stop" || !(tv && tv.capabilities.includes("power_off"));
   $("#tm-what").innerHTML = kind === "stop" ? '<span class="muted">Stops whatever is playing on the TV then.</span>'
@@ -870,6 +896,27 @@ function renderTimerList() {
 }
 $$("#timer-dialog [name=tm-kind]").forEach((r) => r.addEventListener("change", timerForm));
 $("#tm-when").addEventListener("change", timerForm);
+$("#tm-repeat").addEventListener("change", timerForm);
+state.presets = {};   // tv id -> saved timers
+async function loadPresets(tvId) {
+  if (!tvId) return;
+  try { state.presets[tvId] = await api(`/api/timer-presets?tv_id=${tvId}`); } catch { return; }
+  if (tvId === state.tvId) renderPresets();
+}
+function renderPresets() {
+  const list = state.presets[state.tvId] || [];
+  $("#tm-presets").innerHTML = list.length ? list.map((p) => `<div class="tmi"><span><b>${esc(p.name)}</b> · ${esc(specText(p.spec))}</span>` +
+    `<button class="link" data-tmuse="${p.id}" title="Set this timer now">Set</button>` +
+    (state.me && (state.role === "admin" || p.user_id === state.me.id) ? `<button class="link" data-tmpdel="${p.id}" title="Delete this saved timer">✕</button>` : "") + "</div>").join("")
+    : '<p class="muted">None yet: fill in a timer above and press Save….</p>';
+}
+$("#tm-presets").addEventListener("click", async (e) => {
+  const use = e.target.closest("[data-tmuse]"), del = e.target.closest("[data-tmpdel]");
+  try {
+    if (use) { const t = await api(`/api/timer-presets/${use.dataset.tmuse}/use`, { method: "POST" }); toast("Timer set: " + timerText(t), "ok"); loadTimers(state.tvId); }
+    if (del && confirm("Delete this saved timer?")) { await api(`/api/timer-presets/${del.dataset.tmpdel}`, { method: "DELETE" }); loadPresets(state.tvId); }
+  } catch (err) { toast(err.message, "error"); }
+});
 const TM_MIN_TITLES = ["Minimize: keep the page usable", "Restore"];
 function tmMinimize(on) { minimizeDialog($("#timer-dialog"), $("#tm-mini"), on, TM_MIN_TITLES); tm.mini = on; }
 $("#tm-mini").addEventListener("click", () => tmMinimize(!tm.mini));
@@ -885,23 +932,51 @@ $("#tm-list").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-tmdel]"); if (!b) return;
   try { await api(`/api/timers/${b.dataset.tmdel}`, { method: "DELETE" }); loadTimers(state.tvId); } catch (err) { toast(err.message, "error"); }
 });
-$("#tm-add").addEventListener("click", async () => {
+function timerBody() {   // the form as POST /api/timers takes it; null (after a message) if something is missing
   const kind = $("#timer-dialog [name=tm-kind]:checked").value, when = $("#tm-when").value;
   const body = { tv_id: state.tvId, kind, power_off: kind === "stop" && !$("#tm-off-row").hidden && $("#tm-off").checked };
   if (when === "in") {
     const m = Number($("#tm-min").value);
-    if (!(m > 0)) { toast("How many minutes?", "error"); return; }
+    if (!(m > 0)) { toast("How many minutes?", "error"); return null; }
     body.in_minutes = m;
-  } else if (when === "at") {
+  } else if (when === "at" && !$("#tm-repeat").value) {
     const d = new Date($("#tm-at").value);   // the browser's local time
-    if (isNaN(d)) { toast("Choose a date and time", "error"); return; }
+    if (isNaN(d)) { toast("Choose a date and time", "error"); return null; }
     body.at = d.getTime() / 1000;
+  } else if (when === "at") {   // repeating: a time of day on chosen weekdays, in this browser's time zone
+    const rep = $("#tm-repeat").value;
+    body.time = $("#tm-time").value;
+    if (!body.time) { toast("Choose a time", "error"); return null; }
+    body.days = rep === "custom" ? $$("#tm-days input:checked").map((c) => Number(c.value)) : [...rep].map(Number);
+    if (!body.days.length) { toast("Choose at least one day", "error"); return null; }
+    body.tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   } else body.after = when;
   if (kind === "start" && tm.what) { if (tm.what.playlist_id) body.playlist_id = tm.what.playlist_id; else body.video_ids = tm.what.ids; body.label = tm.what.label; }
+  return body;
+}
+$("#tm-add").addEventListener("click", async () => {
+  const body = timerBody(); if (!body) return;
   try {
     const t = await api("/api/timers", { method: "POST", body });
     toast("Timer set: " + timerText(t), "ok");
     loadTimers(state.tvId);
+  } catch (err) { toast(err.message, "error"); }
+});
+$("#tm-save").addEventListener("click", async () => {
+  const body = timerBody(); if (!body) return;
+  if (body.at != null) {   // a saved timer keeps the time of day ("at 07:00": the next 07:00 when it is set)
+    const d = new Date(body.at * 1000);
+    body.time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    body.tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    delete body.at;
+  }
+  const suggest = body.kind === "stop" ? (body.power_off ? "Sleep" : "Stop") : tm.what?.label || "Start the queue";
+  const name = prompt("Save this timer as:", suggest);
+  if (!name || !name.trim()) return;
+  try {
+    await api("/api/timer-presets", { method: "POST", body: { name, timer: body } });
+    toast(`Saved “${name.trim()}”: set it again from Saved timers`, "ok");
+    loadPresets(state.tvId);
   } catch (err) { toast(err.message, "error"); }
 });
 
@@ -1640,7 +1715,7 @@ function connectEvents() {
     if (m.type === "job") onJob(m);
     else if (m.type === "player") onPlayer(m);
     else if (m.type === "toast") toast(m.message, m.level || "info");
-    else if (m.type === "timers") loadTimers(m.tv_id);
+    else if (m.type === "timers") { loadTimers(m.tv_id); if ($("#timer-dialog").open) loadPresets(m.tv_id); }
     else if (m.type === "scan") onScan(m);
     else if (m.type === "update") renderUpdates(m);
     else if (m.type === "update_log") { const l = $("#upd-log"); l.textContent += (l.textContent ? "\n" : "") + m.line; l.scrollTop = l.scrollHeight; if (updState) updState.log = null; }

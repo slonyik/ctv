@@ -174,11 +174,12 @@ class PlayerManager:
 
         target = self.target(tv_id)
         s = self.session(tv_id)
-        # where to begin: the resume position if it lies in the part that plays, else the start point
-        if resume is None:
-            resume = bool(self.db.settings()["resume_playback"])
-        pos = watch.position(self.db, s.user_id, vid) if s.user_id is not None else video["resume_position"] or 0
+        # where to begin: the start point, or (asked to continue, or by the setting for videos without a start point)
+        # the resume position if it lies in the part that plays
         start, end = bounds(video)
+        if resume is None:
+            resume = bool(self.db.settings()["resume_playback"]) and not start
+        pos = watch.position(self.db, s.user_id, vid) if s.user_id is not None else video["resume_position"] or 0
         begin = 0.0
         if kind == "file":   # a stream that is still downloading can't seek: it starts at 0
             begin = pos if resume and pos > max(30, start + 1) and (not end or pos < end - 30) else start

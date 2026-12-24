@@ -124,8 +124,8 @@ add to a playlist, make private/share, set the owner (admins), delete.
 * **Start and end points** (✂): in a video's details, drag the two handles on the bar under the preview (or type the
   times, or take the preview player's position with *use current*) and *Save*. The video then starts at the start point
   and stops at the end point, on the TV and in the browser player, for everyone. Reaching the end point counts as
-  finished (watched, and the queue moves on). A resume position inside the range still wins; *From …* starts at the start
-  point. Only the video's owner or an admin can set them. A video still downloading (streamed) starts at 0, because the
+  finished (watched, and the queue moves on). The video always begins at the start point; *⏯ Continue at …* (details panel)
+  resumes where you stopped. Only the video's owner or an admin can set them. A video still downloading (streamed) starts at 0, because the
   stream can't seek yet.
 * **Save cut** (✂ *Save cut…* next to the start/end points): replaces the file with just that part, so it takes less
   space and the TV starts exactly at the start point. It is a *smart cut*: only the frames from the start point to the

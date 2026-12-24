@@ -106,10 +106,16 @@ def test_start_point_and_resume(env, monkeypatch):
 
     assert play() == [120] and fake.starts[-1] == 120      # asked to start there, then corrected quickly
     db.run("UPDATE user_videos SET resume_position=300 WHERE video_id=?", [vid])
-    assert play() == [300]                                # resume inside the range wins
+    assert play() == [120]                                # the start point wins over the resume position
+    assert play(resume="true") == [300]                   # ⏯ Continue
     assert play(from_start="true") == [120]               # "from start" = the start point
     db.run("UPDATE user_videos SET resume_position=50 WHERE video_id=?", [vid])
-    assert play() == [120]                                # before the start point: start there
+    assert play(resume="true") == [120]                   # before the start point: start there
+    # without a start point the setting resumes as before
+    patch(env, "kid", vid, play_start=None, play_end=None)
+    db.run("UPDATE user_videos SET resume_position=300 WHERE video_id=?", [vid])
+    assert play() == [300]
+    assert play(from_start="true") == [] and fake.starts[-1] == 0
 
 
 def test_tv_that_seeks_before_play_needs_no_correction(env, monkeypatch):

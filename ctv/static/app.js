@@ -409,10 +409,10 @@ async function askFolder() {
   });
 }
 
-async function playOnTv(id, fromStart = false) {
+async function playOnTv(id, mode) {   // mode: undefined | "start" (from the start point) | "resume" (continue)
   if (!state.tvId) { toast("Add a TV first (TVs tab)", "error"); return; }
   try {
-    await api(`/api/player/${state.tvId}/play/${id}${fromStart ? "?from_start=true" : ""}`, { method: "POST" });
+    await api(`/api/player/${state.tvId}/play/${id}${mode === "start" ? "?from_start=true" : mode === "resume" ? "?resume=true" : ""}`, { method: "POST" });
     toast("Playing on TV", "ok");
   } catch (err) { toast(err.message, "error"); }
 }
@@ -998,9 +998,9 @@ async function openDrawer(id) {
     <div class="hero">${done ? `<video controls preload="${editTrim ? "metadata" : "none"}" poster="${thumbUrl(v)}" src="/media/${v.id}${fileVer(v)}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
     <h2>${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}</h2>
     <div class="acts">
-      ${v.status === "failed" || v.status === "cancelled" ?  (ch ? `<button data-d="retry" class="primary">${v.stream_only ? "Retry" : "Retry download"}</button>` : "") : `<button data-d="play" class="primary">▶ Play on TV${v.status === "linked" ? " (not saved)" : resumeAt ? ` (resume ${fmt.dur(resumeAt)})` : start && done ? ` (from ${fmt.dur(start)})` : ""}</button>`}
+      ${v.status === "failed" || v.status === "cancelled" ?  (ch ? `<button data-d="retry" class="primary">${v.stream_only ? "Retry" : "Retry download"}</button>` : "") : `<button data-d="play" class="primary">▶ Play on TV${v.status === "linked" ? " (not saved)" : start && done ? ` (from ${fmt.dur(start)})` : resumeAt ? ` (resume ${fmt.dur(resumeAt)})` : ""}</button>`}
       ${ch && v.stream_only && v.status !== "failed" ? '<button data-d="keep" title="Download it into the library">⤓ Download to library</button>' : ""}
-      ${resumeAt ? `<button data-d="start">⏮ From ${start ? fmt.dur(start) : "start"}</button>` : ""}
+      ${resumeAt ? (start ? `<button data-d="continue" title="Resume where you stopped">⏯ Continue at ${fmt.dur(resumeAt)}</button>` : '<button data-d="start">⏮ From start</button>') : ""}
       <button data-d="queue">＋ Queue</button>
       ${!["failed", "cancelled"].includes(v.status) ? '<button data-d="timer" title="Play it on the TV later, at a time you choose">⏰ Play later…</button>' : ""}
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
@@ -1153,7 +1153,8 @@ $("#drawer-body").addEventListener("click", async (e) => {
   try {
     switch (b.dataset.d) {
       case "play": await playOnTv(id); break;
-      case "start": await playOnTv(id, true); break;
+      case "start": await playOnTv(id, "start"); break;
+      case "continue": await playOnTv(id, "resume"); break;
       case "queue": await bulk("queue", [id]); break;
       case "keep": await keepVideo(id); openDrawer(id); return;
       case "edit": {

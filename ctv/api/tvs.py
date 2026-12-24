@@ -145,14 +145,14 @@ class Control(BaseModel):
 
 
 @router.post("/player/{tv_id}/play/{vid}", dependencies=[VIEWER])
-async def play(request: Request, tv_id: int, vid: int, from_start: bool = False):
+async def play(request: Request, tv_id: int, vid: int, from_start: bool = False, resume: bool = False):
     s = svc(request)
     v = s.db.video(vid)
     if not v or not access.can_see(current_user(request), v):
         raise HTTPException(404, "No such video")
     try:
         user = current_user(request)
-        await s.player.play_video(tv_id, vid, resume=False if from_start else None, user_id=user["id"] if user else None)
+        await s.player.play_video(tv_id, vid, resume=True if resume else False if from_start else None, user_id=user["id"] if user else None)
     except (TargetError, ValueError) as e:
         raise HTTPException(409, str(e))
     return s.player.session(tv_id).to_dict()

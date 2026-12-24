@@ -234,6 +234,14 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; ma
 #cfg-dialog { max-width: 560px; }
 #timer-dialog { width: min(460px, calc(100vw - 32px)); }
 #timer-dialog input[type=radio], #timer-dialog input[type=checkbox] { display: inline; width: auto; margin: 0 6px 0 0; }
+.tm-head { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.tm-head h3 { flex: 1; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#timer-dialog.mini { position: fixed; inset: auto auto 80px 16px; margin: 0; width: min(340px, calc(100vw - 32px)); min-width: 0; z-index: 50; padding: 8px 10px; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+#timer-dialog.mini > :not(.tm-head) { display: none; }
+#timer-dialog.mini h3 { font-size: 14px; }
+#timer-dialog.mini .tm-head { margin-bottom: 0; }
+#timer-dialog.mini #tm-tv { display: none; }
+body:has(#bp.mini[open]) #timer-dialog.mini { bottom: calc(80px + 290px); }
 #timer-dialog h4 { margin: 18px 0 6px; font-size: 13px; color: var(--muted); }
 .tm-kind { display: flex; gap: 18px; }
 .tm-what { margin: 10px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

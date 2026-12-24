@@ -487,7 +487,11 @@
   <ol id="bp-list" class="bp-list"></ol>
 </dialog>
 <dialog id="timer-dialog">
-  <h3>⏰ Timers <span id="tm-tv" class="muted"></span></h3>
+  <div class="tm-head">
+    <h3>⏰ Timers <span id="tm-tv" class="muted"></span> <span id="tm-count" class="muted"></span></h3>
+    <button type="button" id="tm-mini" class="icon" title="Minimize: keep the page usable">▁</button>
+    <button type="button" id="tm-x" class="icon" title="Close">✕</button>
+  </div>
   <div class="tm-kind">
     <label class="check"><input type="radio" name="tm-kind" value="start" checked> ▶ Start playing</label>
     <label class="check"><input type="radio" name="tm-kind" value="stop"> ⏹ Stop</label>

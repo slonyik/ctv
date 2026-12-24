@@ -845,7 +845,8 @@ function openTimers(kind, what) {
   $("#tm-tv").textContent = "· " + (state.tvs.find((t) => t.id === state.tvId)?.name || "");
   timerForm();
   renderTimerList();
-  if (!$("#timer-dialog").open) $("#timer-dialog").showModal();
+  if (tm.mini) tmMinimize(false);
+  else if (!$("#timer-dialog").open) $("#timer-dialog").showModal();
   loadTimers(state.tvId);
 }
 function timerForm() {
@@ -863,12 +864,22 @@ function timerForm() {
 }
 function renderTimerList() {
   const list = state.timers[state.tvId] || [];
+  $("#tm-count").textContent = list.length ? `· ${list.length} set` : "";
   $("#tm-list").innerHTML = list.length ? list.map((t) => `<div class="tmi"><span>${t.kind === "stop" ? "⏹" : "▶"} ${esc(timerText(t))}${t.user ? ` <span class="muted">· ${esc(t.user)}</span>` : ""}</span><button class="link" data-tmdel="${t.id}">Cancel</button></div>`).join("")
     : '<p class="muted">No timers.</p>';
 }
 $$("#timer-dialog [name=tm-kind]").forEach((r) => r.addEventListener("change", timerForm));
 $("#tm-when").addEventListener("change", timerForm);
+const TM_MIN_TITLES = ["Minimize: keep the page usable", "Restore"];
+function tmMinimize(on) { minimizeDialog($("#timer-dialog"), $("#tm-mini"), on, TM_MIN_TITLES); tm.mini = on; }
+$("#tm-mini").addEventListener("click", () => tmMinimize(!tm.mini));
 $("#tm-close").addEventListener("click", () => $("#timer-dialog").close());
+$("#tm-x").addEventListener("click", () => $("#timer-dialog").close());
+$("#timer-dialog").addEventListener("close", () => {
+  if ($("#timer-dialog").open || !tm.mini) return;   // minimized or restored, not closed
+  $("#timer-dialog").classList.remove("mini"); tm.mini = false;
+  $("#tm-mini").textContent = "▁"; $("#tm-mini").title = TM_MIN_TITLES[0];
+});
 $("#np-timer").addEventListener("click", () => openTimers(currentPlayingId() ? "stop" : "start", null));
 $("#tm-list").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-tmdel]"); if (!b) return;
@@ -952,19 +963,23 @@ $("#bp-next").addEventListener("click", () => bpGo(bp.i + 1));
 $("#bp-list").addEventListener("click", (e) => { const li = e.target.closest("[data-bpi]"); if (li) bpGo(Number(li.dataset.bpi)); });
 $("#bp-close").addEventListener("click", () => $("#bp").close());
 // minimized: a small non-modal player in a corner that keeps playing while the page stays usable
-function bpMinimize(on) {
-  const dlg = $("#bp"), btn = $("#bp-min");
-  dlg.close();   // its "close" event comes after the reopen below, so it doesn't stop the video
+// a dialog shrunk to a corner: non-modal, so the page stays usable. Its "close" event comes after the reopen.
+function minimizeDialog(dlg, btn, on, [minTitle, restoreTitle]) {
+  dlg.close();
   dlg.classList.toggle("mini", on);
   if (on) dlg.show(); else dlg.showModal();
-  bp.mini = on;
   btn.textContent = on ? "⤢" : "▁";
-  btn.title = on ? "Restore the full player" : "Minimize: keep playing while you browse";
+  btn.title = on ? restoreTitle : minTitle;
+}
+const BP_MIN_TITLES = ["Minimize: keep playing while you browse", "Restore the full player"];
+function bpMinimize(on) {
+  minimizeDialog($("#bp"), $("#bp-min"), on, BP_MIN_TITLES);
+  bp.mini = on;
 }
 $("#bp-min").addEventListener("click", () => bpMinimize(!bp.mini));
 $("#bp").addEventListener("close", () => {
   if ($("#bp").open) return;   // minimized or restored, not closed
-  if (bp.mini) { $("#bp").classList.remove("mini"); bp.mini = false; $("#bp-min").textContent = "▁"; $("#bp-min").title = "Minimize: keep playing while you browse"; }
+  if (bp.mini) { $("#bp").classList.remove("mini"); bp.mini = false; $("#bp-min").textContent = "▁"; $("#bp-min").title = BP_MIN_TITLES[0]; }
   const v = $("#bp-video"); v.pause(); v.removeAttribute("src"); v.load(); });
 
 // ---------- detail drawer ----------

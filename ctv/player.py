@@ -71,6 +71,8 @@ class PlayerManager:
         self.sessions: dict[int, Session] = {}
         jobs.on_ready = self._on_job_ready
         jobs.in_use = self._in_use
+        self.after_end = None        # set by the timers: (tv_id, continues) -> True = stop here, don't advance
+        self.stopped_by_hand = None  # set by the timers: (tv_id) on Stop / power off
         db.run("UPDATE plays SET ended_at=COALESCE(ended_at, started_at) WHERE ended_at IS NULL")  # after restart
 
     # -- targets ------------------------------------------------------------
@@ -376,6 +378,8 @@ class PlayerManager:
         elif action == "resume":
             await t.resume()
         elif action == "stop":
+            if self.stopped_by_hand:
+                self.stopped_by_hand(tv_id)
             s.manual_stop = True
             if s.waiting is not None:   # don't start it when the download completes
                 self._left(s.waiting, but=s)
@@ -401,6 +405,8 @@ class PlayerManager:
         elif action == "wake":
             await t.wake()
         elif action == "power_off":
+            if self.stopped_by_hand:
+                self.stopped_by_hand(tv_id)
             if s.current is not None:   # stop first so the resume position is kept and the queue does not advance
                 s.manual_stop = True
                 try:
@@ -464,7 +470,10 @@ class PlayerManager:
                 ended_vid = s.current
                 reached_end = self._finish_current(s)
                 log.info("TV %s: video %s ended (%s)", s.tv_id, ended_vid, "watched to the end" if reached_end else "stopped")
-                if s.queue and reached_end:  # stop pressed on the TV remote mid-video: don't advance
+                continues = bool(s.queue) and reached_end   # stop pressed on the TV remote mid-video: don't advance
+                if self.after_end and self.after_end(s.tv_id, continues):
+                    continues = False                       # a "stop when this video ends" timer
+                if continues:
                     asyncio.create_task(self.play_next(s.tv_id))
             if state == STOPPED and not s.queue:
                 s.idle_since = s.idle_since or loop.time()

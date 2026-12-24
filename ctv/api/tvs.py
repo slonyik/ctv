@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from html import escape
 
@@ -176,6 +177,55 @@ async def queue_remove(request: Request, tv_id: int, vid: int):
         sess.queue.remove(vid)
     s._publish(sess)
     return sess.to_dict()
+
+
+# -- timers: start or stop playback later ---------------------------------------------------------
+class TimerBody(BaseModel):
+    tv_id: int | None = None
+    kind: str                       # start | stop
+    in_minutes: float | None = None
+    at: float | None = None         # unix seconds (the browser converts its local date and time)
+    after: str | None = None        # stop only: video | queue
+    video_ids: list[int] | None = None   # start: these, in order (replace the queue); none = what is queued then
+    label: str = ""
+    power_off: bool = False
+
+
+@router.get("/timers", dependencies=[VIEWER])
+async def list_timers(request: Request, tv_id: int | None = None):
+    return svc(request).timers.list(tv_id)
+
+
+@router.post("/timers", dependencies=[VIEWER])
+async def create_timer(request: Request, body: TimerBody):
+    s, user = svc(request), current_user(request)
+    try:
+        tv_id = s.player.tv(body.tv_id)["id"]
+    except TargetError as e:
+        raise HTTPException(409, str(e))
+    whens = [x is not None for x in (body.in_minutes, body.at, body.after)]
+    if sum(whens) != 1:
+        raise HTTPException(400, "Give one of: in how many minutes, a date and time, or when it ends")
+    fire_at = time.time() + body.in_minutes * 60 if body.in_minutes is not None else body.at
+    ids = None
+    if body.kind == "start" and body.video_ids:
+        rows = {r["id"]: r for r in s.db.all(
+            f"SELECT id, private, owner_id FROM videos WHERE id IN ({','.join('?' * len(body.video_ids))})", body.video_ids)}
+        ids = [i for i in body.video_ids if i in rows and access.can_see(user, rows[i])]
+        if not ids:
+            raise HTTPException(404, "No such video")
+    try:
+        return s.timers.create(tv_id, body.kind, fire_at=fire_at, after=body.after, video_ids=ids, label=body.label,
+                               power_off=body.power_off, user_id=user["id"] if user else None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.delete("/timers/{tid}", dependencies=[VIEWER])
+async def delete_timer(request: Request, tid: int):
+    if not svc(request).timers.delete(tid):
+        raise HTTPException(404, "No such timer")
+    return {"ok": True}
 
 
 # -- one-tap power for phone shortcuts and bookmarks ----------------------------------------------

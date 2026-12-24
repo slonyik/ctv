@@ -20,6 +20,7 @@ from .events import EventBus
 from .pipeline import JobManager
 from .player import PlayerManager
 from .scanner import Scanner
+from .timers import TimerManager
 from .updater import Updater
 
 log = logging.getLogger("ctv")
@@ -44,6 +45,7 @@ class Services:
     player: PlayerManager
     scanner: Scanner
     updater: Updater
+    timers: TimerManager
 
 
 def create_app(cfg: Config = config) -> FastAPI:
@@ -64,7 +66,9 @@ def create_app(cfg: Config = config) -> FastAPI:
         updater.is_idle = lambda: (not jobs.active() and not jobs.cutting and not scanner.status()["running"] and not any(
             s.current is not None and s.status.get("state") in ("PLAYING", "PAUSED", "TRANSITIONING")
             for s in player.sessions.values()))
-        app.state.svc = Services(cfg, db, bus, jobs, player, scanner, updater)
+        timers = TimerManager(db, bus, player)
+        app.state.svc = Services(cfg, db, bus, jobs, player, scanner, updater, timers)
+        timer_task = asyncio.create_task(timers.run_forever())
         scan_task = asyncio.create_task(scanner.run_forever())
         update_task = asyncio.create_task(updater.run_forever())
 
@@ -75,7 +79,7 @@ def create_app(cfg: Config = config) -> FastAPI:
         space_task = asyncio.create_task(jobs.enforce_space())   # e.g. the disk filled up while CTV was off
         log.info("CTV ready on http://%s:%s  data=%s", cfg.public_host or "<this-host>", cfg.port, cfg.data_dir)
         yield
-        for t in (scan_task, update_task, health_task, space_task):
+        for t in (scan_task, update_task, health_task, space_task, timer_task):
             t.cancel()
         for vid in list(jobs.jobs):
             jobs.cancel(vid)

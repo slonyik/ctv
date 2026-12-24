@@ -173,6 +173,21 @@ SCHEMA = [
     ALTER TABLE videos ADD COLUMN stream_only INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE users ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}';
     """,
+    # v9: timers: start or stop playback on a TV later (one-time)
+    """
+    CREATE TABLE timers (
+        id INTEGER PRIMARY KEY,
+        tv_id INTEGER NOT NULL REFERENCES tvs(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,             -- start | stop
+        fire_at REAL,                   -- unix time; NULL for "when it ends" stop timers
+        after TEXT,                     -- stop only: video | queue (instead of fire_at)
+        video_ids TEXT,                 -- start: JSON list of video ids; NULL = what is queued on the TV then
+        label TEXT NOT NULL DEFAULT '', -- what it plays, for the list
+        power_off INTEGER NOT NULL DEFAULT 0,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL
+    );
+    """,
 ]
 
 

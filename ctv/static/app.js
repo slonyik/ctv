@@ -340,6 +340,7 @@ async function bulk(action, ids) {
   const body = { action, sort: state.sort, order: state.order, filter: { ...filterObj(), ...streamsParam() }, tv_id: state.tvId };
   if (ids) body.ids = ids; else if (!state.allMatching) body.ids = [...state.selected];
   const count = ids ? ids.length : state.allMatching ? state.total : state.selected.size;
+  if (action === "timer") body.action = "ids";   // the playable ones in order, then the timer dialog
   if (action === "delete" && !confirm(`Delete ${count} video${count === 1 ? "" : "s"}?\n\nDownloaded videos: the file is deleted.\nVideos from server folders: only removed from the library (the file stays; a rescan adds it back unless you remove the folder in Settings).`)) return;
   if (action === "move") { const folder = await askFolder(); if (folder == null) return; body.folder = folder; }
   if (action === "share" && !confirm(`Share ${count} video${count === 1 ? "" : "s"} with everyone? All users (and guests, if guest mode is on) will see them.`)) return;
@@ -361,6 +362,12 @@ async function bulk(action, ids) {
   try {
     const r = await api("/api/videos/bulk", { method: "POST", body });
     if (action === "browser") { browserPlay(r.ids, r.skipped); return; }
+    if (action === "timer") {
+      if (!r.ids.length) { toast("Nothing playable selected", "error"); return; }
+      const pl = currentPlaylist();
+      openTimers("start", { ids: r.ids, label: pl && state.allMatching ? `Playlist: ${pl.name}` : r.ids.length === 1 ? ((await videoInfo(r.ids[0]))?.title || "1 video") : `${r.ids.length} videos` });
+      return;
+    }
     const changes = ["delete", "move", "pin", "unpin", "private", "share", "owner"];
     toast({ play: `Playing ${r.count} video(s) in order`, queue: `Queued ${r.count}`, delete: `Deleted ${r.count}`, move: `Moved ${r.count}`, pin: `Pinned ${r.count}`, unpin: `Unpinned ${r.count}`,
       private: `${r.count} made private`, share: `${r.count} shared`, owner: `Owner set on ${r.count}`, watched: `${r.count} marked watched`, unwatched: `${r.count} marked unwatched`,
@@ -727,6 +734,7 @@ $$(".tv-select").forEach((s) => s.addEventListener("change", () => { state.tvId 
 // ---------- now playing ----------
 async function refreshPlayer(tvId) {
   if (!tvId) return {};
+  loadTimers(tvId);
   try { const p = await api(`/api/player/${tvId}`); onPlayer(p); return p; } catch (err) { return { online: false, error: err.message }; }
 }
 let seeking = false, volTimer;
@@ -746,12 +754,15 @@ async function renderPlayer() {
   // UNKNOWN: some TVs report odd states while loading; Stop must stay reachable then
   const active = p && p.current && ["PLAYING", "PAUSED", "TRANSITIONING", "UNKNOWN"].includes(p.state);
   const waiting = p && p.waiting;   // the TV couldn't start it while downloading: starts when the download is complete
-  const show = !!p && (active || waiting || (p.queue && p.queue.length));
+  const timers = state.timers[state.tvId] || [];
+  const show = (!!p && (active || waiting || (p.queue && p.queue.length))) || timers.length > 0;
   $("#np").hidden = !show;
   if (!show) return;
+  $("#np-tnext").textContent = timers.length ? timerText(timers[0], true) + (timers.length > 1 ? ` +${timers.length - 1}` : "") : "";
+  if (!p) { $("#np-title").textContent = "Nothing playing"; $("#np-state").textContent = "timer set"; $("#np-thumb").src = PLACEHOLDER; return; }
   const id = waiting || p.current;
   const v = id ? await videoInfo(id) : null;
-  $("#np-title").textContent = v ? v.title : id ? "🔒 Private video" : active ? "Playing" : "Queue ready";
+  $("#np-title").textContent = v ? v.title : id ? "🔒 Private video" : active ? "Playing" : (p.queue || []).length ? "Queue ready" : "Nothing playing";
   $("#np-thumb").src = v ? thumbUrl(v) : PLACEHOLDER;
   $("#np-state").textContent = waiting ? "starts when the download is complete" :
     (p.state || "").toLowerCase() + (p.current_kind === "stream" ? " · streaming" : "");
@@ -803,6 +814,82 @@ $("#np-queue-list").addEventListener("click", async (e) => {
     return;
   }
   renderQueue();
+});
+
+// ---------- timers: start or stop playback on the TV later ----------
+state.timers = {};   // tv id -> pending timers (soonest first)
+const tm = { what: null };   // what a start timer plays: { ids, label }, or null = what is queued on the TV then
+async function loadTimers(tvId) {
+  if (!tvId) return;
+  try { state.timers[tvId] = await api(`/api/timers?tv_id=${tvId}`); } catch { return; }
+  if (tvId === state.tvId) { renderPlayer(); if ($("#timer-dialog").open) renderTimerList(); }
+}
+function whenText(t) {
+  if (!t.fire_at) return t.after === "video" ? "when the video ends" : "when the queue ends";
+  const d = new Date(t.fire_at * 1000), today = new Date().toDateString() === d.toDateString();
+  const clock = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return "at " + (today ? clock : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + " " + clock);
+}
+function timerText(t, short = false) {
+  if (t.kind === "stop") return (t.power_off ? (short ? "off " : "stop and turn off ") : "stop ") + whenText(t);
+  return short ? "start " + whenText(t) : `play ${t.label || "the queue"} ${whenText(t)}`;
+}
+function openTimers(kind, what) {
+  if (!state.tvId) { toast("No TV yet: add one on the TVs page", "error"); return; }
+  tm.what = what;
+  $(`#timer-dialog [name=tm-kind][value=${kind}]`).checked = true;
+  const at = new Date(Math.ceil((Date.now() + 3600e3) / 300e3) * 300e3);   // in an hour (on a 5-minute mark), local time for the input
+  $("#tm-at").value = new Date(at - at.getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
+  $("#tm-tv").textContent = "· " + (state.tvs.find((t) => t.id === state.tvId)?.name || "");
+  timerForm();
+  renderTimerList();
+  if (!$("#timer-dialog").open) $("#timer-dialog").showModal();
+  loadTimers(state.tvId);
+}
+function timerForm() {
+  const kind = $("#timer-dialog [name=tm-kind]:checked").value, sel = $("#tm-when");
+  const p = state.player[state.tvId] || {}, playing = p.current != null && ["PLAYING", "PAUSED", "TRANSITIONING"].includes(p.state);
+  for (const o of sel.options) if (o.dataset.stop != null) o.hidden = o.disabled = kind !== "stop" || !playing;
+  if (sel.selectedOptions[0]?.disabled) sel.value = "in";
+  $("#tm-in-box").hidden = sel.value !== "in";
+  $("#tm-at").hidden = sel.value !== "at";
+  const tv = state.tvs.find((t) => t.id === state.tvId);
+  $("#tm-off-row").hidden = kind !== "stop" || !(tv && tv.capabilities.includes("power_off"));
+  $("#tm-what").innerHTML = kind === "stop" ? '<span class="muted">Stops whatever is playing on the TV then.</span>'
+    : tm.what ? `Plays <b>${esc(tm.what.label)}</b> <span class="muted">(replaces the TV queue)</span>`
+    : `Plays what is queued on the TV then <span class="muted">(${(p.queue || []).length} now)</span>`;
+}
+function renderTimerList() {
+  const list = state.timers[state.tvId] || [];
+  $("#tm-list").innerHTML = list.length ? list.map((t) => `<div class="tmi"><span>${t.kind === "stop" ? "⏹" : "▶"} ${esc(timerText(t))}${t.user ? ` <span class="muted">· ${esc(t.user)}</span>` : ""}</span><button class="link" data-tmdel="${t.id}">Cancel</button></div>`).join("")
+    : '<p class="muted">No timers.</p>';
+}
+$$("#timer-dialog [name=tm-kind]").forEach((r) => r.addEventListener("change", timerForm));
+$("#tm-when").addEventListener("change", timerForm);
+$("#tm-close").addEventListener("click", () => $("#timer-dialog").close());
+$("#np-timer").addEventListener("click", () => openTimers(currentPlayingId() ? "stop" : "start", null));
+$("#tm-list").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-tmdel]"); if (!b) return;
+  try { await api(`/api/timers/${b.dataset.tmdel}`, { method: "DELETE" }); loadTimers(state.tvId); } catch (err) { toast(err.message, "error"); }
+});
+$("#tm-add").addEventListener("click", async () => {
+  const kind = $("#timer-dialog [name=tm-kind]:checked").value, when = $("#tm-when").value;
+  const body = { tv_id: state.tvId, kind, power_off: kind === "stop" && !$("#tm-off-row").hidden && $("#tm-off").checked };
+  if (when === "in") {
+    const m = Number($("#tm-min").value);
+    if (!(m > 0)) { toast("How many minutes?", "error"); return; }
+    body.in_minutes = m;
+  } else if (when === "at") {
+    const d = new Date($("#tm-at").value);   // the browser's local time
+    if (isNaN(d)) { toast("Choose a date and time", "error"); return; }
+    body.at = d.getTime() / 1000;
+  } else body.after = when;
+  if (kind === "start" && tm.what) { body.video_ids = tm.what.ids; body.label = tm.what.label; }
+  try {
+    const t = await api("/api/timers", { method: "POST", body });
+    toast("Timer set: " + timerText(t), "ok");
+    loadTimers(state.tvId);
+  } catch (err) { toast(err.message, "error"); }
 });
 
 // ---------- browser player: a list of finished videos, played in order here (the TV is not touched) ----------
@@ -898,6 +985,7 @@ async function openDrawer(id) {
       ${ch && v.stream_only && v.status !== "failed" ? '<button data-d="keep" title="Download it into the library">⤓ Download to library</button>' : ""}
       ${resumeAt ? `<button data-d="start">⏮ From ${start ? fmt.dur(start) : "start"}</button>` : ""}
       <button data-d="queue">＋ Queue</button>
+      ${!["failed", "cancelled"].includes(v.status) ? '<button data-d="timer" title="Play it on the TV later, at a time you choose">⏰ Play later…</button>' : ""}
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
       ${editTrim ? `<button data-d="edit" title="Choose start and end points, or cut the file">${trimOpen ? "✂ Close editor" : "✂ Edit"}</button>` : ""}
       ${ch && ACTIVE.includes(v.status) ? `<button data-d="cancel">${v.stream_only ? "Stop streaming" : "Cancel download"}</button>` : ""}
@@ -1061,6 +1149,7 @@ $("#drawer-body").addEventListener("click", async (e) => {
         return;
       }
       case "browser": browserPlay([id]); return;
+      case "timer": openTimers("start", { ids: [id], label: v ? v.title : `#${id}` }); return;
       case "cancel": await api(`/api/jobs/${id}/cancel`, { method: "POST" }); break;
       case "retry": await api(`/api/videos/${id}/retry`, { method: "POST" }); closeDrawer(); toast("Retrying", "ok"); return;
       case "move": { const folder = await askFolder(); if (folder == null) return; await api(`/api/videos/${id}`, { method: "PATCH", body: { folder } }); break; }
@@ -1533,6 +1622,7 @@ function connectEvents() {
     if (m.type === "job") onJob(m);
     else if (m.type === "player") onPlayer(m);
     else if (m.type === "toast") toast(m.message, m.level || "info");
+    else if (m.type === "timers") loadTimers(m.tv_id);
     else if (m.type === "scan") onScan(m);
     else if (m.type === "update") renderUpdates(m);
     else if (m.type === "update_log") { const l = $("#upd-log"); l.textContent += (l.textContent ? "\n" : "") + m.line; l.scrollTop = l.scrollHeight; if (updState) updState.log = null; }

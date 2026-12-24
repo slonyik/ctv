@@ -77,6 +77,17 @@ dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser m
 - **Playlists:** a playlist link with *play* plays the first video and queues the rest. With *queue* or *download*
   it queues or downloads every video.
 
+## Start or stop playing later (timers, sleep timer)
+
+- **Play something later:** open the video (or select videos, or a playlist and *select all*) and press **⏰ Play later…**.
+  Choose *in N min* or *at* a date and time. At that time it replaces the TV queue and starts; the TV is turned on if
+  it is off.
+- **Sleep timer:** press **⏰** in the now-playing bar and choose **Stop**: in N minutes, at a time, *when this video
+  ends* or *when the queue ends*. Tick *also turn the TV off* to switch it off too.
+- **Start the queue later:** ⏰ in the now-playing bar → *Start playing* plays what is queued on the TV at that time.
+- The pending timers are listed in the same dialog (and the next one in the now-playing bar); *Cancel* removes one.
+  Timers fire once. Pressing Stop yourself cancels a *when it ends* timer.
+
 ## Watch a video without keeping it
 
 Pick **▶ Play without saving** in the dropdown (or send `action=stream`). It starts on the TV just like *Play now*, but the

@@ -202,7 +202,7 @@ async def bulk(request: Request, body: Bulk):
     s, user = svc(request), current_user(request)
     if body.ids is not None:
         ids = body.ids
-        if body.action in ("play", "queue", "browser"):  # keep the order the user sees
+        if body.action in ("play", "queue", "browser", "ids"):  # keep the order the user sees
             order = library.matching_ids(s.db, library.Filter.from_dict(body.filter or {}), body.sort, body.order, user)
             pos = {v: i for i, v in enumerate(order)}
             ids = sorted(ids, key=lambda i: pos.get(i, len(pos)))
@@ -210,7 +210,7 @@ async def bulk(request: Request, body: Bulk):
         ids = library.matching_ids(s.db, library.Filter.from_dict(body.filter), body.sort, body.order, user)
     else:
         raise HTTPException(400, "Give ids or filter")
-    if body.action not in ("play", "queue", "browser") and user is None:
+    if body.action not in ("play", "queue", "browser", "ids") and user is None:
         raise HTTPException(401, "Sign in first")   # guests may only play
     # only videos this user may see, and for changes only their own (admins: all)
     rows = {r["id"]: r for r in s.db.all(
@@ -222,7 +222,7 @@ async def bulk(request: Request, body: Bulk):
             raise HTTPException(400, "No such user")
     if body.action == "playlist":
         pl = playlists.changeable(s.db, user, body.playlist_id)
-    check = access.can_see if body.action in ("play", "queue", "browser", "watched", "unwatched", "playlist") else access.can_change
+    check = access.can_see if body.action in ("play", "queue", "browser", "ids", "watched", "unwatched", "playlist") else access.can_change
     allowed = [i for i in ids if i in rows and check(user, rows[i])]
     skipped, ids = len(ids) - len(allowed), allowed
     if body.action == "move":
@@ -271,6 +271,11 @@ async def bulk(request: Request, body: Bulk):
                                    user_id=user["id"] if user else None)
         except TargetError as e:
             raise HTTPException(409, str(e))
+    elif body.action == "ids":   # nothing changes: the playable ones, in order (e.g. for a timer)
+        ok = {r["id"] for r in s.db.all(
+            f"SELECT id FROM videos WHERE id IN ({','.join('?' * len(ids))}) AND status NOT IN ('failed','cancelled')", ids)} if ids else set()
+        playable = [i for i in ids if i in ok]
+        return {"ok": True, "count": len(playable), "ids": playable, "skipped": skipped + len(ids) - len(playable)}
     elif body.action == "browser":   # nothing changes: the finished files, in order, for the browser player
         done = {r["id"] for r in s.db.all(
             f"SELECT id FROM videos WHERE id IN ({','.join('?' * len(ids))}) AND status='done'", ids)} if ids else set()

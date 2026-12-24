@@ -137,7 +137,7 @@ def control(target, current):
     s.current = current
     target.stop = lambda: calls.append("stop") or asyncio.sleep(0)
     target.power_off = lambda: calls.append("off") or asyncio.sleep(0)
-    pm = SimpleNamespace(target=lambda i: target, session=lambda i: s, _ensure_monitor=lambda s: None, _publish=lambda s: None,
+    pm = SimpleNamespace(target=lambda i: target, session=lambda i: s, _ensure_monitor=lambda s: None, stopped_by_hand=None, _publish=lambda s: None,
                          _left=lambda vid, but=None: calls.append(f"left {vid}"))
     asyncio.run(PlayerManager.control(pm, 1, "power_off"))
     return calls, s

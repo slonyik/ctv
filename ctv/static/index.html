@@ -139,6 +139,7 @@
         <button data-bulk="play" class="primary" title="Play these in order (replaces the TV queue)">▶ Play all</button>
         <button data-bulk="queue">＋ Queue</button>
         <button data-bulk="browser" title="Play these in order here in the browser (the TV is not affected)">▶ Play in browser</button>
+        <button data-bulk="timer" title="Play these on the TV later, at a time you choose">⏰ Play later…</button>
         <button data-bulk="move" class="member-only">Move to folder…</button>
         <button data-bulk="pin" class="member-only">★ Pin</button>
         <button data-bulk="unpin" class="member-only">☆ Unpin</button>
@@ -400,6 +401,7 @@
     <button id="np-next" class="icon" title="Next in queue">⏭</button>
     <button id="np-off" class="icon" title="Stop and turn the TV off" hidden>⏻</button>
     <label class="vol" title="Volume">🔊 <input id="np-vol" type="range" min="0" max="100"></label>
+    <button id="np-timer" class="link" title="Timers: start or stop playback later">⏰ <span id="np-tnext"></span></button>
     <button id="np-queue" class="link" title="Show queue">Queue <span id="np-qcount" class="pill">0</span></button>
     <select id="np-tv" class="tv-select" title="TV being controlled"></select>
   </div>
@@ -482,6 +484,28 @@
     <label class="check"><input id="bp-auto" type="checkbox" checked> Play next automatically</label>
   </div>
   <ol id="bp-list" class="bp-list"></ol>
+</dialog>
+<dialog id="timer-dialog">
+  <h3>⏰ Timers <span id="tm-tv" class="muted"></span></h3>
+  <div class="tm-kind">
+    <label class="check"><input type="radio" name="tm-kind" value="start" checked> ▶ Start playing</label>
+    <label class="check"><input type="radio" name="tm-kind" value="stop"> ⏹ Stop</label>
+  </div>
+  <p id="tm-what" class="tm-what"></p>
+  <div class="tm-when">
+    <select id="tm-when">
+      <option value="in">in</option>
+      <option value="at">at</option>
+      <option value="video" data-stop>when this video ends</option>
+      <option value="queue" data-stop>when the queue ends</option>
+    </select>
+    <span id="tm-in-box"><input id="tm-min" type="number" min="1" max="43200" step="1" value="30"> min</span>
+    <input id="tm-at" type="datetime-local">
+  </div>
+  <label id="tm-off-row" class="check"><input id="tm-off" type="checkbox"> also turn the TV off</label>
+  <menu><button type="button" id="tm-close">Close</button><button type="button" id="tm-add" class="primary">Set timer</button></menu>
+  <h4>Set on this TV</h4>
+  <div id="tm-list" class="tm-list"></div>
 </dialog>
 <dialog id="pick-dialog">
   <form method="dialog">

@@ -232,6 +232,18 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; ma
 #add-ip-input { min-width: 280px; }
 @media (max-width: 700px) { .top { position: static; } #add-ip-input { min-width: 0; flex: 1; } }
 #cfg-dialog { max-width: 560px; }
+#timer-dialog { width: min(460px, calc(100vw - 32px)); }
+#timer-dialog input[type=radio], #timer-dialog input[type=checkbox] { display: inline; width: auto; margin: 0 6px 0 0; }
+#timer-dialog h4 { margin: 18px 0 6px; font-size: 13px; color: var(--muted); }
+.tm-kind { display: flex; gap: 18px; }
+.tm-what { margin: 10px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-when { display: flex; gap: 8px; align-items: center; }
+.tm-when select, .tm-when input { display: inline-block; margin: 6px 0; }
+.tm-when select { width: auto; }
+#tm-min { width: 6em; }
+#tm-at { width: auto; flex: 1; }
+.tm-list .tmi { display: flex; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.tm-list .tmi span { flex: 1; }
 #cfg-dialog ul { margin: 4px 0 10px; padding-left: 20px; }
 #cfg-dialog .bad { color: var(--err); }
 #cfg-dialog label { display: flex; margin: 10px 0; }

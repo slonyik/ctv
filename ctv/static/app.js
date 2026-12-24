@@ -887,6 +887,8 @@ async function openDrawer(id) {
   const start = v.play_start || 0, end = v.play_end ?? v.duration ?? 0;
   const resumeAt = v.my_resume_position > Math.max(30, start + 1) && (!end || v.my_resume_position < end - 30) && done ? v.my_resume_position : 0;
   const editTrim = done && ch && v.duration > 2;
+  if (state.trimOpen !== id) state.trimOpen = null;   // another video: the editor starts closed
+  const trimOpen = editTrim && state.trimOpen === id;
   const row = (k, val) => (val == null || val === "" || val === "–" ? "" : `<dt>${k}</dt><dd>${val}</dd>`);
   $("#drawer-body").innerHTML = `
     <div class="hero">${done ? `<video controls preload="${editTrim ? "metadata" : "none"}" poster="${thumbUrl(v)}" src="/media/${v.id}${fileVer(v)}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
@@ -897,6 +899,7 @@ async function openDrawer(id) {
       ${resumeAt ? `<button data-d="start">⏮ From ${start ? fmt.dur(start) : "start"}</button>` : ""}
       <button data-d="queue">＋ Queue</button>
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
+      ${editTrim ? `<button data-d="edit" title="Choose start and end points, or cut the file">${trimOpen ? "✂ Close editor" : "✂ Edit"}</button>` : ""}
       ${ch && ACTIVE.includes(v.status) ? `<button data-d="cancel">${v.stream_only ? "Stop streaming" : "Cancel download"}</button>` : ""}
       ${ch && !v.private ? '<button data-d="move">Move…</button>' : ""}
       ${ch ? `<button data-d="pin">${v.pinned ? "☆ Unpin" : "★ Pin"}</button><button data-d="rename">Rename</button>` : ""}
@@ -906,7 +909,7 @@ async function openDrawer(id) {
       ${done ? `<a href="/media/${v.id}" download><button>Download file</button></a>` : ""}
       ${ch ? `<button data-d="delete" class="danger">${v.external ? "Remove from library" : "Delete"}</button>` : ""}
     </div>
-    ${editTrim ? `<div class="trim">
+    ${editTrim ? `<div class="trim"${trimOpen ? "" : " hidden"}>
       <div class="trim-bar" id="trim-bar" title="Drag the handles to choose which part plays"><div class="trim-sel"></div>
         <span class="trim-h" data-h="s" tabindex="0" role="slider" aria-label="Start point"></span><span class="trim-h" data-h="e" tabindex="0" role="slider" aria-label="End point"></span></div>
       <div class="trim-row">
@@ -918,8 +921,8 @@ async function openDrawer(id) {
         <button data-trim="reset">Reset</button><button data-trim="save" class="primary" disabled>Save</button></div>
     </div>` : ""}
     <dl>
-      ${trimmed(v) && !editTrim ? row("Part", trimText(v)) : ""}
-      ${v.cutting && !editTrim ? row("Cut", "✂ cutting…") : ""}
+      ${trimmed(v) ? `<dt data-trim-info${trimOpen ? " hidden" : ""}>Part</dt><dd data-trim-info${trimOpen ? " hidden" : ""}>${trimText(v)}</dd>` : ""}
+      ${v.cutting ? `<dt data-trim-info${trimOpen ? " hidden" : ""}>Cut</dt><dd data-trim-info${trimOpen ? " hidden" : ""}>✂ cutting…</dd>` : ""}
       ${v.original ? `<dt>Original</dt><dd>kept as <span class="muted">${esc(v.original.name)}</span>, ${fmt.size(v.original.filesize)} · removed first when space runs low
         ${ch ? '<button data-d="uncut" class="small">↶ Undo cut</button>' : ""}
         ${v.original.lead_in > 0 ? `<br><span class="muted">Cut at a keyframe ${v.original.lead_in.toFixed(1)} s before the start point (playback skips it)</span>` : ""}</dd>` : ""}
@@ -1038,7 +1041,7 @@ function trimEditor(v) {
   render();
 }
 $("#drawer-close").addEventListener("click", () => closeDrawer());
-function closeDrawer() { const vid = $("#drawer video"); if (vid) vid.pause(); $("#drawer").hidden = true; }
+function closeDrawer() { state.trimOpen = null; const vid = $("#drawer video"); if (vid) vid.pause(); $("#drawer").hidden = true; }
 $("#drawer-body").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-d]"); if (!b) return;
   const id = Number($("#drawer").dataset.id), v = state.videoCache.get(id);
@@ -1048,6 +1051,15 @@ $("#drawer-body").addEventListener("click", async (e) => {
       case "start": await playOnTv(id, true); break;
       case "queue": await bulk("queue", [id]); break;
       case "keep": await keepVideo(id); openDrawer(id); return;
+      case "edit": {
+        state.trimOpen = state.trimOpen === id ? null : id;
+        const open = state.trimOpen === id;
+        $("#drawer .trim").hidden = !open;
+        $$("#drawer [data-trim-info]").forEach((el) => (el.hidden = open));
+        b.textContent = open ? "✂ Close editor" : "✂ Edit";
+        if (open) $("#drawer .trim").scrollIntoView({ block: "nearest", behavior: "smooth" });
+        return;
+      }
       case "browser": browserPlay([id]); return;
       case "cancel": await api(`/api/jobs/${id}/cancel`, { method: "POST" }); break;
       case "retry": await api(`/api/videos/${id}/retry`, { method: "POST" }); closeDrawer(); toast("Retrying", "ok"); return;

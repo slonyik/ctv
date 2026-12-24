@@ -813,7 +813,7 @@ function browserPlay(ids, skipped = 0) {
   if (skipped) toast(`Playing ${ids.length} in the browser${note}`, "info");
   closeDrawer();
   bp.ids = ids;
-  $("#bp").showModal();
+  if ($("#bp").open) bpMinimize(false); else $("#bp").showModal();
   bpGo(0);
 }
 async function bpGo(i) {
@@ -862,7 +862,21 @@ $("#bp-prev").addEventListener("click", () => bpGo(bp.i - 1));
 $("#bp-next").addEventListener("click", () => bpGo(bp.i + 1));
 $("#bp-list").addEventListener("click", (e) => { const li = e.target.closest("[data-bpi]"); if (li) bpGo(Number(li.dataset.bpi)); });
 $("#bp-close").addEventListener("click", () => $("#bp").close());
-$("#bp").addEventListener("close", () => { const v = $("#bp-video"); v.pause(); v.removeAttribute("src"); v.load(); });
+// minimized: a small non-modal player in a corner that keeps playing while the page stays usable
+function bpMinimize(on) {
+  const dlg = $("#bp"), btn = $("#bp-min");
+  dlg.close();   // its "close" event comes after the reopen below, so it doesn't stop the video
+  dlg.classList.toggle("mini", on);
+  if (on) dlg.show(); else dlg.showModal();
+  bp.mini = on;
+  btn.textContent = on ? "⤢" : "▁";
+  btn.title = on ? "Restore the full player" : "Minimize: keep playing while you browse";
+}
+$("#bp-min").addEventListener("click", () => bpMinimize(!bp.mini));
+$("#bp").addEventListener("close", () => {
+  if ($("#bp").open) return;   // minimized or restored, not closed
+  if (bp.mini) { $("#bp").classList.remove("mini"); bp.mini = false; $("#bp-min").textContent = "▁"; $("#bp-min").title = "Minimize: keep playing while you browse"; }
+  const v = $("#bp-video"); v.pause(); v.removeAttribute("src"); v.load(); });
 
 // ---------- detail drawer ----------
 async function openDrawer(id) {

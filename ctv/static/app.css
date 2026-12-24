@@ -247,6 +247,10 @@ dialog.bp { width: min(1100px, calc(100vw - 32px)); max-width: none; max-height:
 .bp-list { margin: 0; padding-left: 28px; max-height: 24vh; overflow-y: auto; font-size: 13px; }
 .bp-list li { padding: 3px 4px; cursor: pointer; border-radius: 6px; }
 .bp-list li:hover { background: var(--bg3); }
+dialog.bp.mini { position: fixed; inset: auto auto 80px 16px; margin: 0; width: min(360px, calc(100vw - 32px)); z-index: 50; padding: 8px; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+.bp.mini .bp-ctl, .bp.mini .bp-list, .bp.mini #bp-count, .bp.mini .bp-error { display: none; }
+.bp.mini .bp-head { margin-bottom: 6px; }
+.bp.mini video { max-height: 30vh; }
 .bp-list li.cur { color: var(--accent); font-weight: 600; }
 
 /* sign-in & roles */

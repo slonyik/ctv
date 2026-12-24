@@ -11,6 +11,8 @@ import json
 import logging
 import time
 
+from . import access
+from .auth import get_user
 from .db import DB, now
 from .events import EventBus
 from .targets import TargetError
@@ -32,15 +34,18 @@ class TimerManager:
     def list(self, tv_id: int | None = None) -> list[dict]:
         where, args = ("WHERE t.tv_id=?", [tv_id]) if tv_id is not None else ("", [])
         rows = self.db.all(
-            "SELECT t.*, u.username AS user FROM timers t LEFT JOIN users u ON u.id = t.user_id "
+            "SELECT t.*, u.username AS user, p.name AS playlist FROM timers t LEFT JOIN users u ON u.id = t.user_id "
+            "LEFT JOIN playlists p ON p.id = t.playlist_id "
             f"{where} ORDER BY t.fire_at IS NULL, t.fire_at, t.id", args)
         for r in rows:
             r["video_ids"] = json.loads(r["video_ids"]) if r["video_ids"] else None
             r["power_off"] = bool(r["power_off"])
+            if r["playlist_id"]:
+                r["label"] = f"Playlist: {r['playlist']}"   # follows a rename
         return rows
 
     def create(self, tv_id: int, kind: str, *, fire_at: float | None = None, after: str | None = None,
-               video_ids: list[int] | None = None, label: str = "", power_off: bool = False,
+               video_ids: list[int] | None = None, playlist_id: int | None = None, label: str = "", power_off: bool = False,
                user_id: int | None = None) -> dict:
         if kind not in ("start", "stop"):
             raise ValueError("A timer starts or stops playback")
@@ -58,10 +63,12 @@ class TimerManager:
             if fire_at > time.time() + MAX_AHEAD_SECONDS:
                 raise ValueError("Timers can be set up to 30 days ahead")
         if kind == "stop":
-            video_ids = None
+            video_ids = playlist_id = None
+        if playlist_id is not None:
+            video_ids = None   # the playlist as it is when the timer fires
         tid = self.db.insert("timers", {
             "tv_id": tv_id, "kind": kind, "fire_at": fire_at, "after": after,
-            "video_ids": json.dumps(video_ids) if video_ids else None, "label": label[:200],
+            "video_ids": json.dumps(video_ids) if video_ids else None, "playlist_id": playlist_id, "label": label[:200],
             "power_off": 1 if power_off else 0, "user_id": user_id, "created_at": now()})
         log.info("timer %s set on TV %s: %s%s%s", tid, tv_id, kind, f" {label}" if label else "",
                  f" at {time.strftime('%Y-%m-%d %H:%M', time.localtime(fire_at))}" if fire_at else f" when the {after} ends")
@@ -125,6 +132,10 @@ class TimerManager:
                                        f"Timer: {'turned ' + tv['name'] + ' off' if r['power_off'] else 'stopped ' + tv['name']}"})
             return
         ids = json.loads(r["video_ids"]) if r["video_ids"] else None
+        if r.get("playlist_id"):
+            ids = self.playlist_videos(r["playlist_id"], r["user_id"])
+            if not ids:
+                raise TargetError(f"{r['label'] or 'the playlist'} has nothing to play")
         if ids:
             ok = {x["id"] for x in self.db.all(
                 f"SELECT id FROM videos WHERE id IN ({','.join('?' * len(ids))}) AND status NOT IN ('failed','cancelled')", ids)}
@@ -140,6 +151,18 @@ class TimerManager:
         if s.current is None and s.waiting is None:
             raise TargetError(f"could not start {r['label'] or 'playback'} on {tv['name']}")
         self.bus.publish("toast", {"level": "info", "message": f"Timer: playing {r['label'] or 'the queue'} on {tv['name']}"})
+
+    def playlist_videos(self, pid: int, user_id: int | None) -> list[int]:
+        """The playlist's videos in its order, as the timer's owner may see them now."""
+        user = get_user(self.db, user_id) if user_id is not None else None
+        cond, args = access.visible_sql(user)
+        return [r["video_id"] for r in self.db.all(
+            "SELECT i.video_id FROM playlist_items i JOIN videos v ON v.id = i.video_id WHERE i.playlist_id=? "
+            f"{'AND ' + cond if cond else ''} ORDER BY i.position", [pid, *args])]
+
+    def playlist_deleted(self, tv_ids: list[int]) -> None:
+        for tv_id in set(tv_ids):
+            self._changed_now(tv_id)
 
     # -- "when it ends" (called by the player) -----------------------------------------------------
     def _after_end(self, tv_id: int, continues: bool) -> bool:

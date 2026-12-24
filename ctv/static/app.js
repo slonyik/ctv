@@ -365,7 +365,8 @@ async function bulk(action, ids) {
     if (action === "timer") {
       if (!r.ids.length) { toast("Nothing playable selected", "error"); return; }
       const pl = currentPlaylist();
-      openTimers("start", { ids: r.ids, label: pl && state.allMatching ? `Playlist: ${pl.name}` : r.ids.length === 1 ? ((await videoInfo(r.ids[0]))?.title || "1 video") : `${r.ids.length} videos` });
+      if (pl && state.allMatching && state.sort === "position") { openTimers("start", { playlist_id: pl.id, label: `Playlist: ${pl.name}` }); return; }
+      openTimers("start", { ids: r.ids, label: r.ids.length === 1 ? ((await videoInfo(r.ids[0]))?.title || "1 video") : `${r.ids.length} videos` });
       return;
     }
     const changes = ["delete", "move", "pin", "unpin", "private", "share", "owner"];
@@ -496,6 +497,7 @@ function renderPlBar() {
   $("#pl-owner").textContent = `· ${p.n} video${p.n === 1 ? "" : "s"}${p.owner ? " · by " + p.owner : ""}${p.can_change ? " · use ↑ ↓ ✕ to arrange it" : ""}`;
   $("#pl-edit").hidden = !p.can_change;
 }
+$("#pl-timer").addEventListener("click", () => { const p = currentPlaylist(); if (p) openTimers("start", { playlist_id: p.id, label: `Playlist: ${p.name}` }); });
 async function playlistItem(act, id) {
   const p = currentPlaylist(); if (!p) return;
   const i = state.items.findIndex((v) => v.id === id);
@@ -856,7 +858,7 @@ function timerForm() {
   const tv = state.tvs.find((t) => t.id === state.tvId);
   $("#tm-off-row").hidden = kind !== "stop" || !(tv && tv.capabilities.includes("power_off"));
   $("#tm-what").innerHTML = kind === "stop" ? '<span class="muted">Stops whatever is playing on the TV then.</span>'
-    : tm.what ? `Plays <b>${esc(tm.what.label)}</b> <span class="muted">(replaces the TV queue)</span>`
+    : tm.what ? `Plays <b>${esc(tm.what.label)}</b> <span class="muted">(${tm.what.playlist_id ? "as it is then; " : ""}replaces the TV queue)</span>`
     : `Plays what is queued on the TV then <span class="muted">(${(p.queue || []).length} now)</span>`;
 }
 function renderTimerList() {
@@ -884,7 +886,7 @@ $("#tm-add").addEventListener("click", async () => {
     if (isNaN(d)) { toast("Choose a date and time", "error"); return; }
     body.at = d.getTime() / 1000;
   } else body.after = when;
-  if (kind === "start" && tm.what) { body.video_ids = tm.what.ids; body.label = tm.what.label; }
+  if (kind === "start" && tm.what) { if (tm.what.playlist_id) body.playlist_id = tm.what.playlist_id; else body.video_ids = tm.what.ids; body.label = tm.what.label; }
   try {
     const t = await api("/api/timers", { method: "POST", body });
     toast("Timer set: " + timerText(t), "ok");

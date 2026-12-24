@@ -187,6 +187,7 @@ class TimerBody(BaseModel):
     at: float | None = None         # unix seconds (the browser converts its local date and time)
     after: str | None = None        # stop only: video | queue
     video_ids: list[int] | None = None   # start: these, in order (replace the queue); none = what is queued then
+    playlist_id: int | None = None       # start: this playlist as it is when the timer fires
     label: str = ""
     power_off: bool = False
 
@@ -208,14 +209,21 @@ async def create_timer(request: Request, body: TimerBody):
         raise HTTPException(400, "Give one of: in how many minutes, a date and time, or when it ends")
     fire_at = time.time() + body.in_minutes * 60 if body.in_minutes is not None else body.at
     ids = None
-    if body.kind == "start" and body.video_ids:
+    if body.kind == "start" and body.playlist_id is not None:
+        if user is None:
+            raise HTTPException(401, "Sign in first")
+        pl = s.db.one("SELECT name FROM playlists WHERE id=?", [body.playlist_id])
+        if not pl:
+            raise HTTPException(404, "No such playlist")
+        body.label = f"Playlist: {pl['name']}"
+    elif body.kind == "start" and body.video_ids:
         rows = {r["id"]: r for r in s.db.all(
             f"SELECT id, private, owner_id FROM videos WHERE id IN ({','.join('?' * len(body.video_ids))})", body.video_ids)}
         ids = [i for i in body.video_ids if i in rows and access.can_see(user, rows[i])]
         if not ids:
             raise HTTPException(404, "No such video")
     try:
-        return s.timers.create(tv_id, body.kind, fire_at=fire_at, after=body.after, video_ids=ids, label=body.label,
+        return s.timers.create(tv_id, body.kind, fire_at=fire_at, after=body.after, video_ids=ids, playlist_id=body.playlist_id if body.kind == "start" else None, label=body.label,
                                power_off=body.power_off, user_id=user["id"] if user else None)
     except ValueError as e:
         raise HTTPException(400, str(e))

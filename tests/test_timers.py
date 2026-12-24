@@ -174,3 +174,46 @@ def test_timers_overdue_after_a_restart_are_dropped_unless_just_missed(tmp_path)
     assert [r["id"] for r in db.all("SELECT id FROM timers")] == [just]
     asyncio.run(tm.fire_due())
     assert calls == ["stop"] and db.all("SELECT id FROM timers") == []
+
+
+def test_playlist_timer_plays_the_playlist_as_it_is_when_it_fires(tv):
+    t = tv
+    pid = t.c.post("/api/playlists", json={"name": "Morning"}).json()["id"]
+    t.c.post("/api/videos/bulk", json={"action": "playlist", "ids": [t.ids[2]], "playlist_id": pid})
+    r = t.c.post("/api/timers", json={"tv_id": t.tv_id, "kind": "start", "at": soon(1), "playlist_id": pid})
+    assert r.status_code == 200, r.text
+    assert r.json()["label"] == "Playlist: Morning" and r.json()["video_ids"] is None
+    # changed after the timer was set: the new videos play, in the playlist's order
+    t.c.post("/api/videos/bulk", json={"action": "playlist", "ids": [t.ids[0]], "playlist_id": pid})
+    t.c.patch(f"/api/playlists/{pid}", json={"name": "Wake up"})
+    assert timers(t)[0]["label"] == "Playlist: Wake up"
+    until(lambda: t.fake.played)
+    assert t.fake.played[0].endswith(f"/media/{t.ids[2]}.mp4")
+    assert t.svc.player.session(t.tv_id).queue == [t.ids[0]]
+
+
+def test_deleting_the_playlist_removes_its_timers(tv):
+    t = tv
+    pid = t.c.post("/api/playlists", json={"name": "Evening"}).json()["id"]
+    t.c.post("/api/timers", json={"tv_id": t.tv_id, "kind": "start", "in_minutes": 30, "playlist_id": pid})
+    t.c.post("/api/timers", json={"tv_id": t.tv_id, "kind": "stop", "in_minutes": 60})
+    assert len(timers(t)) == 2
+    assert t.c.delete(f"/api/playlists/{pid}").status_code == 200
+    assert [x["kind"] for x in timers(t)] == ["stop"]
+
+
+def test_playlist_timer_plays_only_what_its_owner_may_see(tv):
+    t = tv
+    pid = t.c.post("/api/playlists", json={"name": "Mixed"}).json()["id"]
+    t.c.post("/api/videos/bulk", json={"action": "playlist", "ids": t.ids, "playlist_id": pid})
+    other = t.svc.db.insert("users", {"username": "bob", "password_hash": "x", "is_admin": 0, "api_token": "bob-token", "created_at": now()})
+    admin = t.svc.db.one("SELECT id FROM users WHERE is_admin=1")["id"]
+    t.svc.db.update("videos", t.ids[1], {"private": 1, "owner_id": admin})
+    assert t.svc.timers.playlist_videos(pid, other) == [t.ids[0], t.ids[2]]
+    assert t.svc.timers.playlist_videos(pid, None) == [t.ids[0], t.ids[2]]
+    assert t.svc.timers.playlist_videos(pid, admin) == t.ids
+
+
+def test_missing_playlist_is_refused(tv):
+    r = tv.c.post("/api/timers", json={"tv_id": tv.tv_id, "kind": "start", "in_minutes": 5, "playlist_id": 999})
+    assert r.status_code == 404

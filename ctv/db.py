@@ -188,6 +188,10 @@ SCHEMA = [
         created_at TEXT NOT NULL
     );
     """,
+    # v10: a start timer can play a playlist as it is when the timer fires (deleted with the playlist)
+    """
+    ALTER TABLE timers ADD COLUMN playlist_id INTEGER REFERENCES playlists(id) ON DELETE CASCADE;
+    """,
 ]
 
 

@@ -79,9 +79,11 @@ dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser m
 
 ## Start or stop playing later (timers, sleep timer)
 
-- **Play something later:** open the video (or select videos, or a playlist and *select all*) and press **⏰ Play later…**.
-  Choose *in N min* or *at* a date and time. At that time it replaces the TV queue and starts; the TV is turned on if
-  it is off.
+- **Play something later:** open the video (or select videos) and press **⏰ Play later…**. Choose *in N min* or *at* a
+  date and time. At that time it replaces the TV queue and starts; the TV is turned on if it is off.
+- **Play a playlist later:** open the playlist (*Filters → Playlist*) and press **⏰ Play later…** in its bar. It plays the
+  playlist as it is at that time, in its order: videos you add or remove meanwhile count. Deleting the playlist removes
+  its timers.
 - **Sleep timer:** press **⏰** in the now-playing bar and choose **Stop**: in N minutes, at a time, *when this video
   ends* or *when the queue ends*. Tick *also turn the TV off* to switch it off too.
 - **Start the queue later:** ⏰ in the now-playing bar → *Start playing* plays what is queued on the TV at that time.

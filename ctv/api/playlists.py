@@ -93,7 +93,9 @@ async def delete_playlist(request: Request, pid: int):
     """Deletes the list only; its videos stay in the library."""
     s = svc(request)
     changeable(s.db, current_user(request), pid)
-    s.db.run("DELETE FROM playlists WHERE id=?", [pid])
+    timer_tvs = [r["tv_id"] for r in s.db.all("SELECT tv_id FROM timers WHERE playlist_id=?", [pid])]
+    s.db.run("DELETE FROM playlists WHERE id=?", [pid])   # its timers go with it
+    s.timers.playlist_deleted(timer_tvs)
     s.bus.publish("video_updated", {"video_id": None})
     return {"ok": True}
 

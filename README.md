@@ -150,8 +150,9 @@ The detail panel shows full metadata and play history, can play the file in the 
 **▶ Play in browser** (selection bar, video detail panel, the link dropdown, and *Play queue in browser* in the TV queue panel) plays the list in order right in the
 web page, with previous/next and automatic advance; the TV and its queue are not touched. Only finished downloads play there,
 and the browser must support the codec (4K VP9-in-MKV files may not play in every browser).
-**⏰ Timers** start or stop TV playback later (one-time): *⏰ Play later…* (video detail panel, selection bar; on a
-playlist's *select all* it plays the playlist) starts the videos in N minutes or at a date and time, replacing the TV queue;
+**⏰ Timers** start or stop TV playback later (one-time): *⏰ Play later…* (video detail panel, selection bar, the playlist
+bar) starts the videos in N minutes or at a date and time, replacing the TV queue. A playlist timer plays the playlist as it
+is when the timer fires (in its order; deleting the playlist removes its timers);
 the ⏰ button in the now-playing bar sets a stop timer (in N minutes, at a time, when the video ends or when the queue
 ends; optionally also turning the TV off) or starts what is queued. A start timer turns the TV on if it is off. Timers
 survive a restart; one whose time passed while CTV was off for more than 10 minutes is dropped. Stopping playback by

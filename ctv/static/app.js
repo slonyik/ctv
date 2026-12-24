@@ -192,7 +192,7 @@ function cardState(v) {
     return `<div class="state failed"><div>⚠ ${esc(v.error || v.status)}</div>${v.can_change ? '<button data-act="retry">Retry</button>' : ""}</div>`;
   if (v.status === "linked")
     return `<div class="quick"><button data-act="play" title="Play on TV (not saved: it is streamed again)">▶</button><button data-act="queue" title="Add to TV queue">＋</button>${v.can_change ? '<button data-act="keep" title="Download it into the library">⤓</button>' : ""}</div>`;
-  return `<div class="quick"><button data-act="play" title="Play on TV">▶</button><button data-act="queue" title="Add to TV queue">＋</button></div>`;
+  return `<div class="quick"><button data-act="play" title="Play on TV">▶</button><button data-act="browser" title="Play in the browser (the TV is not affected)">🖥</button><button data-act="queue" title="Add to TV queue">＋</button></div>`;
 }
 const keepVideo = (id) => api(`/api/videos/${id}/download`, { method: "POST" }).then(() => toast("Downloading into the library", "ok")).catch((err) => toast(err.message, "error"));
 // played without saving: a placeholder (no file)
@@ -302,6 +302,7 @@ $("#library").addEventListener("click", async (e) => {
     if (act.dataset.act === "play") playOnTv(id);
     if (act.dataset.act === "queue") bulk("queue", [id]);
     if (act.dataset.act === "keep") keepVideo(id);
+    if (act.dataset.act === "browser") browserPlay([id]);
     if (["up", "down", "plremove"].includes(act.dataset.act)) { playlistItem(act.dataset.act, id); return; }
     if (act.dataset.act === "retry") api(`/api/videos/${id}/retry`, { method: "POST" }).then(() => toast("Retrying", "ok")).catch((err) => toast(err.message, "error"));
     return;

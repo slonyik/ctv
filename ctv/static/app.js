@@ -74,6 +74,7 @@ const state = {
   me: null,          // the signed-in user (null = guest)
   role: "guest",     // admin | user | guest
   view: saved.view || "grid",
+  treeBy: saved.treeBy || "folder",   // tree view: folder | channel | tag | playlist
   sort: saved.sort || "added",
   order: saved.order || "desc",
   group: saved.group || "",
@@ -92,10 +93,12 @@ const state = {
   views: [], viewId: null,   // saved views; the one applied (until something is changed)
   playlists: [],
   tagNames: [],              // [{value, n}] tags of the videos this viewer can see
+  facets: null,              // last /api/facets answer (the tree sidebar is drawn from it)
+  plItems: new Map(),        // tree view by playlist: playlist id → its videos (loaded when opened)
 };
 const persist = () => {
   localStorage.setItem("ctv.view", JSON.stringify({
-    view: state.view, sort: state.sort, order: state.order, group: state.group, filters: state.filters, tvId: state.tvId }));
+    view: state.view, treeBy: state.treeBy, sort: state.sort, order: state.order, group: state.group, filters: state.filters, tvId: state.tvId }));
   if (state.viewId != null) { state.viewId = null; renderViewPick(); }   // changed: no longer exactly the saved view
 };
 
@@ -182,8 +185,11 @@ function filterObj() {
 let loadSeq = 0;
 async function loadLibrary() {
   const seq = ++loadSeq;
+  const tree = state.view === "tree";
   const p = new URLSearchParams({ sort: state.sort, order: state.order, ...filterObj(), ...streamsParam() });
-  if (state.group) p.set("group", state.group);
+  if (state.group && !tree) p.set("group", state.group);
+  if (tree) p.set("limit", "2000");   // whole branches (the API's maximum)
+  state.plItems.clear();
   try {
     const res = await api("/api/videos?" + p);
     if (seq !== loadSeq) return;
@@ -191,7 +197,8 @@ async function loadLibrary() {
     res.items.forEach((v) => state.videoCache.set(v.id, v));
     const ids = new Set(res.items.map((v) => v.id));
     for (const id of [...state.selected]) if (!ids.has(id)) state.selected.delete(id);
-    $("#summary-text").textContent = `${res.total} video${res.total === 1 ? "" : "s"} · ${fmt.size(res.total_bytes)} · ${fmt.dur(res.total_seconds)}`;
+    $("#summary-text").textContent = `${res.total} video${res.total === 1 ? "" : "s"} · ${fmt.size(res.total_bytes)} · ${fmt.dur(res.total_seconds)}` +
+      (res.total > res.items.length ? ` · showing the first ${res.items.length} — narrow it with a search or filter` : "");
     renderLibrary();
     renderPlayer();
   } catch (err) { toast("Library: " + err.message, "error"); }
@@ -282,6 +289,7 @@ function renderLibrary() {
   const lib = $("#library"), playingId = currentPlayingId();
   $("#empty").hidden = state.items.length > 0 || Object.keys(filterObj()).length > 0;
   lib.className = "grid" + (state.view === "list" ? " list" : "") + (state.selected.size ? " selecting" : "");
+  if (state.view === "tree") { lib.className = "grid tree" + (state.selected.size ? " selecting" : ""); renderTreeView(); renderBulk(); return; }
   const groups = groupsOf(state.items);
   if (state.view === "grid") {
     lib.innerHTML = groups.map((g) => {
@@ -319,6 +327,8 @@ $("#library").addEventListener("click", async (e) => {
   if (th) { const s = th.dataset.sort; if (state.sort === s) state.order = state.order === "asc" ? "desc" : "asc"; else { state.sort = s; state.order = ["title", "channel"].includes(s) ? "asc" : "desc"; } syncToolbar(); persist(); loadLibrary(); return; }
   const chip = e.target.closest("[data-tag]");
   if (chip) { e.stopPropagation(); filterTag(chip.dataset.tag); return; }
+  const tn = e.target.closest(".tnode");
+  if (tn) { treeNodeClick(e, tn); return; }
   const el = e.target.closest("[data-id]");
   if (!el) return;
   const id = Number(el.dataset.id);
@@ -344,11 +354,11 @@ $("#library").addEventListener("click", async (e) => {
 });
 // animated preview on hover
 $("#library").addEventListener("mouseover", (e) => {
-  const img = e.target.closest(".media, tr.item")?.querySelector("img[data-preview]");
+  const img = e.target.closest(".media, tr.item, .tleaf")?.querySelector("img[data-preview]");
   if (img && img.dataset.preview && !img.dataset.still) { img.dataset.still = img.src; img.src = img.dataset.preview; }
 });
 $("#library").addEventListener("mouseout", (e) => {
-  const box = e.target.closest(".media, tr.item");
+  const box = e.target.closest(".media, tr.item, .tleaf");
   if (!box || box.contains(e.relatedTarget)) return;
   const img = box.querySelector("img[data-still]");
   if (img) { img.src = img.dataset.still; delete img.dataset.still; }
@@ -461,6 +471,14 @@ function syncToolbar() {
   $("#group").value = state.group;
   $("#view-grid").classList.toggle("active", state.view === "grid");
   $("#view-list").classList.toggle("active", state.view === "list");
+  $("#view-tree").classList.toggle("active", state.view === "tree");
+  $("#group-label").hidden = state.view === "tree";
+  $("#tree-by-label").hidden = $("#tree-expand").hidden = state.view !== "tree";
+  $("#tree-by").value = state.treeBy;
+  const ft = state.filters.folder_tree;
+  $("#folder-tree-chip").hidden = !ft;
+  if (ft) $("#folder-tree-chip").innerHTML = `📁 ${esc(ft)} and subfolders<button data-ft-rm title="Remove" aria-label="Remove">✕</button>`;
+  renderTree();
   for (const el of $$("#filters [id^=f-]")) {
     const k = el.id.slice(2), v = state.filters[k];
     if (el.type === "checkbox") el.checked = !!v; else el.value = v === true ? "true" : v ?? (k === "date_field" ? "added" : "");
@@ -482,8 +500,11 @@ $("#q").addEventListener("input", (e) => { clearTimeout(qTimer); qTimer = setTim
 $("#sort").addEventListener("change", (e) => { state.sort = e.target.value; state.order = ["title", "channel"].includes(state.sort) ? "asc" : "desc"; syncToolbar(); persist(); loadLibrary(); });
 $("#order").addEventListener("click", () => { state.order = state.order === "asc" ? "desc" : "asc"; syncToolbar(); persist(); loadLibrary(); });
 $("#group").addEventListener("change", (e) => { state.group = e.target.value; state.collapsed.clear(); persist(); loadLibrary(); });
-$("#view-grid").addEventListener("click", () => { state.view = "grid"; syncToolbar(); persist(); renderLibrary(); });
-$("#view-list").addEventListener("click", () => { state.view = "list"; syncToolbar(); persist(); renderLibrary(); });
+$("#view-grid").addEventListener("click", () => { const was = state.view; state.view = "grid"; syncToolbar(); persist(); was === "tree" ? loadLibrary() : renderLibrary(); });
+$("#view-list").addEventListener("click", () => { const was = state.view; state.view = "list"; syncToolbar(); persist(); was === "tree" ? loadLibrary() : renderLibrary(); });
+$("#view-tree").addEventListener("click", () => { state.view = "tree"; syncToolbar(); persist(); loadLibrary(); });
+$("#tree-by").addEventListener("change", (e) => { state.treeBy = e.target.value; persist(); renderLibrary(); });
+$("#folder-tree-chip").addEventListener("click", (e) => { if (e.target.closest("[data-ft-rm]")) { delete state.filters.folder_tree; applyTagFilter(); } });
 $("#filters-toggle").addEventListener("click", () => { $("#filters").hidden = !$("#filters").hidden; });
 $$("#filters [id^=f-]").forEach((el) => el.addEventListener("change", () => {
   state.filters[el.id.slice(2)] = el.type === "checkbox" ? el.checked : el.value;
@@ -508,6 +529,7 @@ async function loadFacets() {
     fill("#f-source", f.sources, "Any");
     fill("#f-submitted_by", f.submitters, "Anyone");
     state.tagNames = f.tags || [];
+    state.facets = f;
     $("#tag-list").innerHTML = state.tagNames.map((t) => `<option value="${esc(t.value)}">`).join("");
     if (state.me) {
       state.playlists = await api("/api/playlists").catch(() => state.playlists);
@@ -515,6 +537,7 @@ async function loadFacets() {
       $("#f-playlist").value = state.filters.playlist || "";
       renderPlBar();
     }
+    renderTree();
     const own = $("#f-owner"), cur = state.filters.owner || "";
     own.innerHTML = '<option value="">Anyone</option><option value="me">Mine</option>' + (state.role === "admin"
       ? '<option value="none">— no owner</option>' + (f.owners || []).map((u) => `<option value="${u.id}">${esc(u.username)} (${u.n})</option>`).join("") : "");
@@ -738,8 +761,224 @@ $("#tags-retag").addEventListener("click", async () => {
   try { await api("/api/tags/retag", { method: "POST" }); retagged("Re-tagging every video in the background"); } catch (err) { toast(err.message, "error"); }
 });
 
+// ---------- tree: sidebar and tree view ----------
+const isPhone = () => window.matchMedia("(max-width: 700px)").matches;
+const lsSet = (key) => new Set(JSON.parse(localStorage.getItem(key) || "[]"));
+const lsSave = (key, set) => localStorage.setItem(key, JSON.stringify([...set]));
+const sideOpen = lsSet("ctv.treeSide");        // sidebar: open folder nodes ("f/cook/RaymondBlanc")
+const sideClosed = lsSet("ctv.treeSections");  // sidebar: closed sections
+const treeOpen = lsSet("ctv.treeOpen");        // tree view: opened deeper branches ("folder:f/cook/x")
+const treeClosed = lsSet("ctv.treeClosed");    // tree view: closed top-level branches
+let channelsAll = false;
+
+function setTreeSide(on) {
+  $("#tree").hidden = !on;
+  $("#tree-backdrop").hidden = !(on && isPhone());
+  $("#tree-toggle").setAttribute("aria-pressed", String(on));
+  $("#tree-toggle").classList.toggle("active", on);
+  $(".lib-wrap").classList.toggle("with-tree", on);
+  if (!isPhone()) localStorage.setItem("ctv.tree", on ? "1" : "");
+  if (on) renderTree();
+}
+$("#tree-toggle").addEventListener("click", () => setTreeSide($("#tree").hidden));
+$("#tree-backdrop").addEventListener("click", () => setTreeSide(false));
+setTreeSide(localStorage.getItem("ctv.tree") === "1" && !isPhone());
+
+// folders as nested nodes with counts including subfolders
+function folderTree(rows) {
+  const root = { children: new Map(), own: 0, total: 0 };
+  for (const r of rows) {
+    if (!r.value) continue;
+    let n = root, path = "";
+    for (const seg of r.value.split("/")) {
+      path = path ? path + "/" + seg : seg;
+      if (!n.children.has(seg)) n.children.set(seg, { name: seg, path, children: new Map(), own: 0, total: 0 });
+      n = n.children.get(seg);
+      n.total += r.n;
+    }
+    n.own += r.n;
+  }
+  return root;
+}
+const TREE_KEYS = ["folder_tree", "folder", "channel", "tags", "tags_any", "tags_not", "playlist"];
+function renderTree() {
+  const box = $("#tree"), f = state.facets;
+  if (box.hidden || !f) return;
+  const F = state.filters, none = !TREE_KEYS.some((k) => F[k]);
+  const onlyTag = F.tags && !F.tags.includes(",") && !F.tags_any && !F.tags_not ? F.tags : null;
+  const row = (attrs, label, n, active, extra = "", depth = 0, chev = "") =>
+    `<li><div class="tside-row${active ? " active" : ""}" ${attrs} style="--d:${depth}"><span class="tchev">${chev}</span><span class="tname">${label}</span>${n != null ? `<span class="tn">${n}</span>` : ""}${extra}</div>`;
+  const folders = (node, depth) => [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+    .filter((c) => c.total > 0).map((c) => {
+      const kids = [...c.children.values()].some((k) => k.total > 0), open = sideOpen.has("f/" + c.path);
+      return row(`data-side="folder" data-v="${esc(c.path)}"`, esc(c.name), c.total, F.folder_tree === c.path, "", depth,
+        kids ? `<button class="tog" data-side-tog="f/${esc(c.path)}" aria-label="${open ? "Collapse" : "Expand"}">${open ? "▾" : "▸"}</button>` : "") +
+        (kids && open ? `<ul>${folders(c, depth + 1)}</ul>` : "") + "</li>";
+    }).join("");
+  const section = (id, title, body, count) => {
+    const closed = sideClosed.has(id);
+    return `<section class="tsec"><h4 data-sec="${id}"><span class="tchev">${closed ? "▸" : "▾"}</span>${title}${count != null ? ` <span class="tn">${count}</span>` : ""}</h4>${closed ? "" : `<ul>${body}</ul>`}</section>`;
+  };
+  const rootN = (f.folders.find((r) => r.value === "") || {}).n || 0;
+  const tree = folderTree(f.folders);
+  const ch = f.channels || [], shown = channelsAll ? ch : ch.slice(0, 15);
+  box.innerHTML = `<div class="tside-head"><b>Library</b><button class="link" id="tree-close" title="Hide the tree">✕</button></div>
+    <ul><li><div class="tside-row${none ? " active" : ""}" data-side="all"><span class="tchev"></span><span class="tname">All videos</span></div></li></ul>` +
+    section("folders", "Folders", (rootN ? row('data-side="root"', "(library root)", rootN, F.folder === "/") + "</li>" : "") + folders(tree, 0)) +
+    section("channels", "Channels", shown.map((c) => row(`data-side="channel" data-v="${esc(c.value)}"`, esc(c.value), c.n, F.channel === c.value) + "</li>").join("") +
+      (ch.length > 15 ? `<li><button class="link" data-side-more>${channelsAll ? "Show fewer" : `Show all ${ch.length}`}</button></li>` : ""), ch.length) +
+    section("tags", "Tags", (f.tags || []).map((t) => row(`data-side="tag" data-v="${esc(t.value)}" title="Click: only this tag · Ctrl-click: add it to the tag filter"`, esc(t.value), t.n, onlyTag && sameTag(onlyTag, t.value)) + "</li>").join("") ||
+      '<li class="muted small">No tags yet</li>', (f.tags || []).length) +
+    (state.me ? section("playlists", "Playlists", (f.playlists || []).map((p) => row(`data-side="playlist" data-v="${p.id}"`, (p.smart ? "⚡ " : "") + esc(p.name), p.n, String(F.playlist || "") === String(p.id)) + "</li>").join("") ||
+      '<li class="muted small">No playlists yet</li>', (f.playlists || []).length) : "");
+}
+$("#tree").addEventListener("click", (e) => {
+  if (e.target.closest("#tree-close")) { setTreeSide(false); return; }
+  const tog = e.target.closest("[data-side-tog]");
+  if (tog) { const k = tog.dataset.sideTog; sideOpen.has(k) ? sideOpen.delete(k) : sideOpen.add(k); lsSave("ctv.treeSide", sideOpen); renderTree(); return; }
+  const sec = e.target.closest("[data-sec]");
+  if (sec) { const k = sec.dataset.sec; sideClosed.has(k) ? sideClosed.delete(k) : sideClosed.add(k); lsSave("ctv.treeSections", sideClosed); renderTree(); return; }
+  if (e.target.closest("[data-side-more]")) { channelsAll = !channelsAll; renderTree(); return; }
+  const r = e.target.closest("[data-side]");
+  if (!r) return;
+  const kind = r.dataset.side, v = r.dataset.v, F = state.filters;
+  if (kind === "tag" && (e.ctrlKey || e.metaKey)) { filterTag(v); }
+  else {
+    for (const k of TREE_KEYS) delete F[k];   // one place in the tree at a time
+    if (kind === "folder") F.folder_tree = v;
+    else if (kind === "root") F.folder = "/";
+    else if (kind === "channel") F.channel = v;
+    else if (kind === "tag") F.tags = v;
+    else if (kind === "playlist") F.playlist = v;
+    playlistSort(); applyTagFilter();
+  }
+  if (isPhone()) setTreeSide(false);
+});
+
+// the tree view: the loaded results nested by folder / channel / tag / playlist
+const ROOT_LABEL = "(library root)";
+function treeNodes() {
+  const by = state.treeBy, top = new Map();
+  const add = (parent, name, key, extra) => {
+    if (!parent.has(name)) parent.set(name, { name, key, children: new Map(), items: [], ...extra });
+    return parent.get(name);
+  };
+  if (by === "playlist") {
+    for (const p of state.playlists) {
+      const n = add(top, p.name + "\u0000" + p.id, `p/${p.id}`, { label: (p.smart ? "⚡ " : "") + p.name, pid: p.id, n: p.n });
+      n.items = state.plItems.get(p.id) || [];
+      n.loaded = state.plItems.has(p.id);
+    }
+    return top;
+  }
+  for (const v of state.items) {
+    if (by === "folder") {
+      const parts = !v.folder ? [ROOT_LABEL] : v.private || v.folder.startsWith(".private") ? ["🔒 Private"] : v.folder.split("/");
+      let level = top, key = "f", node;
+      for (const seg of parts) { key += "/" + seg; node = add(level, seg, key); level = node.children; }
+      node.items.push(v);
+    } else if (by === "channel") add(top, v.channel || "(no channel)", "c/" + (v.channel || "")).items.push(v);
+    else {
+      const labels = v.labels && v.labels.length ? v.labels.map((t) => t.name) : ["(no tags)"];
+      for (const t of labels) add(top, t, "t/" + t.toLowerCase()).items.push(v);
+    }
+  }
+  return top;
+}
+const sortedNodes = (m) => [...m.values()].sort((a, b) => {
+  const last = (n) => n.name === ROOT_LABEL ? -1 : /^\(no |^🔒/.test(n.name) ? 1 : 0;
+  return last(a) - last(b) || (a.label || a.name).localeCompare(b.label || b.name, undefined, { sensitivity: "base", numeric: true });
+});
+function subtreeItems(n, out = new Map()) {
+  for (const v of n.items) out.set(v.id, v);
+  for (const c of n.children.values()) subtreeItems(c, out);
+  return out;
+}
+const isOpen = (n, depth) => state.q ? true : depth === 0 ? !treeClosed.has(state.treeBy + ":" + n.key) : treeOpen.has(state.treeBy + ":" + n.key);
+let treeIndex = new Map();   // key → node, for clicks
+function renderTreeView() {
+  const lib = $("#library"), playingId = currentPlayingId(), top = treeNodes();
+  treeIndex = new Map();
+  const leaf = (v, depth) => {
+    const sel = state.selected.has(v.id) || state.allMatching;
+    return `<div class="tleaf item${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}" data-id="${v.id}" style="--d:${depth}">
+      <input type="checkbox" class="sel-box" ${sel ? "checked" : ""} title="Select">
+      <img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt="">
+      <span class="tt">${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}${streamBadge(v)}${labelChips(v)}</span>
+      <span class="num muted">${fmt.dur(v.duration)}</span>
+      <span class="tq"><button data-act="play" title="Play on TV">▶</button><button data-act="queue" title="Add to TV queue">＋</button></span></div>`;
+  };
+  const branch = (n, depth) => {
+    treeIndex.set(n.key, n);
+    const all = subtreeItems(n), ids = [...all.keys()], open = isOpen(n, depth);
+    const count = n.pid && !n.loaded ? n.n : ids.length;
+    const secs = [...all.values()].reduce((s, v) => s + (v.duration || 0), 0);
+    const nsel = ids.filter((i) => state.selected.has(i)).length, allSel = state.allMatching || (ids.length && nsel === ids.length);
+    if (n.pid && open && !n.loaded) loadTreePlaylist(n.pid);
+    if (!count && !n.pid) return "";
+    return `<div class="tnode" data-tkey="${esc(n.key)}" style="--d:${depth}">
+      <span class="tchev">${open ? "▾" : "▸"}</span><input type="checkbox" class="tsel" ${allSel ? "checked" : ""} data-ind="${!allSel && nsel ? 1 : ""}" title="Select all in here">
+      <span class="tname">${esc(n.label || n.name)}</span><span class="muted small">${count}${secs ? " · " + fmt.dur(secs) : ""}</span>
+      <span class="tq"><button data-tplay="play" title="Play all in here on the TV, in order">▶</button><button data-tplay="queue" title="Add all in here to the TV queue">＋</button></span></div>` +
+      (open ? sortedNodes(n.children).map((c) => branch(c, depth + 1)).join("") +
+        (n.pid && !n.loaded ? `<div class="tleaf muted small" style="--d:${depth + 1}">Loading…</div>` : n.items.map((v) => leaf(v, depth + 1)).join("")) : "");
+  };
+  const html = sortedNodes(top).map((n) => branch(n, 0)).join("");
+  lib.innerHTML = html || `<p class="muted">${state.treeBy === "playlist" ? "No playlists yet." : "Nothing here."}</p>`;
+  $$("#library .tsel[data-ind='1']").forEach((c) => (c.indeterminate = true));
+}
+const plLoading = new Set();
+async function loadTreePlaylist(pid) {
+  if (plLoading.has(pid)) return;
+  plLoading.add(pid);
+  try {
+    const f = filterObj(); delete f.playlist;
+    const p = new URLSearchParams({ ...f, ...streamsParam(), playlist: pid, sort: "position", order: "asc", limit: "2000" });
+    const res = await api("/api/videos?" + p);
+    res.items.forEach((v) => state.videoCache.set(v.id, v));
+    state.plItems.set(pid, res.items);
+    if (state.view === "tree" && state.treeBy === "playlist") renderLibrary();
+  } catch (err) { toast(err.message, "error"); }
+  finally { plLoading.delete(pid); }
+}
+function treeNodeClick(e, el) {
+  const n = treeIndex.get(el.dataset.tkey);
+  if (!n) return;
+  const ids = [...subtreeItems(n).keys()];
+  const play = e.target.closest("[data-tplay]");
+  if (play) {
+    e.stopPropagation();
+    if (n.pid) {   // a playlist plays in its own order (also a smart one, also not loaded yet)
+      const f = filterObj(); delete f.playlist;
+      api("/api/videos/bulk", { method: "POST", body: { action: play.dataset.tplay, filter: { ...f, ...streamsParam(), playlist: n.pid }, sort: "position", order: "asc", tv_id: state.tvId } })
+        .then((r) => toast(play.dataset.tplay === "play" ? `Playing ${r.count} video(s) in order` : `Queued ${r.count}`, "ok")).catch((err) => toast(err.message, "error"));
+    } else if (ids.length) bulk(play.dataset.tplay, ids);
+    return;
+  }
+  if (e.target.classList.contains("tsel")) {
+    if (state.allMatching) { state.allMatching = false; state.items.forEach((v) => state.selected.add(v.id)); }
+    const on = e.target.checked;
+    ids.forEach((i) => (on ? state.selected.add(i) : state.selected.delete(i)));
+    renderLibrary();
+    return;
+  }
+  const depth = Number(el.style.getPropertyValue("--d")), k = state.treeBy + ":" + n.key;
+  if (depth === 0) { treeClosed.has(k) ? treeClosed.delete(k) : treeClosed.add(k); lsSave("ctv.treeClosed", treeClosed); }
+  else { treeOpen.has(k) ? treeOpen.delete(k) : treeOpen.add(k); lsSave("ctv.treeOpen", treeOpen); }
+  renderLibrary();
+}
+$("#tree-open-all").addEventListener("click", () => {
+  const walk = (m) => { for (const n of m.values()) { treeOpen.add(state.treeBy + ":" + n.key); treeClosed.delete(state.treeBy + ":" + n.key); walk(n.children); } };
+  walk(treeNodes()); lsSave("ctv.treeOpen", treeOpen); lsSave("ctv.treeClosed", treeClosed); renderLibrary();
+});
+$("#tree-close-all").addEventListener("click", () => {
+  for (const k of [...treeOpen]) if (k.startsWith(state.treeBy + ":")) treeOpen.delete(k);
+  for (const n of treeNodes().values()) treeClosed.add(state.treeBy + ":" + n.key);
+  lsSave("ctv.treeOpen", treeOpen); lsSave("ctv.treeClosed", treeClosed); renderLibrary();
+});
+
 // ---------- saved views ----------
-const viewParams = () => ({ q: state.q, filters: state.filters, sort: state.sort, order: state.order, group: state.group, view: state.view });
+const viewParams = () => ({ q: state.q, filters: state.filters, sort: state.sort, order: state.order, group: state.group, view: state.view, treeBy: state.treeBy });
 async function loadViews() {
   if (!state.me) return;
   try { state.views = await api("/api/views"); } catch { state.views = []; }
@@ -757,7 +996,7 @@ function applyView(v) {
   const p = v.params || {};
   state.q = p.q || ""; $("#q").value = state.q;
   state.filters = { ...(p.filters || {}) };
-  state.sort = p.sort || "added"; state.order = p.order || "desc"; state.group = p.group || ""; state.view = p.view || state.view;
+  state.sort = p.sort || "added"; state.order = p.order || "desc"; state.group = p.group || ""; state.view = p.view || state.view; state.treeBy = p.treeBy || state.treeBy;
   state.selected.clear(); state.allMatching = false; state.collapsed.clear();
   syncToolbar(); persist();
   state.viewId = v.id; renderViewPick();

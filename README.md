@@ -125,6 +125,12 @@ Bulk actions work on a selection **or on everything matching the current filter*
 advances by itself), add to queue, move to a folder (real subfolders under `data/media/`), pin, mark watched/unwatched,
 add to a playlist, tag/untag, make private/share, set the owner (admins), delete.
 
+* **Tree:** *🗂 Tree* (toolbar) opens a sidebar with the library's **folders** (nested, counts include subfolders),
+  **channels**, **tags** and **playlists** (⚡ = smart); click one to show it in the grid or list (a folder shows
+  its subfolders too; Ctrl-click a tag to add it to the tag filter). On phones it slides in from the left. The
+  **🌲 tree view** (next to grid and list) shows the current results as a collapsible tree *by* folder, channel,
+  tag or playlist: each branch shows its count and length, its checkbox selects everything in it, and ▶ / ＋ play
+  or queue the branch in order (a playlist in its own order). It shows up to 2000 videos at once.
 * **Watched state is per user:** play count, "last watched" and the resume position are kept for each signed-in user
   (the one who started playback on the TV; a queue keeps that person as it advances). ✓ on a card means you watched
   it, a red bar shows where you stopped. Guests see the totals of everyone, which the retention limit also uses.

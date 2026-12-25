@@ -56,6 +56,7 @@ def _per_viewer(sql: str, user: dict | None) -> str:
 class Filter:
     q: str = ""
     folder: str | None = None
+    folder_tree: str | None = None     # this folder and everything below it ("/" = the whole library)
     channel: str | None = None
     source: str | None = None
     status: str | None = None          # done | failed | active | linked (played without saving) | any
@@ -130,6 +131,11 @@ def _tag_names_sql(names: list[str]) -> tuple[str, list]:
     return _TAGGED.format(cond=_BY_NAME.format(qs=",".join("?" * len(names)))), list(names)
 
 
+def _like(text: str) -> str:
+    """Text taken literally in a LIKE pattern (ESCAPE '\\')."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None = None) -> tuple[str, list]:
     """scope: access.visible_sql(user), so nobody gets videos they may not see."""
     where, args = ([scope[0]], list(scope[1])) if scope[0] else ([], [])
@@ -150,10 +156,10 @@ def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None
         where.append(f"(v.id IN (SELECT rowid FROM videos_fts WHERE videos_fts MATCH ?) OR ({like}))")
         args.append(fts_query(text))
         for w in words:
-            args += [w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")] * 2
+            args += [_like(w)] * 2
     for t in hashtags:    # #tag: a tag with that name, or one starting with it
         where.append(f"v.id IN ({_TAGGED.format(cond=_PREFIX)})")
-        args += [t, t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")]
+        args += [t, _like(t)]
     for t in f.tags:
         sql, a = _tag_names_sql([t])
         where.append(f"v.id IN ({sql})")
@@ -170,6 +176,10 @@ def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None
     if f.folder is not None:
         where.append("v.folder = ?")
         args.append(f.folder)
+    tree = (f.folder_tree or "").strip("/")
+    if tree:
+        where.append("(v.folder = ? OR substr(v.folder, 1, ?) = ?)")   # exact, case and all
+        args += [tree, len(tree) + 1, tree + "/"]
     for col in ("channel", "source", "submitted_by"):
         val = getattr(f, col)
         if val is not None:

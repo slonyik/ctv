@@ -452,3 +452,44 @@ dialog menu > span { flex: 1; }
 #smart-dialog { width: min(460px, calc(100vw - 32px)); }
 #smart-dialog label.block { display: block; margin: 6px 0; }
 #smart-dialog label.block select { display: inline-block; width: auto; margin-right: 6px; }
+
+/* tree: sidebar */
+.lib-wrap { display: flex; gap: 16px; align-items: flex-start; }
+.lib-main { flex: 1; min-width: 0; }
+.tree-side { width: 250px; flex: none; position: sticky; top: 8px; max-height: calc(100vh - 24px); overflow-y: auto; background: var(--bg2);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 6px; font-size: 13px; }
+.tree-side ul { list-style: none; margin: 0; padding: 0; }
+.tside-head { display: flex; justify-content: space-between; align-items: center; padding: 0 6px 6px; }
+.tsec h4 { margin: 10px 0 2px; padding: 2px 6px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); cursor: pointer; user-select: none; }
+.tside-row { display: flex; align-items: center; gap: 4px; padding: 3px 6px 3px calc(6px + var(--d, 0) * 14px); border-radius: 6px; cursor: pointer; }
+.tside-row:hover { background: var(--bg3); }
+.tside-row.active { background: #1b2a40; color: var(--accent); }
+.tchev { width: 14px; flex: none; color: var(--muted); display: inline-flex; justify-content: center; }
+.tchev .tog { background: none; border: 0; padding: 0; color: inherit; min-height: 0; font-size: 12px; line-height: 1; }
+.tname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tn { color: var(--muted); font-size: 11.5px; }
+#tree-toggle.active, #view-tree.active { border-color: var(--accent); }
+.tree-backdrop { display: none; }
+@media (max-width: 700px) {
+  .tree-side { position: fixed; z-index: 60; inset: 0 auto 0 0; width: min(300px, 85vw); max-height: none; border-radius: 0 var(--radius) var(--radius) 0; top: 0; }
+  .tree-backdrop:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 59; background: rgba(0,0,0,.55); }
+}
+
+/* tree: view */
+.grid.tree { display: block; }
+.tnode, .tleaf { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px calc(8px + var(--d, 0) * 22px); border-bottom: 1px solid var(--line); }
+.tnode { cursor: pointer; font-weight: 600; background: color-mix(in srgb, var(--bg2) 70%, transparent); user-select: none; }
+.tnode:hover, .tleaf.item:hover { background: var(--bg2); }
+.tnode .tname { flex: 0 1 auto; }
+.tleaf.item { cursor: pointer; }
+.tleaf.sel { background: #1b2a40; }
+.tleaf.playing .tt { color: var(--ok); }
+.tleaf img { width: 72px; aspect-ratio: 16/9; object-fit: cover; border-radius: 4px; background: #000; flex: none; }
+.tleaf .tt { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.tleaf .tt .ctags { margin: 0; }
+.tq { margin-left: auto; display: inline-flex; gap: 4px; opacity: 0; }
+.tnode:hover .tq, .tleaf:hover .tq, .tnode:focus-within .tq { opacity: 1; }
+.tq button { padding: 1px 8px; min-height: 0; }
+.tleaf .num + .tq { margin-left: 0; }
+@media (hover: none) { .tq { opacity: 1; } }
+@media (max-width: 700px) { .tleaf img { width: 56px; } .tnode, .tleaf { padding-left: calc(6px + var(--d, 0) * 14px); } .tleaf .tq button + button { display: none; } }

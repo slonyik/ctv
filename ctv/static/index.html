@@ -65,7 +65,7 @@
         </select>
       </label>
       <button id="order" class="icon" title="Toggle ascending / descending">↓</button>
-      <label>Group
+      <label id="group-label">Group
         <select id="group">
           <option value="">None</option>
           <option value="added">Date added</option>
@@ -78,16 +78,25 @@
           <option value="submitter">Sent by</option>
         </select>
       </label>
+      <label id="tree-by-label" hidden>Tree by
+        <select id="tree-by">
+          <option value="folder">Folder</option><option value="channel">Channel</option>
+          <option value="tag">Tag</option><option value="playlist" class="member-only">Playlist</option>
+        </select>
+      </label>
+      <button id="tree-toggle" title="Show or hide the folder, channel, tag and playlist tree" aria-pressed="false">🗂 Tree</button>
       <button id="filters-toggle">Filters <span id="filter-count" class="pill" hidden></span></button>
       <div class="seg" role="group" aria-label="View">
         <button id="view-grid" class="active" title="Grid view">▦</button>
         <button id="view-list" title="List view">☰</button>
+        <button id="view-tree" title="Tree view: the videos in folders, channels, tags or playlists">🌲</button>
       </div>
       </div>
     </div>
 
     <div id="filters" class="filters" hidden>
       <label>Folder <select id="f-folder"><option value="">Any</option></select></label>
+      <span id="folder-tree-chip" class="chip" hidden title="Set from the tree: this folder and its subfolders"></span>
       <label>Channel <select id="f-channel"><option value="">Any</option></select></label>
       <label>Source <select id="f-source"><option value="">Any</option></select></label>
       <label>Sent by <select id="f-submitted_by"><option value="">Anyone</option></select></label>
@@ -151,8 +160,13 @@
       <span id="pl-edit"><button id="pl-rule" class="link" hidden>Edit tags…</button><button id="pl-rename" class="link">Rename</button><button id="pl-delete" class="link danger">Delete playlist</button></span>
       <button id="pl-close" class="link">Show whole library</button>
     </div>
+    <div class="lib-wrap">
+    <aside id="tree" class="tree-side" hidden aria-label="Library tree"></aside>
+    <div id="tree-backdrop" class="tree-backdrop" hidden></div>
+    <div class="lib-main">
     <div class="summary">
       <label class="check"><input id="select-all" type="checkbox"> <span id="summary-text">…</span></label>
+      <span id="tree-expand" hidden><button id="tree-open-all" class="link">Expand all</button><button id="tree-close-all" class="link">Collapse all</button></span>
       <div id="bulk" class="bulk" hidden>
         <span id="bulk-count"></span>
         <button data-bulk="play" class="primary" title="Play these in order (replaces the TV queue)">▶ Play all</button>
@@ -179,6 +193,8 @@
     <div id="empty" class="empty" hidden>
       <p>No videos yet.</p>
       <p class="member-only">Paste a YouTube link above, or set up <a href="#" data-goto="help">sending from your phone</a>.</p>
+    </div>
+    </div>
     </div>
   </section>
 

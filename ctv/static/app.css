@@ -17,6 +17,7 @@ button.primary:hover { background: var(--accent); }
 button.danger { color: var(--err); }
 button.link { background: none; border: none; color: var(--accent); padding: 4px 6px; }
 button.icon { padding: 6px 9px; min-width: 34px; }
+button.icon.on { background: var(--accent, #3b82f6); color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
 input, select { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
 input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }

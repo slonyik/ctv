@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 ACTIVE = ("queued", "resolving", "downloading", "finalizing")
 INPUT_GRACE_SECONDS = 10   # after ffmpeg exits, how long an input process may take to finish before it is killed
 STREAM_CHECK_SECONDS = 60   # how often a finished stream checks whether a TV still plays it
+BLACK_HEIGHT = 360   # audio-only videos: size of the black picture
 REMOVE_PREFIX = "__remove__"   # the kept original of a cut video, removed first when space runs low
 CUT_SAVED = ("duration", "width", "height", "vcodec", "acodec", "fps", "bitrate", "filesize", "play_start", "play_end")
 
@@ -67,6 +68,7 @@ class Job:
     private: bool = False
     notify_ready: bool = True        # call on_ready at the buffer threshold (False: the player waits itself)
     released: bool = False           # stream: playback left it; stop downloading, keep the placeholder
+    audio_only: bool = False         # only the sound, with a black picture (less data and disk)
 
     @property
     def failed(self) -> bool:
@@ -97,13 +99,14 @@ class JobManager:
 
     # -- public ---------------------------------------------------------------
     def submit(self, url: str, action: str = "play", tv_id: int | None = None, submitted_by: str = "",
-               folder: str | None = None, owner_id: int | None = None, private: bool = False) -> dict:
+               folder: str | None = None, owner_id: int | None = None, private: bool = False,
+               audio_only: bool = False) -> dict:
         url = url.strip()
         if not url.startswith(("http://", "https://")):
             raise SourceError("Link must start with http:// or https://")
         if private and owner_id is None:
             raise SourceError("Sign in to keep videos private")
-        cond, cargs = self._reusable(owner_id, private)
+        cond, cargs = self._reusable(owner_id, private, audio_only)
         existing = self.db.one(f"SELECT id, status FROM videos WHERE url=? AND {cond} AND status IN ('done','queued','resolving','downloading','finalizing') ORDER BY id DESC LIMIT 1", [url, *cargs])
         if existing:
             log.info("Link already in library as video %s: %s", existing["id"], url)
@@ -129,9 +132,10 @@ class JobManager:
             "url": url, "title": url, "status": "queued", "submitted_by": submitted_by, "created_at": now(),
             "folder": access.private_dir(owner_id) if private else folder if folder is not None else settings["default_folder"],
             "owner_id": owner_id, "private": int(private), "media_key": secrets.token_urlsafe(12) if private else "",
-            "stream_only": int(action == "stream"),
+            "stream_only": int(action == "stream"), "audio_only": int(audio_only),
         })
-        job = Job(video_id=vid, url=url, action=action, tv_id=tv_id, owner_id=owner_id, private=private)
+        job = Job(video_id=vid, url=url, action=action, tv_id=tv_id, owner_id=owner_id, private=private,
+                  audio_only=audio_only)
         self.jobs[vid] = job
         log.info("Video %s: %s requested by %s: %s", vid, action, submitted_by or "?", url)
         job.task = asyncio.create_task(self._run(job, submitted_by, folder))
@@ -152,7 +156,8 @@ class JobManager:
             self._release_finished(job)
         self.db.update("videos", vid, {"status": "queued", "error": "", "stream_only": int(action == "stream")})
         job = Job(video_id=vid, url=row["url"], action=action, tv_id=tv_id, owner_id=row["owner_id"],
-                  private=bool(row["private"]), title=row["title"], notify_ready=notify_ready)
+                  private=bool(row["private"]), title=row["title"], notify_ready=notify_ready,
+                  audio_only=bool(row.get("audio_only")))
         self.jobs[vid] = job
         job.task = asyncio.create_task(self._run_after(prev, job, row["submitted_by"], row["folder"]))
         self._emit(job)
@@ -235,14 +240,16 @@ class JobManager:
             asyncio.get_running_loop().call_later(300, self._forget, job)
 
     @staticmethod
-    def _reusable(owner_id: int | None, private: bool) -> tuple[str, list]:
+    def _reusable(owner_id: int | None, private: bool, audio_only: bool = False) -> tuple[str, list]:
         """Which existing copies a new request may reuse instead of downloading again: a private request only
-        the owner's own private copy; a shared one any shared copy or the requester's own."""
+        the owner's own private copy; a shared one any shared copy or the requester's own. An audio-only copy
+        and the full video are different copies."""
+        kind = f"audio_only={int(bool(audio_only))} AND "
         if private:
-            return "private=1 AND owner_id=?", [owner_id]
+            return kind + "private=1 AND owner_id=?", [owner_id]
         if owner_id is None:
-            return "private=0", []
-        return "(private=0 OR owner_id=?)", [owner_id]
+            return kind + "private=0", []
+        return kind + "(private=0 OR owner_id=?)", [owner_id]
 
     def cancel(self, vid: int) -> bool:
         job = self.jobs.get(vid)
@@ -320,7 +327,7 @@ class JobManager:
             tv = self.db.one("SELECT max_height FROM tvs WHERE id=?", [job.tv_id])
             if tv and tv["max_height"]:
                 max_h = min(max_h, tv["max_height"])
-        q = Quality(min_height=min(int(settings["min_height"]), max_h), max_height=max_h)
+        q = Quality(min_height=min(int(settings["min_height"]), max_h), max_height=max_h, audio_only=job.audio_only)
         src = source_for(job.url)
         r = await asyncio.to_thread(src.resolve, job.url, q, str(self.cfg.cache_dir))
         if r.playlist is not None:
@@ -328,7 +335,7 @@ class JobManager:
         # Same video already in the library or being downloaded right now (possibly via a different
         # URL form) → reuse it instead of downloading twice. No await between this check and the
         # source_id update below, so two simultaneous requests cannot both pass it.
-        cond, cargs = self._reusable(job.owner_id, job.private)
+        cond, cargs = self._reusable(job.owner_id, job.private, job.audio_only)
         dup = self.db.one(
             f"SELECT id, status, title, stream_only FROM videos WHERE source=? AND source_id=? AND id<>? AND {cond} "
             f"AND status IN ('done', 'linked', {', '.join('?' * len(ACTIVE))}) "
@@ -358,6 +365,9 @@ class JobManager:
                 handle = Job(video_id=dup["id"], url=job.url, action=job.action, tv_id=job.tv_id)
                 asyncio.create_task(self.on_ready(handle, existing=True))
             return None
+        if job.audio_only:
+            # the picture is made here: black H.264; sound other than AAC/MP3 becomes AAC, so it fits MPEG-TS
+            r.vcodec, r.height = "avc1", BLACK_HEIGHT
         if job.private and job.action != "stream" and r.est_size and \
                 (msg := access.check_room(self.db, job.owner_id, r.est_size)):
             raise SourceError(msg)
@@ -368,6 +378,8 @@ class JobManager:
             "height": r.height, "vcodec": r.vcodec, "acodec": r.acodec,
         })
         job.duration, job.container, job.est_size, job.title = r.duration, r.container, r.est_size, r.title
+        if job.audio_only:
+            job.container = "ts"   # black H.264 + AAC/MP3 (other sound is converted to AAC)
         self.bus.publish("video_updated", {"video_id": job.video_id})
         return r
 
@@ -383,7 +395,8 @@ class JobManager:
                 if action == "stream" and i > 0:   # no download yet: streamed when its turn comes
                     later.append(self._placeholder_for(entry, job, submitted_by, folder))
                     continue
-                res = self.submit(entry, action, job.tv_id, submitted_by, folder, job.owner_id, job.private)
+                res = self.submit(entry, action, job.tv_id, submitted_by, folder, job.owner_id, job.private,
+                                  job.audio_only)
                 if i == 0:
                     first = res["video_id"]
                     if res["existing"] and action == "stream" and self.on_ready:
@@ -405,7 +418,7 @@ class JobManager:
     def _placeholder_for(self, url: str, job: Job, submitted_by: str, folder: str | None) -> int:
         """A playlist entry played without saving: its existing row, or a new placeholder (title = the link until
         it is streamed)."""
-        cond, cargs = self._reusable(job.owner_id, job.private)
+        cond, cargs = self._reusable(job.owner_id, job.private, job.audio_only)
         row = self.db.one(f"SELECT id FROM videos WHERE url=? AND {cond} AND status IN ('done','linked',"
                           f"{', '.join('?' * len(ACTIVE))}) ORDER BY id DESC LIMIT 1", [url, *cargs, *ACTIVE])
         if row:
@@ -415,7 +428,7 @@ class JobManager:
             "created_at": now(), "owner_id": job.owner_id, "private": int(job.private),
             "folder": access.private_dir(job.owner_id) if job.private else folder if folder is not None
             else self.db.settings()["default_folder"],
-            "media_key": secrets.token_urlsafe(12) if job.private else "",
+            "media_key": secrets.token_urlsafe(12) if job.private else "", "audio_only": int(job.audio_only),
         })
         self.bus.publish("video_updated", {"video_id": vid})
         return vid
@@ -465,9 +478,12 @@ class JobManager:
                 if inp.headers:
                     args += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in inp.headers.items())]
                 args += ["-i", inp.url]
-        for i in range(len(r.inputs)):
-            args += ["-map", f"{i}:v:0?", "-map", f"{i}:a:0?"]
-        args += ["-c", "copy"]
+        if job.audio_only:
+            args += black_video_args(len(r.inputs), r.acodec)
+        else:
+            for i in range(len(r.inputs)):
+                args += ["-map", f"{i}:v:0?", "-map", f"{i}:a:0?"]
+            args += ["-c", "copy"]
         args += ["-f", "mpegts"] if job.container == "ts" else ["-f", "matroska"]
         args.append(str(job.cache_path))
 
@@ -603,8 +619,12 @@ class JobManager:
         pfmt = settings["preview_format"] if settings["preview_format"] in ("gif", "webp") else "webp"
         prev = self.cfg.previews_dir / f"{base}.{pfmt}"
         dur = info.get("duration") or r.duration
-        ok_t = await media.screenshot(dest, thumb, dur)
-        ok_p = await media.preview(dest, prev, dur, int(settings["preview_seconds"]), pfmt)
+        if job.audio_only:   # the picture is black: the source's thumbnail, no animated preview
+            ok_t = bool(r.thumbnail_url) and await media.fetch_image(r.thumbnail_url, thumb)
+            ok_p = False
+        else:
+            ok_t = await media.screenshot(dest, thumb, dur)
+            ok_p = await media.preview(dest, prev, dur, int(settings["preview_seconds"]), pfmt)
         self.db.update("videos", job.video_id, {
             **{k: v for k, v in info.items() if v not in (None, "")},
             "path": str(dest.relative_to(self.cfg.media_dir)), "folder": folder,
@@ -975,6 +995,18 @@ class JobManager:
 
 class _PipeUnsupported(Exception):
     """ffmpeg could not read the input from a pipe (needs a seekable file)."""
+
+
+def black_video_args(n_inputs: int, acodec: str) -> list[str]:
+    """ffmpeg arguments after the inputs for an audio-only video: the sound of the inputs plus a generated black
+    picture (tiny: a few kB per minute; keyframes every 5 s for seeking). -shortest ends it with the sound."""
+    args = ["-f", "lavfi", "-i", f"color=c=black:s={BLACK_HEIGHT * 16 // 9}x{BLACK_HEIGHT}:r=10",
+            "-map", f"{n_inputs}:v:0"]
+    for i in range(n_inputs):
+        args += ["-map", f"{i}:a:0?"]
+    args += ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-pix_fmt", "yuv420p", "-g", "50"]
+    args += ["-c:a", "copy"] if acodec.lower().startswith(("mp4a", "aac", "mp3")) else ["-c:a", "aac", "-b:a", "160k"]
+    return args + ["-shortest"]
 
 
 def _last_line(text: str) -> str:

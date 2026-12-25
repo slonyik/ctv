@@ -36,7 +36,7 @@ def send_wol(mac: str, tv_ip: str) -> None:
 
 
 class LgWebOsTarget(DlnaTarget):
-    capabilities = frozenset({"pause", "seek", "volume", "wake", "power_off", "notify", "pair", "mute"})
+    capabilities = frozenset({"pause", "seek", "volume", "wake", "power_off", "notify", "pair", "mute", "screen"})
 
     def __init__(self, tv: dict, on_location_change=None, on_paired=None):
         super().__init__(tv, on_location_change)
@@ -103,7 +103,17 @@ class LgWebOsTarget(DlnaTarget):
         except Exception:   # webOS not answering: the TV is off (or in deep standby)
             return False
         log.debug("LG %s power state: %s", self.tv.get("name"), state)
-        return state not in ("Power Off", "Suspend", "Active Standby", "Screen Off")
+        # "Screen Off": on, only dark (sound only, e.g. CTV's screen-off): not something to wake
+        return state not in ("Power Off", "Suspend", "Active Standby")
+
+    async def set_screen(self, on: bool) -> None:
+        try:
+            await asyncio.wait_for((await self._webos()).set_screen_state(on), 5)
+        except TargetError:
+            raise
+        except Exception as e:
+            raise TargetError(f"Could not turn the screen {'on' if on else 'off'}: {e}") from None
+        log.info("LG TV %s: screen %s", self.tv.get("name"), "on" if on else "off")
 
     async def notify(self, message: str) -> None:
         try:

@@ -27,6 +27,7 @@ class SubmitBody(BaseModel):
     tv_id: int | None = None
     folder: str | None = None
     private: bool = False        # keep it in the sender's private space
+    audio_only: bool = False     # only the sound, with a black picture
 
 
 def _submit(request: Request, body: SubmitBody, owner_id: int | None = None) -> dict:
@@ -37,7 +38,7 @@ def _submit(request: Request, body: SubmitBody, owner_id: int | None = None) -> 
     try:
         res = s.jobs.submit(body.url, body.action, body.tv_id, submitter(request), body.folder,
                             owner_id=owner_id if owner_id is not None else (user["id"] if user else None),
-                            private=body.private)
+                            private=body.private, audio_only=body.audio_only)
     except SourceError as e:
         raise HTTPException(400, str(e))
     uid = user["id"] if user else None
@@ -61,17 +62,19 @@ async def submit_json(request: Request, body: SubmitBody):
 
 @router.post("/submit/form", dependencies=[MEMBER])
 async def submit_form(request: Request, url: str = Form(...), action: str = Form("play"),
-                      tv_id: int | None = Form(None), private: bool = Form(False)):
+                      tv_id: int | None = Form(None), private: bool = Form(False),
+                      audio_only: bool = Form(False)):
     """For curl -d url=... and phone shortcut apps (sign in with a token field or header)."""
-    return _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id, private=private))
+    return _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id, private=private, audio_only=audio_only))
 
 
 @router.get("/submit", response_class=HTMLResponse, dependencies=[MEMBER])
 async def submit_get(request: Request, url: str = Query(...), action: str = "play", tv_id: int | None = None,
-                     private: bool = False):
+                     private: bool = False, audio_only: bool = False):
     """Bookmarklet-friendly: opens a tiny confirmation page."""
     try:
-        res = _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id, private=private))
+        res = _submit(request, SubmitBody(url=url, action=action, tv_id=tv_id, private=private,
+                                          audio_only=audio_only))
         msg = {"play": "Already in library — sent to TV ▶", "download": "Already in library",
                "queue": "Already in library — added to queue", "stream": "Already in library — sent to TV ▶"}[action] \
             if res["existing"] else {"play": "Sent to TV ▶", "download": "Downloading ⤓", "queue": "Added to queue",
@@ -123,7 +126,8 @@ async def retry(request: Request, vid: int):
         s.bus.publish("video_updated", {"video_id": vid})
         return {"video_id": vid, "existing": True}
     s.jobs.delete_video(vid)
-    return _submit(request, SubmitBody(url=v["url"], action="download", folder=v["folder"], private=v["private"]),
+    return _submit(request, SubmitBody(url=v["url"], action="download", folder=v["folder"], private=v["private"],
+                                               audio_only=bool(v.get("audio_only"))),
                    owner_id=v["owner_id"])
 
 

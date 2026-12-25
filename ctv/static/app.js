@@ -121,7 +121,7 @@ $("#send").addEventListener("submit", async (e) => {
   try {
     // "Play in browser": download (browsers can't play the growing TV stream), then open the player when finished
     const priv = $("#send-private").checked;
-    const r = await api("/api/submit", { method: "POST", body: { url, action: action === "browser" ? "download" : action, tv_id: tvIdOrNull($("#send-tv").value), private: priv } });
+    const r = await api("/api/submit", { method: "POST", body: { url, action: action === "browser" ? "download" : action, tv_id: tvIdOrNull($("#send-tv").value), private: priv, audio_only: $("#send-audio").checked } });
     if (priv) refreshMe();
     $("#send-url").value = "";
     if (action === "browser") { browserWhenDone(r.video_id); return; }
@@ -206,7 +206,7 @@ function cardHtml(v, playingId) {
     <div class="media"><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt="">
       <input type="checkbox" class="sel-box" ${sel ? "checked" : ""} title="Select">
       ${v.pinned ? '<span class="pin" title="Pinned">★</span>' : ""}
-      <div class="badges">${streamBadge(v)}${lockBadge(v)}${trimBadge(v)}${v.my_play_count ? `<span class="badge" title="${state.me ? "You watched it" : "Watched"}">✓</span>` : ""}${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
+      <div class="badges">${audioBadge(v)}${streamBadge(v)}${lockBadge(v)}${trimBadge(v)}${v.my_play_count ? `<span class="badge" title="${state.me ? "You watched it" : "Watched"}">✓</span>` : ""}${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
       ${v.my_resume_position > 30 && v.duration ? `<div class="resume" title="Stopped at ${fmt.dur(v.my_resume_position)}"><i style="width:${Math.min(100, v.my_resume_position / v.duration * 100).toFixed(1)}%"></i></div>` : ""}
       ${cardState(v)}
     </div>
@@ -217,6 +217,7 @@ function cardHtml(v, playingId) {
 // ✂ on videos that play only a part (start and/or end point)
 const trimmed = (v) => v.play_start != null || v.play_end != null;
 const trimText = (v) => `Plays ${fmt.dur(v.play_start || 0)} – ${fmt.dur(v.play_end ?? v.duration)} (${fmt.dur((v.play_end ?? v.duration) - (v.play_start || 0))} of ${fmt.dur(v.duration)})`;
+const audioBadge = (v) => (v.audio_only ? '<span class="badge" title="Sound only: the TV shows a black screen">🎵</span>' : "");
 const trimBadge = (v) => (trimmed(v) ? `<span class="badge" title="${trimText(v)}">✂</span>` : "");
 // 🔒 on private videos; admins also see whose it is
 const lockBadge = (v) => (v.private ? `<span class="badge lock" title="Private: only ${v.mine ? "you" : esc(v.submitted_by)} and admins can see it">🔒${v.mine ? "" : " " + esc(v.submitted_by)}</span>` : "");
@@ -409,10 +410,15 @@ async function askFolder() {
   });
 }
 
-async function playOnTv(id, mode) {   // mode: undefined | "start" (from the start point) | "resume" (continue)
+// mode: undefined | "start" (from the start point) | "resume" (continue); dark: with the screen off (sound only)
+async function playOnTv(id, mode, dark = false) {
   if (!state.tvId) { toast("Add a TV first (TVs tab)", "error"); return; }
   try {
-    await api(`/api/player/${state.tvId}/play/${id}${mode === "start" ? "?from_start=true" : mode === "resume" ? "?resume=true" : ""}`, { method: "POST" });
+    const q = new URLSearchParams();
+    if (mode === "start") q.set("from_start", "true");
+    if (mode === "resume") q.set("resume", "true");
+    if (dark) q.set("screen_off", "true");
+    await api(`/api/player/${state.tvId}/play/${id}${q.size ? "?" + q : ""}`, { method: "POST" });
     toast("Playing on TV", "ok");
   } catch (err) { toast(err.message, "error"); }
 }
@@ -777,6 +783,9 @@ async function renderPlayer() {
   $("#np-qcount").textContent = (p.queue || []).length;
   const tv = state.tvs.find((t) => t.id === state.tvId);
   $("#np-off").hidden = !(tv && tv.capabilities.includes("power_off") && tv.paired);
+  $("#np-screen").hidden = !canDark(tv);
+  $("#np-screen").classList.toggle("on", !!p.screen_off);
+  $("#np-screen").title = p.screen_off ? "Screen is off: turn it back on" : "Screen off: keep listening with a black screen";
   if (!$("#np-queue-list").hidden) renderQueue();
 }
 async function renderQueue() {
@@ -799,6 +808,8 @@ $("#np-play").addEventListener("click", () => ctl(state.player[state.tvId]?.stat
 $("#np-stop").addEventListener("click", () => ctl("stop"));
 $("#np-off").addEventListener("click", () => powerOff(state.tvId).catch((err) => toast(err.message, "error")));
 $("#np-next").addEventListener("click", () => ctl("next"));
+const canDark = (tv) => !!(tv && tv.capabilities.includes("screen") && tv.paired);
+$("#np-screen").addEventListener("click", () => ctl(state.player[state.tvId]?.screen_off ? "screen_on" : "screen_off"));
 $("#np-seek").addEventListener("input", (e) => { seeking = true; $("#np-pos").textContent = fmt.dur(Number(e.target.value)); });
 $("#np-seek").addEventListener("change", async (e) => { await ctl("seek", Number(e.target.value)); seeking = false; });
 $("#np-vol").addEventListener("input", (e) => { clearTimeout(volTimer); volTimer = setTimeout(() => ctl("volume", Number(e.target.value)), 250); });
@@ -847,11 +858,11 @@ function whenText(t, short = false) {
 function specText(sp) {
   const when = sp.in_minutes != null ? `in ${sp.in_minutes} min` : sp.time ? (sp.days ? repeatText(sp.days.join(""), sp.time) : `at ${sp.time}`)
     : sp.after === "video" ? "when the video ends" : "when the queue ends";
-  return sp.kind === "stop" ? `stop${sp.power_off ? " and turn off" : ""} ${when}` : `play ${sp.label || "the queue"} ${when}`;
+  return sp.kind === "stop" ? `stop${sp.power_off ? " and turn off" : ""} ${when}` : `play ${sp.label || "the queue"}${sp.screen_off ? " (screen off)" : ""} ${when}`;
 }
 function timerText(t, short = false) {
   if (t.kind === "stop") return (t.power_off ? (short ? "off " : "stop and turn off ") : "stop ") + whenText(t, short);
-  return short ? "start " + whenText(t, true) : `play ${t.label || "the queue"} ${whenText(t)}`;
+  return short ? "start " + whenText(t, true) : `play ${t.label || "the queue"}${t.screen_off ? " (screen off)" : ""} ${whenText(t)}`;
 }
 function openTimers(kind, what) {
   if (!state.tvId) { toast("No TV yet: add one on the TVs page", "error"); return; }
@@ -884,6 +895,7 @@ function timerForm() {
   $("#tm-days").hidden = !at || rep !== "custom";
   const tv = state.tvs.find((t) => t.id === state.tvId);
   $("#tm-off-row").hidden = kind !== "stop" || !(tv && tv.capabilities.includes("power_off"));
+  $("#tm-screen-row").hidden = kind !== "start" || !canDark(tv);
   $("#tm-what").innerHTML = kind === "stop" ? '<span class="muted">Stops whatever is playing on the TV then.</span>'
     : tm.what ? `Plays <b>${esc(tm.what.label)}</b> <span class="muted">(${tm.what.playlist_id ? "as it is then; " : ""}replaces the TV queue)</span>`
     : `Plays what is queued on the TV then <span class="muted">(${(p.queue || []).length} now)</span>`;
@@ -934,7 +946,8 @@ $("#tm-list").addEventListener("click", async (e) => {
 });
 function timerBody() {   // the form as POST /api/timers takes it; null (after a message) if something is missing
   const kind = $("#timer-dialog [name=tm-kind]:checked").value, when = $("#tm-when").value;
-  const body = { tv_id: state.tvId, kind, power_off: kind === "stop" && !$("#tm-off-row").hidden && $("#tm-off").checked };
+  const body = { tv_id: state.tvId, kind, power_off: kind === "stop" && !$("#tm-off-row").hidden && $("#tm-off").checked,
+    screen_off: kind === "start" && !$("#tm-screen-row").hidden && $("#tm-screen").checked };
   if (when === "in") {
     const m = Number($("#tm-min").value);
     if (!(m > 0)) { toast("How many minutes?", "error"); return null; }
@@ -1076,6 +1089,7 @@ async function openDrawer(id) {
       ${v.status === "failed" || v.status === "cancelled" ?  (ch ? `<button data-d="retry" class="primary">${v.stream_only ? "Retry" : "Retry download"}</button>` : "") : `<button data-d="play" class="primary">▶ Play on TV${v.status === "linked" ? " (not saved)" : start && done ? ` (from ${fmt.dur(start)})` : resumeAt ? ` (resume ${fmt.dur(resumeAt)})` : ""}</button>`}
       ${ch && v.stream_only && v.status !== "failed" ? '<button data-d="keep" title="Download it into the library">⤓ Download to library</button>' : ""}
       ${resumeAt ? (start ? `<button data-d="continue" title="Resume where you stopped">⏯ Continue at ${fmt.dur(resumeAt)}</button>` : '<button data-d="start">⏮ From start</button>') : ""}
+      ${!["failed", "cancelled"].includes(v.status) && canDark(state.tvs.find((t) => t.id === state.tvId)) && !v.audio_only ? '<button data-d="dark" title="Play it on the TV with the screen off: sound only">🌑 Screen off</button>' : ""}
       <button data-d="queue">＋ Queue</button>
       ${!["failed", "cancelled"].includes(v.status) ? '<button data-d="timer" title="Play it on the TV later, at a time you choose">⏰ Play later…</button>' : ""}
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
@@ -1230,6 +1244,7 @@ $("#drawer-body").addEventListener("click", async (e) => {
       case "play": await playOnTv(id); break;
       case "start": await playOnTv(id, "start"); break;
       case "continue": await playOnTv(id, "resume"); break;
+      case "dark": await playOnTv(id, undefined, true); break;
       case "queue": await bulk("queue", [id]); break;
       case "keep": await keepVideo(id); openDrawer(id); return;
       case "edit": {

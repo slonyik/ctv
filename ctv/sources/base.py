@@ -18,6 +18,7 @@ class SourceError(Exception):
 class Quality:
     min_height: int = 360
     max_height: int = 1080
+    audio_only: bool = False      # only the sound (the pipeline adds a black picture)
 
 
 @dataclass
@@ -44,6 +45,7 @@ class Resolved:
     acodec: str = ""
     inputs: list[Input] = field(default_factory=list)
     est_size: int | None = None          # bytes, if known
+    thumbnail_url: str = ""
     playlist: list[str] | None = None    # set instead of inputs when the link is a playlist
 
     @property

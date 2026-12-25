@@ -78,6 +78,7 @@ class TimerManager:
         for r in rows:
             r["video_ids"] = json.loads(r["video_ids"]) if r["video_ids"] else None
             r["power_off"] = bool(r["power_off"])
+            r["screen_off"] = bool(r["screen_off"])
             r["repeat_days"] = r["repeat_days"] or None
             if r["playlist_id"]:
                 r["label"] = f"Playlist: {r['playlist']}"   # follows a rename
@@ -85,7 +86,7 @@ class TimerManager:
 
     def create(self, tv_id: int, kind: str, *, fire_at: float | None = None, after: str | None = None,
                video_ids: list[int] | None = None, playlist_id: int | None = None, label: str = "", power_off: bool = False,
-               user_id: int | None = None, repeat_days: str | None = None, time_of_day: str | None = None,
+               screen_off: bool = False, user_id: int | None = None, repeat_days: str | None = None, time_of_day: str | None = None,
                tz: str | None = None) -> dict:
         if kind not in ("start", "stop"):
             raise ValueError("A timer starts or stops playback")
@@ -111,7 +112,7 @@ class TimerManager:
         tid = self.db.insert("timers", {
             "tv_id": tv_id, "kind": kind, "fire_at": fire_at, "after": after,
             "video_ids": json.dumps(video_ids) if video_ids else None, "playlist_id": playlist_id, "label": label[:200],
-            "power_off": 1 if power_off else 0, "user_id": user_id, "created_at": now(),
+            "power_off": 1 if power_off else 0, "screen_off": 1 if screen_off and kind == "start" else 0, "user_id": user_id, "created_at": now(),
             "repeat_days": repeat_days or None, "time_of_day": time_of_day if repeat_days else None, "tz": tz if repeat_days else None})
         log.info("timer %s set on TV %s: %s%s%s%s", tid, tv_id, kind, f" {label}" if label else "",
                  f" at {time.strftime('%Y-%m-%d %H:%M', time.localtime(fire_at))}" if fire_at else f" when the {after} ends",
@@ -199,10 +200,13 @@ class TimerManager:
             ids = [i for i in ids if i in ok]
             if not ids:
                 raise TargetError(f"{r['label'] or 'the videos'}: nothing left to play (deleted or failed)")
-            await self.player.enqueue(tv_id, ids, play_now=True, replace=True, user_id=r["user_id"])
+            await self.player.enqueue(tv_id, ids, play_now=True, replace=True, user_id=r["user_id"],
+                                      screen_off=bool(r.get("screen_off")) or None)
         else:
             if not self.player.session(tv_id).queue:
                 raise TargetError(f"the queue of {tv['name']} is empty, nothing to start")
+            if r.get("screen_off") and "screen" in self.player.target(tv_id).capabilities:
+                self.player.session(tv_id).screen_off = True
             await self.player.play_next(tv_id)
         s = self.player.session(tv_id)
         if s.current is None and s.waiting is None:

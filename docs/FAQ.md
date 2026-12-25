@@ -109,6 +109,17 @@ The video stays in the library as a dimmed card marked **Not saved**, with its t
 - Don't want to see them? Open **Filters** and untick **Show videos played without saving**. The choice is saved for your
   account (guests: in this browser). *Status → Not saved* lists only these.
 
+## Listen with a black screen (music, podcasts, sleep)
+
+Two ways:
+- **🌑 Screen off** (LG TVs, paired): press 🌑 in the now-playing bar while something plays. The sound goes on, the screen
+  turns black; press 🌑 again (or any button on the remote) to bring the picture back. *🌑 Screen off* in a video's
+  details starts it that way. The screen stays off for the rest of the queue and comes back on when you press Stop or
+  the queue ends. A start timer can do the same (*🌑 with the screen off*) — e.g. music at night with a stop timer.
+- **🎵 Audio only** (any TV): tick 🎵 next to the link box before sending. CTV fetches only the sound and sends the TV a
+  black picture with it, so it downloads a fraction of the data and the saved file is small. The card shows 🎵. The
+  same link without 🎵 is a separate, full video. From a phone shortcut or curl add `audio_only=true`.
+
 ## Set up the Share button on Android / iPhone
 
 Use this to send a video straight from the YouTube app (or any app) with **Share**. Create one shortcut per action

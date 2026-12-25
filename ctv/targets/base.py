@@ -84,6 +84,10 @@ class Target(ABC):
     async def set_muted(self, on: bool) -> None:
         pass
 
+    async def set_screen(self, on: bool) -> None:
+        """Screen on/off while playback continues (sound only)."""
+        raise TargetError("This TV can't turn its screen off")
+
     async def detect_max_height(self) -> int | None:
         return None
 

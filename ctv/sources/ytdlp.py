@@ -21,6 +21,8 @@ def build_format(q: Quality) -> str:
     YouTube only has VP9/AV1, so when the cap allows it we take the best resolution
     first and the pipeline switches to Matroska.
     """
+    if q.audio_only:
+        return f"ba{TS_AUDIO}/ba/b"
     h = f"[height<={q.max_height}][height>={q.min_height}]"
     compat = [f"bv*{h}{TS_VIDEO}+ba{TS_AUDIO}", f"bv*{h}{TS_VIDEO}+ba", f"b{h}{TS_VIDEO}"]
     generic = [f"bv*{h}+ba", f"b{h}"]
@@ -47,7 +49,7 @@ class YtDlpSource:
             "noplaylist": True,              # watch?v=X&list=Y -> just the video
             "logger": _SilentLogger(),
         }
-        if quality.max_height > 1080:
+        if quality.max_height > 1080 and not quality.audio_only:
             # 4K is VP9/AV1 only; VP9 decodes on far more TVs (LG: AV1 only on 2020+ models).
             opts["format_sort"] = ["res", "fps", "vcodec:vp9", "acodec:aac"]
         try:
@@ -98,6 +100,7 @@ class YtDlpSource:
             acodec=af.get("acodec") or "",
             inputs=inputs,
             est_size=sum(sizes) if all(sizes) else None,
+            thumbnail_url=info.get("thumbnail") or "",
         )
 
 

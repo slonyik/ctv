@@ -54,6 +54,7 @@ class Session:
     seen_playing: bool = False      # ignore STOPPED until the new item actually started
     manual_stop: bool = False
     waiting: int | None = None      # couldn't start while downloading: plays when the download is complete
+    screen_off: bool = False        # keep the TV's screen off (sound only) while it plays, queue included
     status: dict = field(default_factory=dict)
     monitor: asyncio.Task | None = None
     idle_since: float | None = None
@@ -61,7 +62,8 @@ class Session:
 
     def to_dict(self) -> dict:
         return {"tv_id": self.tv_id, "queue": list(self.queue), "current": self.current,
-                "current_kind": self.current_kind, "waiting": self.waiting, **self.status}
+                "current_kind": self.current_kind, "waiting": self.waiting,
+                "screen_off": self.screen_off, **self.status}
 
 
 class PlayerManager:
@@ -124,11 +126,14 @@ class PlayerManager:
             await self.play_video(tv_id, job.video_id, raise_errors=False, user_id=job.owner_id)
 
     async def play_video(self, tv_id: int, vid: int, resume: bool | None = None, raise_errors: bool = True,
-                         user_id: int | None | object = KEEP) -> None:
-        """user_id: who is watching from now on; KEEP = whoever started the session (queue auto-advance)."""
+                         user_id: int | None | object = KEEP, screen_off: bool | None = None) -> None:
+        """user_id: who is watching from now on; KEEP = whoever started the session (queue auto-advance).
+        screen_off: True = play with the screen off (sound only); None = as before."""
         s = self.session(tv_id)
         if user_id is not KEEP:
             s.user_id = user_id
+        if screen_off and "screen" in self.target(tv_id).capabilities:
+            s.screen_off = True
         try:
             async with s.lock:
                 await self._start(tv_id, vid, resume)
@@ -248,6 +253,8 @@ class PlayerManager:
             asyncio.create_task(target.notify(f"▶ {video['title']}"))
         if begin:
             asyncio.create_task(self._seek_when_playing(tv_id, vid, begin, s.seek_gen))
+        if s.screen_off:
+            asyncio.create_task(self._dark_when_playing(tv_id, vid, s.seek_gen))
         self._ensure_monitor(s)
         self._publish(s)
 
@@ -336,13 +343,44 @@ class PlayerManager:
             if s.muted_by_us and s.seek_gen == gen:
                 await self._unmute(s)
 
+    async def _dark_when_playing(self, tv_id: int, vid: int, gen: int) -> None:
+        """Screen off once the TV plays the new item (it may light the screen when a video starts)."""
+        s, target = self.session(tv_id), self.target(tv_id)
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < SEEK_TIMEOUT:
+            await asyncio.sleep(0.5)
+            if s.current != vid or s.manual_stop or s.seek_gen != gen or not s.screen_off:
+                return
+            try:
+                if (await target.status()).get("state") == PLAYING:
+                    break
+            except TargetError:
+                continue
+        await asyncio.sleep(1)   # LG: right at the start the player may still turn the screen on
+        if s.current == vid and s.seek_gen == gen and s.screen_off:
+            await self._set_screen(s, False)
+
+    async def _set_screen(self, s: Session, on: bool) -> None:
+        try:
+            await self.target(s.tv_id).set_screen(on)
+        except TargetError as e:
+            log.info("TV %s: screen %s failed: %s", s.tv_id, "on" if on else "off", e)
+
+    async def _screen_back(self, s: Session) -> None:
+        """Playback is over: light the screen again."""
+        if s.screen_off:
+            s.screen_off = False
+            await self._set_screen(s, True)
+
     async def _unmute(self, s: Session) -> None:
         s.muted_by_us = False
         await self.target(s.tv_id).set_muted(False)
 
     async def enqueue(self, tv_id: int, ids: list[int], play_now: bool = False, replace: bool = False,
-                      user_id: int | None | object = KEEP) -> None:
+                      user_id: int | None | object = KEEP, screen_off: bool | None = None) -> None:
         s = self.session(tv_id)
+        if screen_off and "screen" in self.target(tv_id).capabilities:
+            s.screen_off = True
         idle = (s.current is None or s.status.get("state") in (None, STOPPED)) and s.waiting is None
         if user_id is not KEEP and (replace or play_now or idle):
             s.user_id = user_id   # adding to someone else's running queue does not take it over
@@ -386,6 +424,7 @@ class PlayerManager:
                 self._left(s.waiting, but=s)
                 s.waiting = None
             await t.stop()
+            await self._screen_back(s)
         elif action == "next":
             await self.play_next(tv_id)
         elif action == "seek" and value is not None:
@@ -401,6 +440,11 @@ class PlayerManager:
             await t.seek(value)
         elif action == "volume" and value is not None:
             await t.set_volume(int(value))
+        elif action in ("screen_off", "screen_on"):
+            if "screen" not in t.capabilities:
+                raise ValueError("This TV can't turn its screen off")
+            await t.set_screen(action == "screen_on")
+            s.screen_off = action == "screen_off"
         elif action == "clear_queue":
             s.queue.clear()
         elif action == "wake":
@@ -415,6 +459,7 @@ class PlayerManager:
                 except TargetError:
                     pass
                 self._left(s.current, but=s)
+            s.screen_off = False
             await t.power_off()
         else:
             raise ValueError(f"Unknown action {action}")
@@ -476,6 +521,8 @@ class PlayerManager:
                     continues = False                       # a "stop when this video ends" timer
                 if continues:
                     asyncio.create_task(self.play_next(s.tv_id))
+                elif s.screen_off:
+                    asyncio.create_task(self._screen_back(s))
             if state == STOPPED and not s.queue:
                 s.idle_since = s.idle_since or loop.time()
                 if loop.time() - s.idle_since > IDLE_STOP_SECONDS:

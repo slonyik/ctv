@@ -147,14 +147,16 @@ class Control(BaseModel):
 
 
 @router.post("/player/{tv_id}/play/{vid}", dependencies=[VIEWER])
-async def play(request: Request, tv_id: int, vid: int, from_start: bool = False, resume: bool = False):
+async def play(request: Request, tv_id: int, vid: int, from_start: bool = False, resume: bool = False,
+               screen_off: bool = False):
     s = svc(request)
     v = s.db.video(vid)
     if not v or not access.can_see(current_user(request), v):
         raise HTTPException(404, "No such video")
     try:
         user = current_user(request)
-        await s.player.play_video(tv_id, vid, resume=True if resume else False if from_start else None, user_id=user["id"] if user else None)
+        await s.player.play_video(tv_id, vid, resume=True if resume else False if from_start else None,
+                                  user_id=user["id"] if user else None, screen_off=screen_off or None)
     except (TargetError, ValueError) as e:
         raise HTTPException(409, str(e))
     return s.player.session(tv_id).to_dict()
@@ -195,6 +197,7 @@ class TimerBody(BaseModel):
     playlist_id: int | None = None       # start: this playlist as it is when the timer fires
     label: str = ""
     power_off: bool = False
+    screen_off: bool = False        # start: play with the screen off (sound only, LG)
 
 
 @router.get("/timers", dependencies=[VIEWER])
@@ -244,6 +247,7 @@ def _timer_args(request: Request, body: TimerBody) -> dict:
             raise HTTPException(404, "No such video")
     return dict(tv_id=tv_id, kind=body.kind, fire_at=fire_at, after=body.after, video_ids=ids,
                 playlist_id=body.playlist_id if body.kind == "start" else None, label=label, power_off=body.power_off,
+                screen_off=body.screen_off and body.kind == "start",
                 user_id=user["id"] if user else None, repeat_days=repeat, time_of_day=body.time if repeat else None,
                 tz=body.tz if repeat else None)
 

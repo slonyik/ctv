@@ -68,6 +68,16 @@ async def screenshot(src: Path, dst: Path, duration: float | None) -> bool:
     return rc == 0 and dst.exists()
 
 
+async def fetch_image(url: str, dst: Path) -> bool:
+    """A picture from the web (a source's thumbnail), scaled like a screenshot."""
+    if not url.startswith(("http://", "https://")):
+        return False
+    rc, _, _ = await run("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-rw_timeout", "20000000",
+                         "-protocol_whitelist", "http,https,tcp,tls", "-i", url,
+                         "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", str(dst))
+    return rc == 0 and dst.exists()
+
+
 async def preview(src: Path, dst: Path, duration: float | None, seconds: int = 5, fmt: str = "webp") -> bool:
     """Short looping clip taken from ~30% into the video (skips intros)."""
     dur = duration or 0

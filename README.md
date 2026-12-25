@@ -106,7 +106,14 @@ The first visit asks you to create the **admin** account. The admin adds the oth
 | iPhone | Shortcuts → *Get contents of URL*, POST form `url=` (Share Sheet input) and `token=` |
 | Shell | `curl -H 'Authorization: Bearer TOKEN' -d url='https://youtu.be/…' -d action=play http://server:8000/api/submit/form` |
 
-`action` is `play` (default), `stream` (play without saving), `queue` or `download`.
+`action` is `play` (default), `stream` (play without saving), `queue` or `download`. Add `audio_only=true` (the 🎵
+box in the web UI) to fetch only the sound: the TV gets a black picture plus the audio (much less data and disk).
+
+**Sound with a black screen**: 🎵 links are audio-only videos (a 🎵 badge; their thumbnail is the site's). On an LG
+(paired), **🌑** in the now-playing bar turns the screen off while the video plays and back on again;
+*🌑 Screen off* in the video details plays it with the screen off. It stays off for the rest of the queue and comes
+back on at Stop or when the queue ends (any remote button lights it too). Start timers have a *🌑 with the screen off*
+option. API: `POST /api/player/{tv}/screen_off` / `screen_on`, `…/play/{id}?screen_off=true`.
 To turn the TV on or off with one tap from a phone, use `http://server:8000/api/tv/on?token=TOKEN` and `/api/tv/off?token=TOKEN` (GET or POST; default TV, or `&tv_id=`). The *Send from phone* tab shows them with your token filled in. The full API is at `http://server:8000/docs`.
 
 ## Library

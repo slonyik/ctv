@@ -206,6 +206,11 @@ SCHEMA = [
         created_at TEXT NOT NULL
     );
     """,
+    # v12: sound only — LG screen off while a timer's playback runs; videos downloaded as audio + black picture
+    """
+    ALTER TABLE timers ADD COLUMN screen_off INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE videos ADD COLUMN audio_only INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

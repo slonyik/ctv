@@ -14,6 +14,8 @@
   <div class="brand" title="Send a link → watch it on the TV">▶ CTV</div>
   <form id="send" class="send member-only" autocomplete="off">
     <input id="send-url" type="url" placeholder="Paste a video link (YouTube, …) and press Enter" required>
+    <button type="button" id="send-more" class="icon" title="Options: what to do, which TV, sound only, private" aria-expanded="false">⚙</button>
+    <div id="send-opts" class="send-opts">
     <select id="send-action" title="What to do">
       <option value="play">▶ Play now</option>
       <option value="stream">▶ Play without saving</option>
@@ -24,7 +26,9 @@
     <select id="send-tv" class="tv-select" title="TV"></select>
     <label class="check private-toggle" title="Sound only: download just the audio, the TV shows a black screen (less data and disk)"><input id="send-audio" type="checkbox"> 🎵</label>
     <label class="check private-toggle" id="send-private-label" title="Keep it private: only you (and admins) can see it. It uses your private space."><input id="send-private" type="checkbox"> 🔒</label>
+    </div>
     <button type="submit" class="primary">Send</button>
+    <div id="send-sum" class="send-sum muted" hidden></div>
   </form>
   <nav class="tabs">
     <button data-tab="library" class="active">Library</button>
@@ -44,6 +48,8 @@
     <div class="toolbar">
       <select id="view-pick" class="member-only" title="Saved views: a search with its filters, sort and grouping"></select>
       <input id="q" type="search" placeholder="Search title, channel, description, tags…">
+      <button id="tb-more" title="Sort, group, filters and view" aria-expanded="false">Sort &amp; filter <span id="tb-more-count" class="pill" hidden></span></button>
+      <div class="tb-more">
       <label>Sort
         <select id="sort">
           <option value="added">Date added</option>
@@ -76,6 +82,7 @@
       <div class="seg" role="group" aria-label="View">
         <button id="view-grid" class="active" title="Grid view">▦</button>
         <button id="view-list" title="List view">☰</button>
+      </div>
       </div>
     </div>
 
@@ -388,9 +395,10 @@
 
 <!-- NOW PLAYING -->
 <footer id="np" class="np" hidden>
-  <img id="np-thumb" alt="">
+  <img id="np-thumb" alt="" title="Details">
   <div class="np-main">
-    <div class="np-title"><span id="np-title"></span> <span id="np-state" class="pill"></span></div>
+    <div class="np-title"><span id="np-title" title="Details"></span> <span id="np-state" class="pill"></span></div>
+    <div id="np-nextup" class="np-nextup muted" hidden></div>
     <div class="np-progress">
       <span id="np-pos">0:00</span>
       <input id="np-seek" type="range" min="0" max="100" value="0" step="1">
@@ -407,6 +415,7 @@
     <button id="np-timer" class="link" title="Timers: start or stop playback later">⏰ <span id="np-tnext"></span></button>
     <button id="np-queue" class="link" title="Show queue">Queue <span id="np-qcount" class="pill">0</span></button>
     <select id="np-tv" class="tv-select" title="TV being controlled"></select>
+    <button id="np-expand" class="icon" title="More controls" aria-expanded="false">⌃</button>
   </div>
   <div id="np-queue-list" class="np-queue" hidden></div>
 </footer>

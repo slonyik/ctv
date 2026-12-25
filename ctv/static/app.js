@@ -132,6 +132,26 @@ $("#send").addEventListener("submit", async (e) => {
 });
 const tvIdOrNull = (v) => (v ? Number(v) : null);
 
+// phones: the send options (what to do, TV, 🎵, 🔒) and the toolbar's sort/filter part fold away
+function foldable(btn, box, cls, key) {
+  const set = (on) => { box.classList.toggle(cls, on); btn.setAttribute("aria-expanded", String(on)); localStorage.setItem(key, on ? "1" : ""); };
+  set(localStorage.getItem(key) === "1");
+  btn.addEventListener("click", () => set(!box.classList.contains(cls)));
+}
+foldable($("#send-more"), $("#send"), "opts-open", "ctv.sendOpts");
+foldable($("#tb-more"), $(".toolbar"), "more-open", "ctv.toolbarMore");
+// what the folded send options are set to, when it isn't the default
+function sendSummary() {
+  const a = $("#send-action"), parts = [];
+  if (a.selectedIndex > 0) parts.push(a.selectedOptions[0].textContent.trim());
+  if ($("#send-audio").checked) parts.push("🎵 sound only");
+  if ($("#send-private").checked) parts.push("🔒 private");
+  $("#send-sum").textContent = parts.join(" · ");
+  $("#send-sum").hidden = !parts.length;
+}
+for (const el of [$("#send-action"), $("#send-audio"), $("#send-private")]) el.addEventListener("change", sendSummary);
+sendSummary();
+
 // ---------- preferences (per account; per browser for guests) ----------
 const GUEST_PREFS = "ctv.prefs";
 const prefs = () => (state.me ? state.me.prefs || {} : JSON.parse(localStorage.getItem(GUEST_PREFS) || "{}"));
@@ -180,6 +200,8 @@ const scheduleReload = () => { clearTimeout(reloadTimer); reloadTimer = setTimeo
 
 function currentPlayingId() { const p = state.player[state.tvId]; return p && ["PLAYING", "PAUSED", "TRANSITIONING"].includes(p.state) ? p.current : null; }
 
+// touch screens (no hover): the hover buttons are off, this corner ▶ plays on the TV
+const TOUCH_PLAY = '<button class="quick-touch" data-act="play" title="Play on TV" aria-label="Play on TV">▶</button>';
 function cardState(v) {
   const j = state.jobs.get(v.id);
   if (ACTIVE.includes(v.status) || (j && ACTIVE.includes(j.state))) {
@@ -191,8 +213,8 @@ function cardState(v) {
   if (v.status === "failed" || v.status === "cancelled")
     return `<div class="state failed"><div>⚠ ${esc(v.error || v.status)}</div>${v.can_change ? '<button data-act="retry">Retry</button>' : ""}</div>`;
   if (v.status === "linked")
-    return `<div class="quick"><button data-act="play" title="Play on TV (not saved: it is streamed again)">▶</button><button data-act="queue" title="Add to TV queue">＋</button>${v.can_change ? '<button data-act="keep" title="Download it into the library">⤓</button>' : ""}</div>`;
-  return `<div class="quick"><button data-act="play" title="Play on TV">▶</button><button data-act="browser" title="Play in the browser (the TV is not affected)">🖥</button><button data-act="queue" title="Add to TV queue">＋</button></div>`;
+    return `<div class="quick"><button data-act="play" title="Play on TV (not saved: it is streamed again)">▶</button><button data-act="queue" title="Add to TV queue">＋</button>${v.can_change ? '<button data-act="keep" title="Download it into the library">⤓</button>' : ""}</div>${TOUCH_PLAY}`;
+  return `<div class="quick"><button data-act="play" title="Play on TV">▶</button><button data-act="browser" title="Play in the browser (the TV is not affected)">🖥</button><button data-act="queue" title="Add to TV queue">＋</button></div>${TOUCH_PLAY}`;
 }
 const keepVideo = (id) => api(`/api/videos/${id}/download`, { method: "POST" }).then(() => toast("Downloading into the library", "ok")).catch((err) => toast(err.message, "error"));
 // played without saving: a placeholder (no file)
@@ -438,6 +460,8 @@ function syncToolbar() {
   renderPlBar();
   const n = Object.entries(state.filters).filter(([k, v]) => v && k !== "date_field").length;
   $("#filter-count").hidden = !n; $("#filter-count").textContent = n;
+  const m = n + (state.group ? 1 : 0);   // phone: what is set behind "Sort & filter"
+  $("#tb-more-count").hidden = !m; $("#tb-more-count").textContent = m;
 }
 let qTimer;
 $("#q").addEventListener("input", (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => {
@@ -767,9 +791,13 @@ async function renderPlayer() {
   $("#np").hidden = !show;
   if (!show) return;
   $("#np-tnext").textContent = timers.length ? timerText(timers[0], true) + (timers.length > 1 ? ` +${timers.length - 1}` : "") : "";
-  if (!p) { $("#np-title").textContent = "Nothing playing"; $("#np-state").textContent = "timer set"; $("#np-thumb").src = PLACEHOLDER; return; }
+  if (!p) { $("#np-title").textContent = "Nothing playing"; $("#np-state").textContent = "timer set"; $("#np-thumb").src = PLACEHOLDER; $("#np-nextup").hidden = true; $("#np").dataset.vid = ""; return; }
   const id = waiting || p.current;
   const v = id ? await videoInfo(id) : null;
+  $("#np").dataset.vid = v ? v.id : "";
+  const next = (p.queue || []).length ? await videoInfo(p.queue[0]) : null;
+  $("#np-nextup").hidden = !(p.queue || []).length;
+  $("#np-nextup").textContent = `Next: ${next ? next.title : "🔒 Private video"}${p.queue.length > 1 ? ` (+${p.queue.length - 1} more)` : ""}`;
   $("#np-title").textContent = v ? v.title : id ? "🔒 Private video" : active ? "Playing" : (p.queue || []).length ? "Queue ready" : "Nothing playing";
   $("#np-thumb").src = v ? thumbUrl(v) : PLACEHOLDER;
   $("#np-state").textContent = waiting ? "starts when the download is complete" :
@@ -813,6 +841,18 @@ $("#np-screen").addEventListener("click", () => ctl(state.player[state.tvId]?.sc
 $("#np-seek").addEventListener("input", (e) => { seeking = true; $("#np-pos").textContent = fmt.dur(Number(e.target.value)); });
 $("#np-seek").addEventListener("change", async (e) => { await ctl("seek", Number(e.target.value)); seeking = false; });
 $("#np-vol").addEventListener("input", (e) => { clearTimeout(volTimer); volTimer = setTimeout(() => ctl("volume", Number(e.target.value)), 250); });
+// click the title or picture: the video's details
+for (const el of [$("#np-title"), $("#np-thumb")])
+  el.addEventListener("click", () => { const id = Number($("#np").dataset.vid); if (id) openDrawer(id); });
+// phones: compact bar (title, ⏯, ⏹) unless expanded
+{
+  const np = $("#np"), btn = $("#np-expand");
+  const set = (on) => { np.classList.toggle("expanded", on); btn.setAttribute("aria-expanded", String(on)); btn.title = on ? "Fewer controls" : "More controls"; localStorage.setItem("ctv.npExpanded", on ? "1" : ""); };
+  set(localStorage.getItem("ctv.npExpanded") === "1");
+  btn.addEventListener("click", () => set(!np.classList.contains("expanded")));
+  // keep the page's end clear of the bar, whatever its height
+  new ResizeObserver(() => document.body.style.setProperty("--np-h", `${np.hidden ? 0 : np.offsetHeight}px`)).observe(np);
+}
 $("#np-queue").addEventListener("click", () => { const l = $("#np-queue-list"); l.hidden = !l.hidden; if (!l.hidden) renderQueue(); });
 $("#np-queue-list").addEventListener("click", async (e) => {
   const rm = e.target.closest("[data-qrm]"), pl = e.target.closest("[data-qplay]");
@@ -1071,6 +1111,13 @@ $("#bp").addEventListener("close", () => {
   const v = $("#bp-video"); v.pause(); v.removeAttribute("src"); v.load(); });
 
 // ---------- detail drawer ----------
+// the details panel's "More ▾" menu (nothing to show: no button)
+const moreMenu = (items) => (items.replace(/<hr>/g, "").trim()
+  ? `<span class="more"><button data-more aria-haspopup="menu" aria-expanded="false">More ▾</button><div class="menu" role="menu" hidden>${items.replace(/^\s*<hr>/, "")}</div></span>` : "");
+function closeMenus(except) {
+  for (const m of $$(".menu:not([hidden])")) if (m !== except) { m.hidden = true; m.previousElementSibling?.setAttribute("aria-expanded", "false"); }
+}
+document.addEventListener("click", (e) => { if (!e.target.closest(".more")) closeMenus(); });
 async function openDrawer(id) {
   let v;
   try { v = await api(`/api/videos/${id}`); } catch (err) { toast(err.message, "error"); return; }
@@ -1085,7 +1132,7 @@ async function openDrawer(id) {
   $("#drawer-body").innerHTML = `
     <div class="hero">${done ? `<video controls preload="${editTrim ? "metadata" : "none"}" poster="${thumbUrl(v)}" src="/media/${v.id}${fileVer(v)}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
     <h2>${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}</h2>
-    <div class="acts">
+    <div class="acts main">
       ${v.status === "failed" || v.status === "cancelled" ?  (ch ? `<button data-d="retry" class="primary">${v.stream_only ? "Retry" : "Retry download"}</button>` : "") : `<button data-d="play" class="primary">▶ Play on TV${v.status === "linked" ? " (not saved)" : start && done ? ` (from ${fmt.dur(start)})` : resumeAt ? ` (resume ${fmt.dur(resumeAt)})` : ""}</button>`}
       ${ch && v.stream_only && v.status !== "failed" ? '<button data-d="keep" title="Download it into the library">⤓ Download to library</button>' : ""}
       ${resumeAt ? (start ? `<button data-d="continue" title="Resume where you stopped">⏯ Continue at ${fmt.dur(resumeAt)}</button>` : '<button data-d="start">⏮ From start</button>') : ""}
@@ -1093,15 +1140,19 @@ async function openDrawer(id) {
       <button data-d="queue">＋ Queue</button>
       ${!["failed", "cancelled"].includes(v.status) ? '<button data-d="timer" title="Play it on the TV later, at a time you choose">⏰ Play later…</button>' : ""}
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
-      ${editTrim ? `<button data-d="edit" title="Choose start and end points, or cut the file">${trimOpen ? "✂ Close editor" : "✂ Edit"}</button>` : ""}
       ${ch && ACTIVE.includes(v.status) ? `<button data-d="cancel">${v.stream_only ? "Stop streaming" : "Cancel download"}</button>` : ""}
+    </div>
+    <div class="acts second">
+      ${editTrim ? `<button data-d="edit" title="Choose start and end points, or cut the file">${trimOpen ? "✂ Close editor" : "✂ Edit"}</button>` : ""}
+      ${v.url && !v.external ? `<a href="${esc(v.url)}" target="_blank" rel="noopener"><button>Original ↗</button></a>` : ""}
+      ${moreMenu(`
       ${ch && !v.private ? '<button data-d="move">Move…</button>' : ""}
       ${ch ? `<button data-d="pin">${v.pinned ? "☆ Unpin" : "★ Pin"}</button><button data-d="rename">Rename</button>` : ""}
       ${ch && !v.external ? (v.private ? '<button data-d="share" title="Everyone can see it; it no longer uses your private space">Share with everyone</button>'
         : '<button data-d="private" title="Only you and admins can see it; it moves into your private space">🔒 Make private</button>') : ""}
-      ${v.url && !v.external ? `<a href="${esc(v.url)}" target="_blank" rel="noopener"><button>Original ↗</button></a>` : ""}
       ${done ? `<a href="/media/${v.id}" download><button>Download file</button></a>` : ""}
-      ${ch ? `<button data-d="delete" class="danger">${v.external ? "Remove from library" : "Delete"}</button>` : ""}
+      ${ch ? '<hr>' +  `<button data-d="delete" class="danger">${v.external ? "Remove from library" : "Delete"}</button>` : ""}
+      `)}
     </div>
     ${editTrim ? `<div class="trim"${trimOpen ? "" : " hidden"}>
       <div class="trim-bar" id="trim-bar" title="Drag the handles to choose which part plays"><div class="trim-sel"></div>
@@ -1237,6 +1288,16 @@ function trimEditor(v) {
 $("#drawer-close").addEventListener("click", () => closeDrawer());
 function closeDrawer() { state.trimOpen = null; const vid = $("#drawer video"); if (vid) vid.pause(); $("#drawer").hidden = true; }
 $("#drawer-body").addEventListener("click", async (e) => {
+  const more = e.target.closest("[data-more]");
+  if (more) {
+    const menu = more.nextElementSibling;
+    closeMenus(menu);
+    menu.hidden = !menu.hidden;
+    more.setAttribute("aria-expanded", String(!menu.hidden));
+    if (!menu.hidden) menu.querySelector("button")?.focus();
+    return;
+  }
+  if (e.target.closest(".menu")) closeMenus();
   const b = e.target.closest("[data-d]"); if (!b) return;
   const id = Number($("#drawer").dataset.id), v = state.videoCache.get(id);
   try {
@@ -1749,7 +1810,7 @@ const loadFacetsSoon = () => { clearTimeout(facetTimer); facetTimer = setTimeout
 // ---------- keyboard ----------
 document.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;   // Esc closes the dialog itself
-  if (e.key === "Escape") { if (!$("#drawer").hidden) closeDrawer(); else if (state.selected.size || state.allMatching) { state.selected.clear(); state.allMatching = false; renderLibrary(); } }
+  if (e.key === "Escape") { if ($(".menu:not([hidden])")) closeMenus(); else if (!$("#drawer").hidden) closeDrawer(); else if (state.selected.size || state.allMatching) { state.selected.clear(); state.allMatching = false; renderLibrary(); } }
   if (e.key === "/" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) { e.preventDefault(); showTab("library"); $("#q").focus(); }
 });
 

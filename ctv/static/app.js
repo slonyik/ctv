@@ -91,6 +91,7 @@ const state = {
   videoCache: new Map(),
   views: [], viewId: null,   // saved views; the one applied (until something is changed)
   playlists: [],
+  tagNames: [],              // [{value, n}] tags of the videos this viewer can see
 };
 const persist = () => {
   localStorage.setItem("ctv.view", JSON.stringify({
@@ -232,7 +233,7 @@ function cardHtml(v, playingId) {
       ${v.my_resume_position > 30 && v.duration ? `<div class="resume" title="Stopped at ${fmt.dur(v.my_resume_position)}"><i style="width:${Math.min(100, v.my_resume_position / v.duration * 100).toFixed(1)}%"></i></div>` : ""}
       ${cardState(v)}
     </div>
-    <div class="info"><div class="title" title="${esc(v.title)}">${plCtl()}${esc(v.title)}</div><div class="meta">${esc(meta)}${v.submitted_by ? " · " + esc(v.submitted_by) : ""}</div></div>
+    <div class="info"><div class="title" title="${esc(v.title)}">${plCtl()}${esc(v.title)}</div><div class="meta">${esc(meta)}${v.submitted_by ? " · " + esc(v.submitted_by) : ""}</div>${labelChips(v)}</div>
   </div>`;
 }
 
@@ -254,7 +255,7 @@ function rowHtml(v, playingId) {
   return `<tr class="item${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}" data-id="${v.id}">
     <td><input type="checkbox" class="sel-box" ${sel ? "checked" : ""}></td>
     <td><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt=""></td>
-    <td class="tt">${plCtl()}${v.private ? "🔒 " : ""}${trimmed(v) ? `<span title="${trimText(v)}">✂</span> ` : ""}${v.pinned ? "★ " : ""}${esc(v.title)}${status}</td>
+    <td class="tt">${plCtl()}${v.private ? "🔒 " : ""}${trimmed(v) ? `<span title="${trimText(v)}">✂</span> ` : ""}${v.pinned ? "★ " : ""}${esc(v.title)}${status}${labelChips(v, 4)}</td>
     <td class="hide-sm">${esc(v.channel)}</td>
     <td class="num">${fmt.dur(v.duration)}</td>
     <td class="num hide-sm">${fmt.res(v)}</td>
@@ -316,6 +317,8 @@ $("#library").addEventListener("click", async (e) => {
   if (gh) { const k = gh.dataset.group; state.collapsed.has(k) ? state.collapsed.delete(k) : state.collapsed.add(k); renderLibrary(); return; }
   const th = e.target.closest("th[data-sort]");
   if (th) { const s = th.dataset.sort; if (state.sort === s) state.order = state.order === "asc" ? "desc" : "asc"; else { state.sort = s; state.order = ["title", "channel"].includes(s) ? "asc" : "desc"; } syncToolbar(); persist(); loadLibrary(); return; }
+  const chip = e.target.closest("[data-tag]");
+  if (chip) { e.stopPropagation(); filterTag(chip.dataset.tag); return; }
   const el = e.target.closest("[data-id]");
   if (!el) return;
   const id = Number(el.dataset.id);
@@ -373,8 +376,14 @@ async function bulk(action, ids) {
       options: [{ value: "0", label: "— nobody (admins only)" }, ...users.map((u) => ({ value: String(u.id), label: u.username }))] });
     if (v == null) return; body.owner_id = Number(v.value);
   }
+  if (action === "tag" || action === "untag") {
+    const v = await pick({ title: `${action === "tag" ? "Tag" : "Remove a tag from"} ${count} video${count === 1 ? "" : "s"}`, ok: action === "tag" ? "Tag" : "Remove",
+      newPlaceholder: action === "tag" ? "…or a new tag" : "", options: state.tagNames.map((t) => ({ value: t.value, label: `${t.value} — ${t.n}` })) });
+    if (v == null) return;
+    body.tags = [cleanTag(v.name || v.value)];
+  }
   if (action === "playlist") {
-    const lists = (await api("/api/playlists")).filter((p) => p.can_change);
+    const lists = (await api("/api/playlists")).filter((p) => p.can_change && !p.smart);
     const v = await pick({ title: `Add ${count} video${count === 1 ? "" : "s"} to playlist`, ok: "Add", newPlaceholder: "…or new playlist name",
       options: lists.map((p) => ({ value: String(p.id), label: `${p.name} — ${p.n}` })) });
     if (v == null) return;
@@ -395,12 +404,12 @@ async function bulk(action, ids) {
     const changes = ["delete", "move", "pin", "unpin", "private", "share", "owner"];
     toast({ play: `Playing ${r.count} video(s) in order`, queue: `Queued ${r.count}`, delete: `Deleted ${r.count}`, move: `Moved ${r.count}`, pin: `Pinned ${r.count}`, unpin: `Unpinned ${r.count}`,
       private: `${r.count} made private`, share: `${r.count} shared`, owner: `Owner set on ${r.count}`, watched: `${r.count} marked watched`, unwatched: `${r.count} marked unwatched`,
-      playlist: `Added ${r.count} to the playlist` }[action] +
+      playlist: `Added ${r.count} to the playlist`, tag: `Tagged ${r.count} with ${body.tags?.[0]}`, untag: `Removed ${body.tags?.[0]} from ${r.count}` }[action] +
       (r.skipped ? ` · ${r.skipped} skipped (${(r.errors || []).join("; ") || (changes.includes(action) ? "not yours, or private" : action === "playlist" ? "already in it" : "not available")})` : ""),
       r.skipped && !r.count ? "error" : "ok", r.errors?.length ? 8000 : 4500);
     if (["delete", "move"].includes(action)) { state.selected.clear(); state.allMatching = false; }
     if (["private", "share", "owner"].includes(action)) refreshMe();
-    if (action === "playlist") loadFacets();
+    if (["playlist", "tag", "untag"].includes(action)) loadFacets();
     scheduleReload();
   } catch (err) { toast(err.message, "error"); }
 }
@@ -458,6 +467,7 @@ function syncToolbar() {
   }
   $("#sort option[value=position]").hidden = !state.filters.playlist;
   renderPlBar();
+  renderTagFilter();
   const n = Object.entries(state.filters).filter(([k, v]) => v && k !== "date_field").length;
   $("#filter-count").hidden = !n; $("#filter-count").textContent = n;
   const m = n + (state.group ? 1 : 0);   // phone: what is set behind "Sort & filter"
@@ -497,6 +507,8 @@ async function loadFacets() {
     fill("#f-channel", f.channels, "Any");
     fill("#f-source", f.sources, "Any");
     fill("#f-submitted_by", f.submitters, "Anyone");
+    state.tagNames = f.tags || [];
+    $("#tag-list").innerHTML = state.tagNames.map((t) => `<option value="${esc(t.value)}">`).join("");
     if (state.me) {
       state.playlists = await api("/api/playlists").catch(() => state.playlists);
       $("#f-playlist").innerHTML = '<option value="">Any</option>' + state.playlists.map((p) => `<option value="${p.id}">${esc(p.name)} (${p.n})</option>`).join("");
@@ -517,16 +529,20 @@ function playlistSort() {
   else if (state.sort === "position") { state.sort = "added"; state.order = "desc"; }
 }
 const currentPlaylist = () => state.playlists.find((p) => String(p.id) === String(state.filters.playlist || ""));
-const plEditable = () => { const p = currentPlaylist(); return !!p && p.can_change && state.sort === "position" && state.order === "asc" && !state.group; };
+const plEditable = () => { const p = currentPlaylist(); return !!p && !p.smart && p.can_change && state.sort === "position" && state.order === "asc" && !state.group; };
 const plCtl = () => (plEditable() ? '<span class="pl-ctl"><button data-act="up" title="Move up">↑</button><button data-act="down" title="Move down">↓</button><button data-act="plremove" title="Remove from this playlist (the video stays in the library)">✕</button></span>' : "");
 function renderPlBar() {
   const p = currentPlaylist();
   $("#pl-bar").hidden = !p;
   if (!p) return;
   $("#pl-name").textContent = p.name;
-  $("#pl-owner").textContent = `· ${p.n} video${p.n === 1 ? "" : "s"}${p.owner ? " · by " + p.owner : ""}${p.can_change ? " · use ↑ ↓ ✕ to arrange it" : ""}`;
+  $("#pl-owner").textContent = `· ${p.n} video${p.n === 1 ? "" : "s"}${p.owner ? " · by " + p.owner : ""}` +
+    (p.smart ? ` · smart: ${ruleText(p.rule)}` : p.can_change ? " · use ↑ ↓ ✕ to arrange it" : "");
   $("#pl-edit").hidden = !p.can_change;
+  $("#pl-rule").hidden = !p.smart;
 }
+const ruleText = (r) => [r.all?.length && "has " + r.all.join(" + "), r.any?.length && (r.all?.length ? "and any of " : "any of ") + r.any.join(", "),
+  r.none?.length && "not " + r.none.join(", ")].filter(Boolean).join(" · ");
 $("#pl-timer").addEventListener("click", () => { const p = currentPlaylist(); if (p) openTimers("start", { playlist_id: p.id, label: `Playlist: ${p.name}` }); });
 async function playlistItem(act, id) {
   const p = currentPlaylist(); if (!p) return;
@@ -543,6 +559,7 @@ async function playlistItem(act, id) {
   } catch (err) { toast(err.message, "error"); }
 }
 $("#pl-close").addEventListener("click", () => { delete state.filters.playlist; playlistSort(); syncToolbar(); persist(); loadLibrary(); });
+$("#pl-rule").addEventListener("click", () => { const p = currentPlaylist(); if (p) openSmart(p); });
 $("#pl-rename").addEventListener("click", async () => {
   const p = currentPlaylist(); if (!p) return;
   const name = prompt("New name of the playlist", p.name); if (!name) return;
@@ -555,6 +572,170 @@ $("#pl-delete").addEventListener("click", async () => {
     await api(`/api/playlists/${p.id}`, { method: "DELETE" });
     delete state.filters.playlist; playlistSort(); syncToolbar(); persist(); loadFacets(); loadLibrary();
   } catch (err) { toast(err.message, "error"); }
+});
+
+// ---------- tags ----------
+const tagsIn = (k) => (state.filters[k] ? String(state.filters[k]).split(",").filter(Boolean) : []);
+function setTags(k, names) { if (names.length) state.filters[k] = [...new Set(names)].join(","); else delete state.filters[k]; }
+// "has all of" or "has any of": what the filter holds, else the mode last chosen
+const includeKey = () => (state.filters.tags_any ? "tags_any" : state.filters.tags ? "tags" : localStorage.getItem("ctv.tagMode") === "any" ? "tags_any" : "tags");
+const cleanTag = (t) => String(t || "").replace(/,/g, " ").trim().replace(/^#+/, "").replace(/\s+/g, " ").slice(0, 40).trim();
+const sameTag = (a, b) => a.toLowerCase() === b.toLowerCase();
+function applyTagFilter() { state.allMatching = false; syncToolbar(); persist(); loadLibrary(); }
+function renderTagFilter() {
+  const inc = tagsIn(includeKey()), not = tagsIn("tags_not");
+  $("#tf-mode").value = includeKey() === "tags_any" ? "any" : "all";
+  $("#tf-chips").innerHTML = inc.map((t) => `<span class="chip" data-tf="${esc(t)}" title="Click to leave videos with this tag out instead">${esc(t)}<button data-tf-rm="${esc(t)}" title="Remove" aria-label="Remove">✕</button></span>`).join("") +
+    not.map((t) => `<span class="chip not" data-tf="${esc(t)}" title="Videos with this tag are left out — click to look for it instead">not ${esc(t)}<button data-tf-rm="${esc(t)}" title="Remove" aria-label="Remove">✕</button></span>`).join("");
+  $("#tf-smart").hidden = !inc.length;
+}
+// show videos with this tag (from a chip on a card or in the details)
+function filterTag(name) {
+  setTags("tags_not", tagsIn("tags_not").filter((t) => !sameTag(t, name)));
+  const k = includeKey(), inc = tagsIn(k);
+  if (!inc.some((t) => sameTag(t, name))) setTags(k, [...inc, name]);
+  $("#filters").hidden = false;
+  showTab("library");
+  applyTagFilter();
+}
+function addFilterTag() {
+  const raw = $("#tf-add").value.trim(), exclude = raw.startsWith("-"), name = cleanTag(exclude ? raw.slice(1) : raw);
+  $("#tf-add").value = "";
+  if (!name) return;
+  const k = includeKey();
+  for (const key of [k, "tags_not"]) setTags(key, tagsIn(key).filter((t) => !sameTag(t, name)));
+  setTags(exclude ? "tags_not" : k, [...tagsIn(exclude ? "tags_not" : k), name]);
+  applyTagFilter();
+}
+$("#tf-add").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addFilterTag(); } });
+$("#tf-add").addEventListener("change", addFilterTag);   // picked from the suggestions
+$("#tf-mode").addEventListener("change", (e) => {
+  const inc = tagsIn(includeKey());
+  delete state.filters.tags; delete state.filters.tags_any;
+  localStorage.setItem("ctv.tagMode", e.target.value);
+  setTags(e.target.value === "any" ? "tags_any" : "tags", inc);
+  applyTagFilter();
+});
+$("#tf-chips").addEventListener("click", (e) => {
+  const rm = e.target.closest("[data-tf-rm]"), chip = e.target.closest("[data-tf]");
+  const k = includeKey();
+  if (rm) { for (const key of [k, "tags_not"]) setTags(key, tagsIn(key).filter((t) => t !== rm.dataset.tfRm)); applyTagFilter(); return; }
+  if (!chip) return;
+  const name = chip.dataset.tf, excluded = chip.classList.contains("not");
+  setTags(excluded ? "tags_not" : k, tagsIn(excluded ? "tags_not" : k).filter((t) => t !== name));
+  setTags(excluded ? k : "tags_not", [...tagsIn(excluded ? k : "tags_not"), name]);
+  applyTagFilter();
+});
+// chips on cards / list rows: up to `max`, then "+n"
+function labelChips(v, max = 3) {
+  const l = v.labels || [];
+  if (!l.length) return "";
+  return `<div class="ctags">${l.slice(0, max).map((t) => `<span class="chip sm ${t.source}" data-tag="${esc(t.name)}" title="Show videos tagged ${esc(t.name)}">${esc(t.name)}</span>`).join("")}${l.length > max ? `<span class="muted small" title="${esc(l.slice(max).map((t) => t.name).join(", "))}">+${l.length - max}</span>` : ""}</div>`;
+}
+const TAG_SOURCE = { user: "Added by someone", auto: "From the folder name, the video's category or the file's genre", rule: "Added by a rule (Manage tags…)" };
+
+async function tagVideo(id, add, remove) {
+  try {
+    await api(`/api/videos/${id}/tags`, { method: "POST", body: { add, remove } });
+    await openDrawer(id);
+    loadFacetsSoon();
+    return true;
+  } catch (err) { toast(err.message, "error"); return false; }
+}
+$("#drawer-body").addEventListener("click", async (e) => {
+  const id = Number($("#drawer").dataset.id);
+  const rm = e.target.closest("[data-tag-rm]");
+  if (rm) { e.stopPropagation(); tagVideo(id, [], [rm.dataset.tagRm]); return; }
+  const t = e.target.closest("[data-tag]");
+  if (t) filterTag(t.dataset.tag);
+});
+$("#drawer-body").addEventListener("keydown", async (e) => {
+  if (e.target.id !== "d-tag-add" || e.key !== "Enter") return;
+  e.preventDefault();
+  const name = cleanTag(e.target.value);
+  if (name && await tagVideo(Number($("#drawer").dataset.id), [name], [])) $("#d-tag-add")?.focus();
+});
+
+// smart playlists: a tag rule instead of a list of items
+function openSmart(pl) {
+  const r = pl ? pl.rule : { all: state.filters.tags_any ? [] : tagsIn("tags"), any: tagsIn("tags_any"), none: tagsIn("tags_not"),
+    sort: state.sort === "position" ? "added" : state.sort, order: state.order };
+  $("#smart-title").textContent = pl ? `Smart playlist: ${pl.name}` : "New smart playlist";
+  $("#smart-name").value = pl ? pl.name : [...(r.all || []), ...(r.any || [])].join(" / ");
+  $("#smart-all").value = (r.all || []).join(", ");
+  $("#smart-any").value = (r.any || []).join(", ");
+  $("#smart-none").value = (r.none || []).join(", ");
+  $("#smart-sort").value = r.sort || "added";
+  if (!$("#smart-sort").value) $("#smart-sort").value = "added";
+  $("#smart-order").value = r.order || "desc";
+  const dlg = $("#smart-dialog");
+  dlg.showModal();
+  dlg.addEventListener("close", async () => {
+    if (dlg.returnValue !== "ok") return;
+    const list = (id) => $(id).value.split(",").map(cleanTag).filter(Boolean);
+    const rule = { all: list("#smart-all"), any: list("#smart-any"), none: list("#smart-none"), sort: $("#smart-sort").value, order: $("#smart-order").value };
+    const name = $("#smart-name").value.trim();
+    try {
+      if (pl) await api(`/api/playlists/${pl.id}`, { method: "PATCH", body: { name, rule } });
+      else {
+        const made = await api("/api/playlists", { method: "POST", body: { name, rule } });
+        state.filters = { playlist: String(made.id) }; playlistSort(); persist();
+        toast(`Smart playlist made: ${made.n} video${made.n === 1 ? "" : "s"} now`, "ok");
+      }
+      await loadFacets(); syncToolbar(); loadLibrary();
+    } catch (err) { toast(err.message, "error"); }
+  }, { once: true });
+}
+$("#tf-smart").addEventListener("click", () => openSmart(null));
+
+// managing tags and rules
+async function loadTagsDialog() {
+  const [tags, rules] = await Promise.all([api("/api/tags"), api("/api/tag-rules")]);
+  $("#tags-table").innerHTML = tags.length ? "<tr><th>Tag</th><th class=num>Videos</th><th>Made by</th><th></th></tr>" + tags.map((t) => `<tr>
+    <td><a href="#" data-tf-show="${esc(t.name)}">${esc(t.name)}</a>${t.rules ? ` <span class="muted small" title="Rules add this tag">⚙ ${t.rules}</span>` : ""}</td>
+    <td class="num">${t.n}</td><td class="muted">${t.auto ? "CTV (folders, metadata)" : esc(t.creator || "—")}</td>
+    <td>${t.can_change ? `<button type="button" class="link" data-tag-ren="${t.id}" data-name="${esc(t.name)}">Rename</button><button type="button" class="link danger" data-tag-del="${t.id}" data-name="${esc(t.name)}">Delete</button>` : ""}</td></tr>`).join("")
+    : '<tr><td class="muted">No tags yet. Add some in a video\'s details, or select videos and use 🏷 Tag….</td></tr>';
+  const FIELD = { any: "Anything", title: "Title", channel: "Channel", folder: "Folder", keywords: "Keywords", description: "Description" };
+  $("#rules-table").innerHTML = rules.length ? rules.map((r) => `<tr><td>${FIELD[r.field] || r.field} contains “${esc(r.contains)}”</td><td>→ <b>${esc(r.tag)}</b></td>
+    <td class="muted">${esc(r.creator || "")}</td><td>${r.can_change ? `<button type="button" class="link danger" data-rule-del="${r.id}">Delete</button>` : ""}</td></tr>`).join("")
+    : '<tr><td class="muted">No rules yet.</td></tr>';
+}
+$("#tags-manage").addEventListener("click", async () => {
+  try { await loadTagsDialog(); $("#tags-dialog").showModal(); } catch (err) { toast(err.message, "error"); }
+});
+const retagged = (msg) => { toast(msg, "ok"); setTimeout(() => { loadTagsDialog().catch(() => {}); loadFacets(); scheduleReload(); }, 1200); };
+$("#tags-dialog").addEventListener("click", async (e) => {
+  const show = e.target.closest("[data-tf-show]"), ren = e.target.closest("[data-tag-ren]"), del = e.target.closest("[data-tag-del]"), rdel = e.target.closest("[data-rule-del]");
+  try {
+    if (show) { e.preventDefault(); $("#tags-dialog").close(); filterTag(show.dataset.tfShow); return; }
+    if (ren) {
+      const name = prompt("New name (the name of another tag merges the two)", ren.dataset.name);
+      if (!name || name === ren.dataset.name) return;
+      const r = await api(`/api/tags/${ren.dataset.tagRen}`, { method: "PATCH", body: { name } });
+      toast(r.merged ? `Merged into ${r.name}` : `Renamed to ${r.name}`, "ok");
+    } else if (del) {
+      if (!confirm(`Delete the tag "${del.dataset.name}" from every video?\n\nIf CTV made it from folder names or metadata, it won't be made again.`)) return;
+      await api(`/api/tags/${del.dataset.tagDel}`, { method: "DELETE" });
+      for (const k of ["tags", "tags_any", "tags_not"]) setTags(k, tagsIn(k).filter((t) => !sameTag(t, del.dataset.name)));
+      syncToolbar(); persist();
+    } else if (rdel) {
+      await api(`/api/tag-rules/${rdel.dataset.ruleDel}`, { method: "DELETE" });
+      retagged("Rule deleted — its tag is being removed in the background");
+      return;
+    } else return;
+    await loadTagsDialog(); loadFacets(); scheduleReload();
+  } catch (err) { toast(err.message, "error"); }
+});
+$("#rule-add").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/tag-rules", { method: "POST", body: { field: $("#rule-field").value, contains: $("#rule-text").value, tag: $("#rule-tag").value } });
+    $("#rule-text").value = ""; $("#rule-tag").value = "";
+    retagged(`Rule added — tagging videos with ${r.tag} in the background`);
+  } catch (err) { toast(err.message, "error"); }
+});
+$("#tags-retag").addEventListener("click", async () => {
+  try { await api("/api/tags/retag", { method: "POST" }); retagged("Re-tagging every video in the background"); } catch (err) { toast(err.message, "error"); }
 });
 
 // ---------- saved views ----------
@@ -1190,7 +1371,10 @@ async function openDrawer(id) {
       ${row("Resume at", v.my_resume_position > 0 ? fmt.dur(v.my_resume_position) : "")}
       ${row("Source", esc(v.source))}
     </dl>
-    ${v.tags && v.tags.length ? `<h3>Tags</h3><div class="tags">${v.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join("")}</div>` : ""}
+    ${(v.labels || []).length || state.me ? `<h3>Tags</h3><div class="tags dtags">${(v.labels || []).map((t) =>
+      `<span class="chip ${t.source}" data-tag="${esc(t.name)}" title="${TAG_SOURCE[t.source] || ""} — click to show videos tagged ${esc(t.name)}">${esc(t.name)}${state.me ? `<button data-tag-rm="${esc(t.name)}" title="Remove from this video" aria-label="Remove">✕</button>` : ""}</span>`).join("")}
+      ${state.me ? '<input id="d-tag-add" list="tag-list" placeholder="+ add tag" maxlength="40" autocomplete="off" title="Type a tag and press Enter">' : ""}</div>` : ""}
+    ${v.tags && v.tags.length ? `<details class="kw"><summary>Keywords (${v.tags.length})</summary><div class="tags">${v.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join("")}</div></details>` : ""}
     ${v.description ? `<h3>Description</h3><div class="desc">${esc(v.description)}</div>` : ""}
     ${v.plays && v.plays.length ? `<h3>Play history</h3><table>${v.plays.map((p) => `<tr><td>${fmt.datetime(p.started_at)}</td><td>${esc(p.tv_name || "")}</td><td>${esc(p.user || "")}</td><td>up to ${fmt.dur(p.position)}</td></tr>`).join("")}</table>` : ""}`;
   $("#drawer").hidden = false;

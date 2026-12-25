@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import media
+from . import media, tagging
 from .config import Config
 from .db import DB, now
 from .events import EventBus
@@ -220,6 +220,7 @@ class Scanner:
                 if tags.get("genre"):
                     fields["tags"] = json.dumps([t.strip() for t in re.split(r"[;,/]", tags["genre"]) if t.strip()])
                 self.db.update("videos", vid, fields)
+                tagging.retag(self.db, vid)
             except Exception as e:
                 log.warning("Scan: cannot read %s: %s", path, e)
                 self.db.update("videos", vid, {"status": "failed", "error": f"Cannot read file: {e}"})

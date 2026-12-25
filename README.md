@@ -117,13 +117,13 @@ option. API: `POST /api/player/{tv}/screen_off` / `screen_on`, `…/play/{id}?sc
 To turn the TV on or off with one tap from a phone, use `http://server:8000/api/tv/on?token=TOKEN` and `/api/tv/off?token=TOKEN` (GET or POST; default TV, or `&tv_id=`). The *Send from phone* tab shows them with your token filled in. The full API is at `http://server:8000/docs`.
 
 ## Library
-Grid or list view · animated preview on hover · search across title/channel/description/tags (SQLite FTS5) ·
+Grid or list view · animated preview on hover · search across title/channel/description/keywords/tags (SQLite FTS5; `#tag` for a tag) ·
 sort by date added/watched/uploaded, length, title, channel, size, resolution, play count ·
 group by any of those plus folder, source and sender · filters for folder, channel, source, sender, status, length, date range,
-watched (by you or by anyone), minimum quality, visibility, owner, playlist, pinned.
+watched (by you or by anyone), minimum quality, visibility, owner, playlist, pinned, tags.
 Bulk actions work on a selection **or on everything matching the current filter**: play all in order (the TV
 advances by itself), add to queue, move to a folder (real subfolders under `data/media/`), pin, mark watched/unwatched,
-add to a playlist, make private/share, set the owner (admins), delete.
+add to a playlist, tag/untag, make private/share, set the owner (admins), delete.
 
 * **Watched state is per user:** play count, "last watched" and the resume position are kept for each signed-in user
   (the one who started playback on the TV; a queue keeps that person as it advances). ✓ on a card means you watched
@@ -149,6 +149,21 @@ add to a playlist, make private/share, set the owner (admins), delete.
   selection bar; pick it under *Filters → Playlist* to see it in its order, arrange it with ↑ ↓ ✕, and *Play all*
   to play it on the TV. Everyone signed in sees every playlist; only its creator and admins change it. A private
   video in a playlist shows only for those who may see it.
+* **Tags:** shared labels. Anyone signed in can tag the videos they can see: *+ add tag* in a video's details, or
+  *🏷 Tag…* / *Untag…* in the selection bar. CTV also tags by itself (lighter chips): from **folder names**
+  (`cook/RaymondBlanc/KitchenSecrets` → *Cook*, *Raymond Blanc*, *Kitchen Secrets*; generic names like `data` and
+  season markers like `S01` are skipped), from the source's **category** (YouTube) and a file's **genre**, and from
+  **rules** (*Filters → Manage tags…*: "title contains *ramsay* → *Gordon Ramsay*"; the text must start a word, case
+  ignored; applied to the whole library and to new videos). Removing a generated tag from a video keeps it off that
+  video. In *Manage tags…* whoever made a tag, or an admin, renames it (to another tag's name = merge) or deletes it
+  everywhere; a deleted generated tag is not made again. The keywords a video came with (YouTube keywords) are shown
+  under *Keywords* in the details and stay searchable, but are not tags. Click a tag chip to filter by it; *Filters →
+  Tags* combines tags (*has all of* / *has any of*, `-tag` to leave a tag out), and `#tag` (or `#"two words"`) in the
+  search box finds a tag by its name or the start of it.
+* **Smart playlists:** *＋ Save as smart playlist…* (next to the tag filter) makes a playlist from tags: it always lists
+  the videos that have them, also ones tagged later, in the order chosen (date added, title, …). *Edit tags…* in the
+  playlist bar changes them. It plays, and works with timers, like any playlist; a timer plays what has the tags when
+  it fires. Its videos can't be arranged or added by hand: change their tags instead.
 * **Storage** (*Settings*, admins): disk use (library, kept originals of cut videos, other files, free, the size limit), space by folder, channel
   and owner, and a clean-up helper: *Show in library* lists shared, unpinned downloads not played (or never watched)
   for N days, biggest first, so you can select and delete them. Videos are only deleted automatically by the library

@@ -420,3 +420,35 @@ body[data-role=guest] .member-only, body:not([data-role=admin]) .admin-only { di
 .sl-help ul { padding-left: 18px; margin: 4px 0; }
 .sl-test-out { font-size: 12.5px; min-height: 1em; word-break: break-word; }
 .sl-test-out.ok { color: var(--ok); } .sl-test-out.err { color: var(--err); }
+
+/* tags */
+.chip { display: inline-flex; align-items: center; gap: 3px; background: color-mix(in srgb, var(--accent) 18%, var(--bg3)); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  color: var(--fg); border-radius: 999px; padding: 1px 8px; font-size: 12px; cursor: pointer; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.chip.auto, .chip.rule { background: var(--bg3); border-color: var(--line); color: var(--muted); }
+.chip.rule { border-style: dashed; }
+.chip.not { text-decoration: line-through; background: var(--bg3); color: var(--muted); }
+.chip button { background: none; border: 0; padding: 0 0 0 2px; color: inherit; font-size: 11px; cursor: pointer; min-height: 0; line-height: 1; }
+.chip button:hover { color: var(--err); }
+.chip.sm { font-size: 11px; padding: 0 6px; }
+.ctags { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; overflow: hidden; max-height: 40px; align-items: center; }
+td .ctags { display: inline-flex; margin: 0 0 0 6px; vertical-align: middle; max-height: none; }
+.dtags { align-items: center; }
+.dtags input { width: 9em; padding: 2px 6px; font-size: 12px; }
+details.kw { margin-top: 10px; }
+details.kw summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+details.kw .tags { margin-top: 6px; }
+.tag-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; }
+.tag-filter input { width: 16em; }
+.tags-dialog { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; }
+.tags-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tags-table td, .tags-table th { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+.tags-table .num { text-align: right; }
+.tags-table button.link { margin-left: 8px; }
+.rule-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rule-add input, .rule-add select { display: inline-block; width: auto; margin: 0; }
+.rule-add input { flex: 1 1 8em; }
+dialog menu > span { flex: 1; }
+@media (max-width: 700px) { .grid:not(.list) .ctags { display: none; } }
+#smart-dialog { width: min(460px, calc(100vw - 32px)); }
+#smart-dialog label.block { display: block; margin: 6px 0; }
+#smart-dialog label.block select { display: inline-block; width: auto; margin-right: 6px; }

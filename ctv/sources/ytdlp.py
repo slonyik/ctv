@@ -114,6 +114,7 @@ class YtDlpSource:
             upload_date=info.get("upload_date") or "",
             description=info.get("description") or "",
             tags=list(info.get("tags") or []),
+            categories=[str(c) for c in (info.get("categories") or []) if c],
             duration=info.get("duration"),
             height=vf.get("height"),
             vcodec=vf.get("vcodec") or "",

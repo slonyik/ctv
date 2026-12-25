@@ -1,10 +1,11 @@
 """Library query building: filter / search / sort / group → SQL. Pure and unit-tested."""
 from __future__ import annotations
 
+import json
 import re
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields, replace
 
-from . import access
+from . import access, tagging
 from .db import DB, decode_video
 
 SORTS = {
@@ -72,6 +73,10 @@ class Filter:
     owner: str | None = None           # me | none | <user id>  (none and ids: admins only)
     playlist: int | None = None
     streams: str | None = None         # hide = leave out videos played without saving (not in a playlist's view)
+    tags: list[str] = field(default_factory=list)       # has all of these tags
+    tags_any: list[str] = field(default_factory=list)   # has at least one of these
+    tags_not: list[str] = field(default_factory=list)   # has none of these
+    rule_any: list[str] = field(default_factory=list)   # a smart playlist's "any of" (kept apart from tags_any)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Filter":
@@ -88,6 +93,11 @@ class Filter:
         for k in ("pinned", "external"):
             if k in clean and not isinstance(clean[k], bool):
                 clean[k] = str(clean[k]).lower() in ("1", "true", "yes")
+        for k in ("tags", "tags_any", "tags_not"):
+            if k in clean:
+                v = clean[k]
+                clean[k] = [t for t in (v.split(",") if isinstance(v, str) else list(v)) if tagging.clean_name(t)]
+        clean.pop("rule_any", None)
         if "watched" in clean:
             w = str(clean["watched"]).lower()
             clean["watched"] = w if w in ("anyone", "nobody") else "true" if w in ("1", "true", "yes") else "false"
@@ -98,6 +108,26 @@ def fts_query(q: str) -> str:
     """User text → safe FTS5 query: every word must match as a prefix."""
     tokens = re.findall(r"\w+", q, flags=re.UNICODE)
     return " ".join(f'"{t}"*' for t in tokens)
+
+
+_HASH = re.compile(r'#"([^"]+)"|#([^\s#"]+)')
+
+
+def split_query(q: str) -> tuple[str, list[str]]:
+    """'pasta #"julia child" #quick' → ('pasta', ['julia child', 'quick']): #words are tags."""
+    tags = [tagging.clean_name(a or b) for a, b in _HASH.findall(q or "")]
+    return _HASH.sub(" ", q or "").strip(), [t for t in tags if t]
+
+
+_TAGGED = ("SELECT vt.video_id FROM video_tags vt WHERE vt.source <> 'hidden' AND vt.tag_id IN "
+           "(SELECT COALESCE(alias_of, id) FROM tags WHERE {cond})")
+_BY_NAME = "name IN ({qs})"   # tags.name is COLLATE NOCASE
+_WORD = "(name LIKE ? || '%' ESCAPE '\\' OR name LIKE '% ' || ? || '%' ESCAPE '\\')"
+_PREFIX = "(name = ? OR name LIKE ? || '%' ESCAPE '\\')"
+
+
+def _tag_names_sql(names: list[str]) -> tuple[str, list]:
+    return _TAGGED.format(cond=_BY_NAME.format(qs=",".join("?" * len(names)))), list(names)
 
 
 def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None = None) -> tuple[str, list]:
@@ -112,9 +142,31 @@ def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None
         elif f.owner.isdigit():
             where.append("v.owner_id = ?")
             args.append(int(f.owner))
-    if f.q and fts_query(f.q):
-        where.append("v.id IN (SELECT rowid FROM videos_fts WHERE videos_fts MATCH ?)")
-        args.append(fts_query(f.q))
+    text, hashtags = split_query(f.q)
+    if text and fts_query(text):
+        # the words are in the title, channel, description or keywords, or every word starts a word of a tag
+        words = re.findall(r"\w+", text, flags=re.UNICODE)
+        like = " AND ".join(f"v.id IN ({_TAGGED.format(cond=_WORD)})" for _ in words)
+        where.append(f"(v.id IN (SELECT rowid FROM videos_fts WHERE videos_fts MATCH ?) OR ({like}))")
+        args.append(fts_query(text))
+        for w in words:
+            args += [w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")] * 2
+    for t in hashtags:    # #tag: a tag with that name, or one starting with it
+        where.append(f"v.id IN ({_TAGGED.format(cond=_PREFIX)})")
+        args += [t, t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")]
+    for t in f.tags:
+        sql, a = _tag_names_sql([t])
+        where.append(f"v.id IN ({sql})")
+        args += a
+    for names in (f.tags_any, f.rule_any):
+        if names:
+            sql, a = _tag_names_sql(names)
+            where.append(f"v.id IN ({sql})")
+            args += a
+    if f.tags_not:
+        sql, a = _tag_names_sql(f.tags_not)
+        where.append(f"v.id NOT IN ({sql})")
+        args += a
     if f.folder is not None:
         where.append("v.folder = ?")
         args.append(f.folder)
@@ -208,26 +260,80 @@ def build_query(f: Filter, sort: str = "added", order: str = "desc", group: str 
     return sql, [*args, int(limit), int(offset)], csql, args
 
 
+def smart_rule(db: DB, pid: int | None) -> dict | None:
+    if pid is None:
+        return None
+    row = db.one("SELECT rule FROM playlists WHERE id=?", [pid])
+    return json.loads(row["rule"]) if row and row["rule"] else None
+
+
+def resolve(db: DB, f: Filter, sort: str, order: str) -> tuple[Filter, str, str]:
+    """A smart playlist is a tag filter, not a list of items: turn it into one (in the rule's order)."""
+    rule = smart_rule(db, f.playlist)
+    if rule is None:
+        return f, sort, order
+    f = replace(f, playlist=None, tags=[*f.tags, *(rule.get("all") or [])], rule_any=list(rule.get("any") or []),
+                tags_not=[*f.tags_not, *(rule.get("none") or [])])
+    if not rule.get("all") and not rule.get("any"):
+        f = replace(f, rule_any=["\x00nothing"])   # a rule without tags matches nothing, not everything
+    if sort == "position":
+        sort, order = rule.get("sort") or "added", rule.get("order") or "desc"
+    return f, sort, order
+
+
 def query(db: DB, f: Filter, sort: str = "added", order: str = "desc", group: str | None = None,
           limit: int = 500, offset: int = 0, user: dict | None = None) -> dict:
     """The library as `user` sees it (None = guest)."""
+    f, sort, order = resolve(db, f, sort, order)
     sql, args, csql, cargs = build_query(f, sort, order, group, limit, offset, user)
     items = [access.annotate(user, decode_video(r)) for r in db.all(sql, args)]
+    lab = tagging.labels(db, [v["id"] for v in items])
+    for v in items:
+        v["labels"] = lab[v["id"]]
     totals = db.one(csql, cargs) or {"n": 0, "bytes": 0, "seconds": 0}
     return {"items": items, "total": totals["n"], "total_bytes": totals["bytes"], "total_seconds": totals["seconds"]}
 
 
 def matching_ids(db: DB, f: Filter, sort: str = "added", order: str = "desc", user: dict | None = None) -> list[int]:
+    f, sort, order = resolve(db, f, sort, order)
     sql, args, _, _ = build_query(f, sort, order, None, limit=100000, user=user)
     return [r["id"] for r in db.all(sql, args)]
+
+
+def count(db: DB, f: Filter, user: dict | None = None) -> int:
+    f, _, _ = resolve(db, f, "added", "desc")
+    _, _, csql, cargs = build_query(f, user=user)
+    return (db.one(csql, cargs) or {"n": 0})["n"]
+
+
+def playlist_counts(db: DB, user: dict | None) -> dict[int, int]:
+    """{playlist id: videos in it that `user` may see}; smart playlists count what their tags match now."""
+    cond, args = access.visible_sql(user)
+    out = {r["id"]: r["n"] for r in db.all(
+        "SELECT p.id, (SELECT COUNT(*) FROM playlist_items i JOIN videos v ON v.id = i.video_id "
+        f"WHERE i.playlist_id = p.id{' AND ' + cond if cond else ''}) AS n FROM playlists p WHERE p.rule IS NULL", args)}
+    for r in db.all("SELECT id FROM playlists WHERE rule IS NOT NULL"):
+        out[r["id"]] = count(db, Filter(playlist=r["id"]), user)
+    return out
+
+
+def _playlists(db: DB, user: dict | None) -> list[dict]:
+    counts = playlist_counts(db, user)
+    return [{**p, "n": counts.get(p["id"], 0), "smart": p["rule"] is not None,
+             "rule": json.loads(p["rule"]) if p["rule"] else None}
+            for p in db.all("SELECT id, name, rule FROM playlists ORDER BY name COLLATE NOCASE")]
 
 
 def facets(db: DB, user: dict | None = None) -> dict:
     cond, args = access.visible_sql(user, alias="videos")
     w = f" AND {cond}" if cond else ""
+    vcond, vargs = access.visible_sql(user)
     out = {
-        "playlists": db.all("SELECT p.id, p.name, (SELECT COUNT(*) FROM playlist_items i WHERE i.playlist_id=p.id) AS n "
-                            "FROM playlists p ORDER BY p.name COLLATE NOCASE") if user else [],
+        "playlists": _playlists(db, user) if user else [],
+        "tags": db.all("SELECT t.name AS value, COUNT(DISTINCT v.id) AS n FROM tags t "
+                       "JOIN video_tags vt ON vt.tag_id = t.id AND vt.source <> 'hidden' "
+                       f"JOIN videos v ON v.id = vt.video_id{' WHERE ' + vcond if vcond else ''} "
+                       "GROUP BY t.id ORDER BY t.name COLLATE NOCASE", vargs),
         "channels": db.all(f"SELECT channel AS value, COUNT(*) AS n FROM videos WHERE channel<>''{w} GROUP BY channel ORDER BY n DESC, channel LIMIT 300", args),
         "sources": db.all(f"SELECT source AS value, COUNT(*) AS n FROM videos WHERE source<>''{w} GROUP BY source ORDER BY n DESC", args),
         "submitters": db.all(f"SELECT submitted_by AS value, COUNT(*) AS n FROM videos WHERE submitted_by<>''{w} GROUP BY submitted_by ORDER BY n DESC", args),

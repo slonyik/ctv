@@ -42,7 +42,8 @@ class Resolved:
     channel_url: str = ""
     upload_date: str = ""
     description: str = ""
-    tags: list[str] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)          # the source's keywords
+    categories: list[str] = field(default_factory=list)    # e.g. YouTube's "Howto & Style": become tags
     duration: float | None = None
     height: int | None = None
     vcodec: str = ""

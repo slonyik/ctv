@@ -7,7 +7,7 @@ import shutil
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from .. import access, library, watch
+from .. import access, library, tagging, watch
 from ..auth import MEMBER, VIEWER
 from ..pipeline import safe_folder
 from ..sources import SourceError
@@ -56,6 +56,7 @@ async def get_video(request: Request, vid: int):
     job = s.jobs.jobs.get(vid)
     v["job"] = job.to_dict() if job else None
     v["cutting"] = vid in s.jobs.cutting
+    v["labels"] = tagging.labels(s.db, [vid])[vid]
     # below the free-space floor, the original of a new cut would be removed right away
     v["space_low"] = shutil.disk_usage(s.cfg.media_dir).free < float(s.db.settings()["min_free_gb"] or 0) * 1024**3
     o = s.jobs.original(vid)
@@ -154,6 +155,8 @@ async def patch_video(request: Request, vid: int, body: VideoPatch):
     if {"play_start", "play_end"} & body.model_fields_set:
         fields.update(trim_points(v, body))
     s.db.update("videos", vid, fields)
+    if "title" in fields:   # rules may look at the title (a new folder is handled by move_video)
+        tagging.retag(s.db, vid)
     s.bus.publish("video_updated", {"video_id": vid})
     return access.annotate(user, s.db.video(vid))
 
@@ -186,7 +189,7 @@ async def delete_video(request: Request, vid: int):
 
 class Bulk(BaseModel):
     action: str                        # delete | move | play | queue | pin | unpin | browser | private | share | owner
-                                       # | watched | unwatched
+                                       # | watched | unwatched | playlist | tag | untag
     ids: list[int] | None = None       # explicit selection ...
     filter: dict | None = None         # ... or "everything matching this filter"
     sort: str = "added"
@@ -195,6 +198,7 @@ class Bulk(BaseModel):
     tv_id: int | None = None
     owner_id: int | None = None        # action "owner" (admin): 0 = no owner
     playlist_id: int | None = None     # action "playlist"
+    tags: list[str] = []               # actions "tag" / "untag"
 
 
 @router.post("/videos/bulk", dependencies=[VIEWER])
@@ -222,7 +226,10 @@ async def bulk(request: Request, body: Bulk):
             raise HTTPException(400, "No such user")
     if body.action == "playlist":
         pl = playlists.changeable(s.db, user, body.playlist_id)
-    check = access.can_see if body.action in ("play", "queue", "browser", "ids", "watched", "unwatched", "playlist") else access.can_change
+    if body.action in ("tag", "untag") and not [t for t in body.tags if tagging.clean_name(t)]:
+        raise HTTPException(400, "Give the tags")
+    check = access.can_see if body.action in ("play", "queue", "browser", "ids", "watched", "unwatched", "playlist",
+                                              "tag", "untag") else access.can_change
     allowed = [i for i in ids if i in rows and check(user, rows[i])]
     skipped, ids = len(ids) - len(allowed), allowed
     if body.action == "move":
@@ -257,6 +264,11 @@ async def bulk(request: Request, body: Bulk):
     elif body.action == "playlist":
         added = playlists.add(s.db, pl["id"], ids)
         return {"ok": True, "count": added, "skipped": skipped + len(ids) - added}
+    elif body.action in ("tag", "untag"):
+        names = [t for t in body.tags if tagging.clean_name(t)]
+        for vid in ids:
+            tagging.set_tags(s.db, vid, names if body.action == "tag" else [], names if body.action == "untag" else [], user)
+        s.bus.publish("video_updated", {"video_id": None})
     elif body.action in ("pin", "unpin"):
         for vid in ids:
             s.db.update("videos", vid, {"pinned": 1 if body.action == "pin" else 0})
@@ -338,4 +350,5 @@ async def delete_folder(request: Request, name: str):
 @router.get("/videos/{vid}/info.json", dependencies=[VIEWER])
 async def export_one(request: Request, vid: int):
     v = _visible(request, vid)
+    v["labels"] = [t["name"] for t in tagging.labels(svc(request).db, [vid])[vid]]
     return json.loads(json.dumps(v, default=str))

@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from datetime import time as dtime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import access
+from . import access, library
 from .auth import get_user
 from .db import DB, now
 from .events import EventBus
@@ -216,6 +216,8 @@ class TimerManager:
     def playlist_videos(self, pid: int, user_id: int | None) -> list[int]:
         """The playlist's videos in its order, as the timer's owner may see them now."""
         user = get_user(self.db, user_id) if user_id is not None else None
+        if library.smart_rule(self.db, pid) is not None:   # what has its tags right now, in its order
+            return library.matching_ids(self.db, library.Filter(playlist=pid), "position", "asc", user)
         cond, args = access.visible_sql(user)
         return [r["video_id"] for r in self.db.all(
             "SELECT i.video_id FROM playlist_items i JOIN videos v ON v.id = i.video_id WHERE i.playlist_id=? "

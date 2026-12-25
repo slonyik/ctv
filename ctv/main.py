@@ -12,8 +12,8 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import backup, logbuffer, streaming, system
-from .api import core, library, logs, playlists, sitelogins, tvs, updates, users
+from . import backup, logbuffer, streaming, system, tagging
+from .api import core, library, logs, playlists, sitelogins, tags, tvs, updates, users
 from .config import Config, config
 from .db import DB
 from .events import EventBus
@@ -76,10 +76,11 @@ def create_app(cfg: Config = config) -> FastAPI:
             await asyncio.sleep(20)
             updater.mark_boot_ok()
         health_task = asyncio.create_task(confirm_healthy())
-        space_task = asyncio.create_task(jobs.enforce_space())   # e.g. the disk filled up while CTV was off
+        space_task = asyncio.create_task(jobs.enforce_space())
+        tags_task = asyncio.create_task(asyncio.to_thread(tagging.seed_once, db))   # once, after the upgrade   # e.g. the disk filled up while CTV was off
         log.info("CTV ready on http://%s:%s  data=%s", cfg.public_host or "<this-host>", cfg.port, cfg.data_dir)
         yield
-        for t in (scan_task, update_task, health_task, space_task, timer_task):
+        for t in (scan_task, update_task, health_task, space_task, timer_task, tags_task):
             t.cancel()
         for vid in list(jobs.jobs):
             jobs.cancel(vid)
@@ -89,6 +90,7 @@ def create_app(cfg: Config = config) -> FastAPI:
     app.include_router(core.router)
     app.include_router(library.router)
     app.include_router(playlists.router)
+    app.include_router(tags.router)
     app.include_router(tvs.router)
     app.include_router(updates.router)
     app.include_router(logs.router)

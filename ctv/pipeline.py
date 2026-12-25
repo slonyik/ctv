@@ -25,7 +25,7 @@ from pathlib import Path
 
 import secrets
 
-from . import access, media, sitelogins
+from . import access, media, sitelogins, tagging
 from .config import Config
 from .db import DB, now
 from .events import EventBus
@@ -382,7 +382,8 @@ class JobManager:
         self.db.update("videos", job.video_id, {
             "source": r.source, "source_id": r.source_id, "url": r.url, "title": r.title or job.url,
             "channel": r.channel, "channel_url": r.channel_url, "upload_date": r.upload_date,
-            "description": r.description, "tags": json.dumps(r.tags), "duration": r.duration,
+            "description": r.description, "tags": json.dumps(r.tags), "categories": json.dumps(r.categories),
+            "duration": r.duration,
             "height": r.height, "vcodec": r.vcodec, "acodec": r.acodec,
         })
         job.duration, job.container, job.est_size, job.title = r.duration, r.container, r.est_size, r.title
@@ -639,6 +640,7 @@ class JobManager:
             "thumb": thumb.name if ok_t else "", "preview": prev.name if ok_p else "",
             "status": "done", "error": "", "stream_only": 0,
         })
+        tagging.retag(self.db, job.video_id)
         job.cache_obsolete = True
         if job.readers <= 0:
             self._drop_cache(job)
@@ -893,6 +895,7 @@ class JobManager:
             self.db.update("videos", vid, {"folder": folder, "path": str(dst.relative_to(self.cfg.media_dir))})
         else:  # still downloading: finalize picks the folder up
             self.db.update("videos", vid, {"folder": folder})
+        tagging.retag(self.db, vid)   # folder names are tags
         self.bus.publish("video_updated", {"video_id": vid})
 
     def set_private(self, vid: int, private: bool) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -226,6 +227,37 @@ SCHEMA = [
         updated_at TEXT NOT NULL
     );
     """,
+    # v14: tags (shared; by users, from folders/metadata, from rules), smart playlists, source categories.
+    # videos.tags stays: the keywords a video came with (shown as "Keywords").
+    """
+    CREATE TABLE tags (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        ignored INTEGER NOT NULL DEFAULT 0,     -- deleted while CTV generates it: never generated again
+        alias_of INTEGER REFERENCES tags(id) ON DELETE CASCADE,  -- old name of a renamed/merged tag
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE video_tags (
+        video_id INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+        source TEXT NOT NULL,                   -- user | auto | rule | hidden (a user removed an auto/rule tag)
+        added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        added_at TEXT NOT NULL,
+        PRIMARY KEY (video_id, tag_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX video_tags_tag ON video_tags(tag_id);
+    CREATE TABLE tag_rules (
+        id INTEGER PRIMARY KEY,
+        tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+        field TEXT NOT NULL,                    -- title | channel | folder | keywords | description | any
+        contains TEXT NOT NULL,
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL
+    );
+    ALTER TABLE playlists ADD COLUMN rule TEXT; -- NULL = normal playlist; JSON {all, any, none, sort, order} = smart
+    ALTER TABLE videos ADD COLUMN categories TEXT NOT NULL DEFAULT '[]';
+    """,
 ]
 
 
@@ -249,6 +281,21 @@ class DB:
                 self.conn.executescript("BEGIN;" + script + f"PRAGMA user_version={i}; COMMIT;")
 
     # -- generic helpers -------------------------------------------------
+    @contextmanager
+    def tx(self):
+        """One transaction (many writes, one commit); nested calls join the outer one."""
+        with self.lock:
+            if self.conn.in_transaction:
+                yield
+                return
+            self.conn.execute("BEGIN")
+            try:
+                yield
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
+            self.conn.execute("COMMIT")
+
     def all(self, sql: str, args: Iterable[Any] = ()) -> list[dict]:
         with self.lock:
             return [dict(r) for r in self.conn.execute(sql, tuple(args)).fetchall()]
@@ -304,6 +351,10 @@ def decode_video(row: dict | None) -> dict | None:
         row["tags"] = json.loads(row.get("tags") or "[]")
     except ValueError:
         row["tags"] = []
+    try:
+        row["categories"] = json.loads(row.get("categories") or "[]")
+    except ValueError:
+        row["categories"] = []
     row["pinned"] = bool(row.get("pinned"))
     row["private"] = bool(row.get("private"))
     return row

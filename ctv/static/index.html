@@ -47,7 +47,7 @@
   <section id="tab-library" class="tab">
     <div class="toolbar">
       <select id="view-pick" class="member-only" title="Saved views: a search with its filters, sort and grouping"></select>
-      <input id="q" type="search" placeholder="Search title, channel, description, tags…">
+      <input id="q" type="search" placeholder="Search title, channel, tags… (#tag for a tag)">
       <button id="tb-more" title="Sort, group, filters and view" aria-expanded="false">Sort &amp; filter <span id="tb-more-count" class="pill" hidden></span></button>
       <div class="tb-more">
       <label>Sort
@@ -132,13 +132,23 @@
       </label>
       <label class="check" title="Videos played without saving stay in the library as placeholders (no file): ▶ streams them again, ⤓ keeps them. Saved for your account (for guests: in this browser).">
         <input id="show-streams" type="checkbox" checked> Show videos played without saving</label>
+      <div class="tag-filter">
+        <span>Tags</span>
+        <select id="tf-mode" title="Videos with every tag listed, or with at least one of them">
+          <option value="all">has all of</option><option value="any">has any of</option></select>
+        <span id="tf-chips" class="tags"></span>
+        <input id="tf-add" list="tag-list" placeholder="add tag (-tag to leave out)" autocomplete="off">
+        <button id="tf-smart" class="link member-only" hidden title="A playlist that always lists the videos with these tags">＋ Save as smart playlist…</button>
+        <button id="tags-manage" class="link member-only" title="Rename, merge or delete tags; rules that tag videos automatically">Manage tags…</button>
+      </div>
       <button id="filters-clear" class="link">Clear filters</button>
     </div>
+    <datalist id="tag-list"></datalist>
 
     <div id="pl-bar" class="pl-bar" hidden>
       <span>▶ Playlist <b id="pl-name"></b> <span id="pl-owner" class="muted"></span></span>
       <button id="pl-timer" class="link member-only" title="Play this playlist on the TV later (as it is then)">⏰ Play later…</button>
-      <span id="pl-edit"><button id="pl-rename" class="link">Rename</button><button id="pl-delete" class="link danger">Delete playlist</button></span>
+      <span id="pl-edit"><button id="pl-rule" class="link" hidden>Edit tags…</button><button id="pl-rename" class="link">Rename</button><button id="pl-delete" class="link danger">Delete playlist</button></span>
       <button id="pl-close" class="link">Show whole library</button>
     </div>
     <div class="summary">
@@ -155,6 +165,8 @@
         <button data-bulk="watched" class="member-only" title="Mark as watched (for you)">✓ Watched</button>
         <button data-bulk="unwatched" class="member-only" title="Mark as not watched and forget where you stopped (for you)">Unwatched</button>
         <button data-bulk="playlist" class="member-only">Add to playlist…</button>
+        <button data-bulk="tag" class="member-only" title="Add a tag to these videos">🏷 Tag…</button>
+        <button data-bulk="untag" class="member-only" title="Remove a tag from these videos">Untag…</button>
         <button data-bulk="private" class="member-only" title="Only the owner and admins can see them; they move into the owner's private space">🔒 Make private</button>
         <button data-bulk="share" class="member-only" title="Everyone can see them">Share</button>
         <button data-bulk="owner" class="admin-only">Owner…</button>
@@ -577,6 +589,42 @@
     <select id="pick-select"></select>
     <input id="pick-new" maxlength="80">
     <menu><button value="cancel">Cancel</button><button id="pick-ok" value="ok" class="primary">OK</button></menu>
+  </form>
+</dialog>
+<dialog id="smart-dialog">
+  <form method="dialog">
+    <h3 id="smart-title">Smart playlist</h3>
+    <p class="muted small">Lists every video with these tags, also ones tagged later. Separate tags with commas.</p>
+    <label class="block">Name <input id="smart-name" maxlength="80"></label>
+    <label class="block">Has all of <input id="smart-all" list="tag-list" placeholder="e.g. Cooking"></label>
+    <label class="block">…or has any of <input id="smart-any" list="tag-list" placeholder="e.g. Raymond Blanc, Heston"></label>
+    <label class="block">Not with <input id="smart-none" list="tag-list" placeholder="e.g. Julia Child"></label>
+    <label class="block">Order <select id="smart-sort">
+      <option value="added">Date added</option><option value="title">Title</option><option value="uploaded">Upload date</option>
+      <option value="duration">Length</option><option value="watched">Last watched</option><option value="channel">Channel</option></select>
+      <select id="smart-order"><option value="desc">newest / longest / Z first</option><option value="asc">oldest / shortest / A first</option></select></label>
+    <menu><button value="cancel">Cancel</button><button id="smart-ok" value="ok" class="primary">Save</button></menu>
+  </form>
+</dialog>
+<dialog id="tags-dialog" class="tags-dialog">
+  <form method="dialog">
+    <h3>Tags</h3>
+    <p class="muted small">Tags are shared: everyone signed in can tag the videos they can see. Light tags come from folder names,
+      the video's category or file genre, or a rule below; removing one from a video keeps it off that video.
+      Renaming a tag to the name of another one merges them. Only whoever made a tag (or an admin) renames or deletes it for everyone.</p>
+    <table id="tags-table" class="tags-table"></table>
+    <h3>Rules</h3>
+    <p class="muted small">Tag videos automatically when a word or phrase appears (at the start of a word, case ignored) — for videos already in the library and new ones.</p>
+    <table id="rules-table" class="tags-table"></table>
+    <div class="row rule-add">
+      <select id="rule-field"><option value="any">Anything</option><option value="title">Title</option><option value="channel">Channel</option>
+        <option value="folder">Folder</option><option value="keywords">Keywords</option><option value="description">Description</option></select>
+      <span>contains</span><input id="rule-text" placeholder="e.g. ramsay" maxlength="100">
+      <span>→ tag</span><input id="rule-tag" list="tag-list" placeholder="e.g. Gordon Ramsay" maxlength="40">
+      <button type="button" id="rule-add" class="primary">Add rule</button>
+    </div>
+    <menu><button type="button" id="tags-retag" class="admin-only" title="Recompute the tags from folders, categories and rules for every video">Re-tag all now</button>
+      <span style="flex:1"></span><button value="close">Close</button></menu>
   </form>
 </dialog>
 <dialog id="move-dialog">

@@ -169,6 +169,19 @@ to its next day). Stopping playback by
 hand cancels a "when it ends" timer. API: `GET/POST /api/timers`, `DELETE /api/timers/{id}`; saved timers: `GET/POST /api/timer-presets`,
 `POST /api/timer-presets/{id}/use`, `DELETE /api/timer-presets/{id}`.
 
+## Sites that need a sign-in
+Some videos only download when you're signed in: age-restricted or members-only ones, YouTube's "confirm you're not a
+bot", or sites behind a login. In **👤 (your account) → Site sign-ins**, add the site's domains and either **cookies**
+(paste or load a cookies.txt, or paste the browser's `Cookie:` header line) or a **username and password**. Downloads
+of links you send to those sites (subdomains included) use your sign-in: yt-dlp gets the cookies file and the
+username/password; direct media links get `Cookie` / `Authorization` headers. *Test with a link* checks that it still
+works. Admins can mark an entry *for everyone*; it is used when someone (or a guest) has no entry of their own.
+
+Cookies and passwords are stored in the database (CTV needs them to sign in) and never shown again: the API only
+says whether they are set. They are part of a full backup but not of the configuration export. New download sources
+get the matching sign-in through `Source.resolve(…, auth=)` (see `ctv/sitelogins.py`). API: `GET/POST
+/api/site-logins`, `PATCH/DELETE /api/site-logins/{id}`, `POST /api/site-logins/{id}/test?url=`.
+
 ## Videos already on the server
 *Settings → Server folders*: list one or more folders, and every video in them (mp4, mkv, webm, mov, avi, ts, …,
 including subfolders) joins the library with metadata, a screenshot and a preview. Files are **indexed in place**:

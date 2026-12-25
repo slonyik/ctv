@@ -211,6 +211,21 @@ SCHEMA = [
     ALTER TABLE timers ADD COLUMN screen_off INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE videos ADD COLUMN audio_only INTEGER NOT NULL DEFAULT 0;
     """,
+    # v13: site sign-ins (cookies, username/password) for downloads, per user; admins can share one with everyone
+    """
+    CREATE TABLE site_logins (
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        shared INTEGER NOT NULL DEFAULT 0,      -- an admin's entry used for everyone (fallback)
+        name TEXT NOT NULL,
+        domains TEXT NOT NULL,                  -- space separated, e.g. 'youtube.com youtu.be'
+        cookies TEXT NOT NULL DEFAULT '',       -- Netscape cookies.txt
+        username TEXT NOT NULL DEFAULT '',
+        password TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    """,
 ]
 
 

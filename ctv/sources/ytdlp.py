@@ -8,6 +8,7 @@ import sys
 
 import yt_dlp
 
+from ..sitelogins import SiteLogin
 from .base import Input, Quality, Resolved, SourceError
 
 TS_VIDEO = "[vcodec~='^(avc|h264)']"
@@ -30,8 +31,9 @@ def build_format(q: Quality) -> str:
     return "/".join(order)
 
 
-def _stream_cmd(info_path: str, format_id: str) -> list[str]:
+def _stream_cmd(info_path: str, format_id: str, cookies: str | None = None) -> list[str]:
     return [sys.executable, "-m", "yt_dlp", "--quiet", "--no-warnings", "--no-progress",
+            *(["--cookies", cookies] if cookies else []),
             "--load-info-json", info_path, "-f", format_id, "-o", "-"]
 
 
@@ -41,7 +43,20 @@ class YtDlpSource:
     def can_handle(self, url: str) -> bool:
         return url.startswith(("http://", "https://"))
 
-    def resolve(self, url: str, quality: Quality, work_dir: str) -> Resolved:
+    def resolve(self, url: str, quality: Quality, work_dir: str, auth: SiteLogin | None = None) -> Resolved:
+        try:
+            return self._resolve(url, quality, work_dir, auth)
+        except SourceError as e:
+            if auth:
+                raise SourceError(f"{e} (using sign-in '{auth.name}')") from None
+            raise
+        except BaseException:
+            if auth:
+                auth.cleanup()
+            raise
+
+    def _resolve(self, url: str, quality: Quality, work_dir: str, auth: SiteLogin | None) -> Resolved:
+        cookies = auth.cookie_file(work_dir) if auth else None
         opts = {
             "quiet": True, "no_warnings": True, "noprogress": True,
             "format": build_format(quality),
@@ -49,6 +64,10 @@ class YtDlpSource:
             "noplaylist": True,              # watch?v=X&list=Y -> just the video
             "logger": _SilentLogger(),
         }
+        if cookies:
+            opts["cookiefile"] = str(cookies)
+        if auth and auth.username:
+            opts["username"], opts["password"] = auth.username, auth.password
         if quality.max_height > 1080 and not quality.audio_only:
             # 4K is VP9/AV1 only; VP9 decodes on far more TVs (LG: AV1 only on 2020+ models).
             opts["format_sort"] = ["res", "fps", "vcodec:vp9", "acodec:aac"]
@@ -66,7 +85,8 @@ class YtDlpSource:
         if info.get("_type") == "playlist":
             entries = [e.get("url") or e.get("webpage_url") for e in info.get("entries") or []]
             return Resolved(source=_source_name(info), source_id=str(info.get("id", "")), url=url,
-                            title=info.get("title") or "", playlist=[e for e in entries if e])
+                            title=info.get("title") or "", playlist=[e for e in entries if e],
+                            temp_files=list(auth.temp_files) if auth else [])
 
         fmts = info.get("requested_formats") or [info]
         os.makedirs(work_dir, exist_ok=True)
@@ -77,7 +97,7 @@ class YtDlpSource:
         inputs = []
         for f in fmts:
             if f.get("protocol", "https").startswith(("http", "m3u8")) and f.get("format_id"):
-                inputs.append(Input(cmd=_stream_cmd(info_path, f["format_id"])))
+                inputs.append(Input(cmd=_stream_cmd(info_path, f["format_id"], str(cookies) if cookies else None)))
             else:  # exotic protocol: let ffmpeg try the URL directly
                 inputs.append(Input(url=f["url"], headers=f.get("http_headers") or {}))
 
@@ -101,6 +121,7 @@ class YtDlpSource:
             inputs=inputs,
             est_size=sum(sizes) if all(sizes) else None,
             thumbnail_url=info.get("thumbnail") or "",
+            temp_files=list(auth.temp_files) if auth else [],
         )
 
 

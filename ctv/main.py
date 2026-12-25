@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import backup, logbuffer, streaming, system
-from .api import core, library, logs, playlists, tvs, updates, users
+from .api import core, library, logs, playlists, sitelogins, tvs, updates, users
 from .config import Config, config
 from .db import DB
 from .events import EventBus
@@ -93,6 +93,7 @@ def create_app(cfg: Config = config) -> FastAPI:
     app.include_router(updates.router)
     app.include_router(logs.router)
     app.include_router(users.router)
+    app.include_router(sitelogins.router)
     app.include_router(streaming.router)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     app.mount("/thumbs", StaticFiles(directory=cfg.thumbs_dir, check_dir=False), name="thumbs")

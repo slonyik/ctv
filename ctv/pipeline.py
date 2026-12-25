@@ -25,7 +25,7 @@ from pathlib import Path
 
 import secrets
 
-from . import access, media
+from . import access, media, sitelogins
 from .config import Config
 from .db import DB, now
 from .events import EventBus
@@ -69,6 +69,7 @@ class Job:
     notify_ready: bool = True        # call on_ready at the buffer threshold (False: the player waits itself)
     released: bool = False           # stream: playback left it; stop downloading, keep the placeholder
     audio_only: bool = False         # only the sound, with a black picture (less data and disk)
+    auth: object | None = None       # the SiteLogin used (its temporary cookies file is deleted at the end)
 
     @property
     def failed(self) -> bool:
@@ -305,6 +306,8 @@ class JobManager:
             log.exception("job %s failed", job.video_id)
             self._fail(job, f"{type(e).__name__}: {e}")
         finally:
+            if job.auth:
+                job.auth.cleanup()   # the temporary cookies file
             for ev in (job.ready, job.finished, job.done):
                 ev.set()
             for p in job.procs:
@@ -329,7 +332,12 @@ class JobManager:
                 max_h = min(max_h, tv["max_height"])
         q = Quality(min_height=min(int(settings["min_height"]), max_h), max_height=max_h, audio_only=job.audio_only)
         src = source_for(job.url)
-        r = await asyncio.to_thread(src.resolve, job.url, q, str(self.cfg.cache_dir))
+        job.auth = sitelogins.for_url(self.db, job.url, job.owner_id)
+        if job.auth:
+            log.info("Video %s: using sign-in '%s'", job.video_id, job.auth.name)
+            r = await asyncio.to_thread(src.resolve, job.url, q, str(self.cfg.cache_dir), auth=job.auth)
+        else:
+            r = await asyncio.to_thread(src.resolve, job.url, q, str(self.cfg.cache_dir))
         if r.playlist is not None:
             return r
         # Same video already in the library or being downloaded right now (possibly via a different

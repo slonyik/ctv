@@ -166,6 +166,20 @@ on the default TV; add `&tv_id=N` for another one (the ID is in the TVs page API
 Turn on needs the TV's MAC address (found by *Search the network* while the TV is on) and, on LG, *Turn on via Wi-Fi*
 enabled on the TV. Turn off needs a paired LG TV. You usually don't need *Turn on* before playing: CTV turns the TV on by itself.
 
+## A video says "Sign in to confirm…", is age-restricted, or fails with 403
+
+Give CTV your sign-in for that site: **👤 → Site sign-ins → ＋ Add sign-in**.
+1. Name it (e.g. *YouTube*) and enter the sites: `youtube.com youtu.be`.
+2. Sign in to the site in your browser and get the cookies, either
+   - with a browser extension that exports a **cookies.txt** (e.g. "Get cookies.txt LOCALLY"): *Load cookies.txt…*
+     or paste it, or
+   - from the developer tools (F12) → *Network*: click a request to the site and copy its **Cookie** request header.
+   For sites with a normal login form, a username and password may work instead.
+3. Paste a failing link into *Test with a link* and press **Test**, then **Retry** the video.
+
+It is used only for links you send (admins can share one *for everyone*). Cookies expire; when downloads fail again,
+paste fresh ones. For YouTube, use the cookies of a separate account rather than your main one.
+
 ## Does CTV download a video twice?
 
 No. CTV checks twice:

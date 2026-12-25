@@ -443,8 +443,42 @@
     <input id="me-cur" type="password" placeholder="Current password" autocomplete="current-password">
     <input id="me-new" type="password" placeholder="New password (6+ characters)" autocomplete="new-password">
     <input id="me-new2" type="password" placeholder="Repeat new password" autocomplete="new-password">
+    <h4>Site sign-ins <span class="muted">(for downloads)</span></h4>
+    <p class="muted sl-hint">Cookies or a username and password for sites that only work when you're signed in
+      (age-restricted or members-only videos, YouTube's "confirm you're not a bot"). Used for the links you send.</p>
+    <div id="sl-list" class="sl-list"></div>
+    <button type="button" id="sl-add">＋ Add sign-in</button>
     <menu><button id="me-logout" type="button" class="danger">Sign out</button><span style="flex:1"></span>
       <button value="cancel" formnovalidate>Close</button><button id="me-save" type="button" class="primary">Change password</button></menu>
+  </form>
+</dialog>
+<dialog id="sl-dialog">
+  <form method="dialog" autocomplete="off">
+    <h3 id="sl-title">Add sign-in</h3>
+    <label class="block"><span>Name</span><input id="sl-name" placeholder="e.g. YouTube" maxlength="100"></label>
+    <label class="block"><span>Sites</span><input id="sl-domains" placeholder="youtube.com youtu.be" spellcheck="false"></label>
+    <div class="block"><span>Cookies <span id="sl-cookie-state" class="muted"></span></span>
+      <textarea id="sl-cookies" rows="5" spellcheck="false" placeholder="Paste a cookies.txt, or a Cookie line: name=value; name2=value2"></textarea>
+      <div class="row">
+        <label class="filebtn"><input id="sl-file" type="file" accept=".txt,text/plain" hidden><span>📄 Load cookies.txt…</span></label>
+        <button type="button" id="sl-clear-cookies" class="link">Remove saved cookies</button>
+      </div>
+      <details class="muted sl-help"><summary>How do I get the cookies?</summary>
+        <p>Sign in to the site in your browser, then either</p>
+        <ul><li>export a <b>cookies.txt</b> with a browser extension (e.g. "Get cookies.txt LOCALLY") and load or paste it, or</li>
+          <li>open the developer tools (F12) → <i>Network</i>, reload the page, click the first request and copy the value of
+            its <b>Cookie</b> request header.</li></ul>
+        <p>For YouTube, cookies of a separate account are safer than your main one. Cookies expire: when downloads start
+          failing again, paste fresh ones.</p>
+      </details>
+    </div>
+    <label class="block"><span>Username</span><input id="sl-user" autocomplete="off" spellcheck="false"></label>
+    <label class="block"><span>Password <span id="sl-pass-state" class="muted"></span></span><input id="sl-pass" type="password" autocomplete="new-password"></label>
+    <button type="button" id="sl-clear-pass" class="link">Remove saved password</button>
+    <label class="check admin-only"><input id="sl-shared" type="checkbox"> For everyone (when someone has no sign-in of their own for the site)</label>
+    <div class="row sl-test"><input id="sl-test-url" type="url" placeholder="Test with a link (optional)"><button type="button" id="sl-test">Test</button></div>
+    <div id="sl-test-out" class="sl-test-out"></div>
+    <menu><button value="cancel" formnovalidate>Cancel</button><button id="sl-save" type="button" class="primary">Save</button></menu>
   </form>
 </dialog>
 <dialog id="bk-dialog" class="danger-dialog">

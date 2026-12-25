@@ -1721,6 +1721,85 @@ $("#me-btn").addEventListener("click", () => {
   $("#me-role").textContent = state.me.is_admin ? "Admin" : "User";
   for (const id of ["#me-cur", "#me-new", "#me-new2"]) $(id).value = "";
   $("#me-dialog").showModal();
+  loadSiteLogins();
+});
+
+// ---------- site sign-ins (cookies / username+password for downloads) ----------
+const sl = { list: [], edit: null, clear: { cookies: false, password: false } };
+async function loadSiteLogins() {
+  try { sl.list = await api("/api/site-logins"); } catch { sl.list = []; }
+  $("#sl-list").innerHTML = sl.list.length ? sl.list.map((r) => `<div class="sl-row"><div><b>${esc(r.name)}</b>${r.shared ? ' <span class="pill">for everyone</span>' : ""}
+      <div class="muted">${esc(r.domains.join(", "))}${r.cookies_count ? ` · 🍪 ${r.cookies_count} cookie${r.cookies_count > 1 ? "s" : ""}` : ""}${r.username ? ` · 👤 ${esc(r.username)}` : ""}${r.has_password ? " · 🔑 password" : ""}${!r.mine && r.owner ? ` · by ${esc(r.owner)}` : ""}</div></div>
+      ${r.can_edit ? `<button type="button" class="link" data-sl-edit="${r.id}">Edit</button><button type="button" class="link danger" data-sl-del="${r.id}">Delete</button>` : ""}</div>`).join("")
+    : '<p class="muted">None yet.</p>';
+}
+function slStates() {
+  const e = sl.edit;
+  $("#sl-cookie-state").textContent = sl.clear.cookies ? "— saved cookies will be removed" : e && e.cookies_count ? `— ${e.cookies_count} saved; paste new ones to replace them` : "";
+  $("#sl-pass-state").textContent = sl.clear.password ? "— will be removed" : e && e.has_password ? "— saved; type a new one to replace it" : "";
+  $("#sl-clear-cookies").hidden = !(e && e.cookies_count) || sl.clear.cookies;
+  $("#sl-clear-pass").hidden = !(e && e.has_password) || sl.clear.password;
+}
+function openSiteLogin(entry) {
+  sl.edit = entry || null;
+  sl.clear = { cookies: false, password: false };
+  $("#sl-title").textContent = entry ? `Edit sign-in: ${entry.name}` : "Add sign-in";
+  $("#sl-name").value = entry ? entry.name : "";
+  $("#sl-domains").value = entry ? entry.domains.join(" ") : "";
+  $("#sl-cookies").value = ""; $("#sl-pass").value = "";
+  $("#sl-user").value = entry ? entry.username : "";
+  $("#sl-shared").checked = !!(entry && entry.shared);
+  $("#sl-test-out").textContent = ""; $("#sl-test-out").className = "sl-test-out";
+  slStates();
+  $("#sl-dialog").showModal();
+}
+async function saveSiteLogin() {
+  const body = { name: $("#sl-name").value.trim(), domains: $("#sl-domains").value, username: $("#sl-user").value.trim() };
+  if ($("#sl-cookies").value.trim()) body.cookies = $("#sl-cookies").value;
+  if ($("#sl-pass").value) body.password = $("#sl-pass").value;
+  if (state.me && state.me.is_admin) body.shared = $("#sl-shared").checked;
+  if (sl.edit) { body.clear_cookies = sl.clear.cookies && !body.cookies; body.clear_password = sl.clear.password && !body.password; }
+  const r = await api(sl.edit ? `/api/site-logins/${sl.edit.id}` : "/api/site-logins", { method: sl.edit ? "PATCH" : "POST", body });
+  sl.edit = r; sl.clear = { cookies: false, password: false };
+  $("#sl-cookies").value = ""; $("#sl-pass").value = "";
+  $("#sl-title").textContent = `Edit sign-in: ${r.name}`;
+  slStates();
+  loadSiteLogins();
+  return r;
+}
+$("#sl-add").addEventListener("click", () => openSiteLogin(null));
+$("#sl-list").addEventListener("click", async (e) => {
+  const ed = e.target.closest("[data-sl-edit]"), del = e.target.closest("[data-sl-del]");
+  if (ed) openSiteLogin(sl.list.find((r) => r.id === Number(ed.dataset.slEdit)));
+  if (del) {
+    const r = sl.list.find((x) => x.id === Number(del.dataset.slDel));
+    if (!confirm(`Delete the sign-in "${r.name}"?`)) return;
+    try { await api(`/api/site-logins/${r.id}`, { method: "DELETE" }); toast("Sign-in deleted", "ok"); loadSiteLogins(); }
+    catch (err) { toast(err.message, "error"); }
+  }
+});
+$("#sl-file").addEventListener("change", async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  if (f.size > 1_000_000) { toast("That file is too big for a cookies.txt", "error"); return; }
+  $("#sl-cookies").value = await f.text();
+  e.target.value = "";
+});
+$("#sl-clear-cookies").addEventListener("click", () => { sl.clear.cookies = true; slStates(); });
+$("#sl-clear-pass").addEventListener("click", () => { sl.clear.password = true; slStates(); });
+$("#sl-save").addEventListener("click", async () => {
+  try { const r = await saveSiteLogin(); $("#sl-dialog").close(); toast(`Sign-in "${r.name}" saved`, "ok"); }
+  catch (err) { toast(err.message, "error"); }
+});
+$("#sl-test").addEventListener("click", async () => {
+  const url = $("#sl-test-url").value.trim(), out = $("#sl-test-out");
+  if (!url) { toast("Paste a link to test with", "error"); return; }
+  out.className = "sl-test-out"; out.textContent = "Saving and testing…";
+  try {
+    const r = await saveSiteLogin();   // test what is in the form
+    const t = await api(`/api/site-logins/${r.id}/test?url=${encodeURIComponent(url)}`, { method: "POST" });
+    out.className = "sl-test-out " + (t.ok ? "ok" : "err");
+    out.textContent = (t.ok ? `✓ Works: "${t.title}"` : `✗ ${t.error}`) + (t.matches ? "" : " — note: this link's site is not in the sign-in's sites, so downloads won't use it");
+  } catch (err) { out.className = "sl-test-out err"; out.textContent = err.message; }
 });
 $("#me-save").addEventListener("click", async () => {
   if ($("#me-new").value !== $("#me-new2").value) { toast("The new passwords differ", "error"); return; }

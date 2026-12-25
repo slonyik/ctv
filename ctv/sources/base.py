@@ -7,7 +7,11 @@ stdout (fast, e.g. yt-dlp's chunked downloader) or a plain URL ffmpeg can open i
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from ..sitelogins import SiteLogin
 
 
 class SourceError(Exception):
@@ -46,6 +50,7 @@ class Resolved:
     inputs: list[Input] = field(default_factory=list)
     est_size: int | None = None          # bytes, if known
     thumbnail_url: str = ""
+    temp_files: list[Path] = field(default_factory=list)   # e.g. a cookies file: deleted after the download
     playlist: list[str] | None = None    # set instead of inputs when the link is a playlist
 
     @property
@@ -62,6 +67,8 @@ class Source(Protocol):
 
     def can_handle(self, url: str) -> bool: ...
 
-    def resolve(self, url: str, quality: Quality, work_dir: str) -> Resolved:
-        """Blocking; runs in a worker thread."""
+    def resolve(self, url: str, quality: Quality, work_dir: str, auth: SiteLogin | None = None) -> Resolved:
+        """Blocking; runs in a worker thread. `auth`: the user's sign-in for this site (cookies, username and
+        password, see ctv/sitelogins.py); use what the source supports and list temporary files (a cookies file)
+        in Resolved.temp_files."""
         ...

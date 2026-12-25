@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from ctv import scanner as scanner_mod
 from ctv.config import Config
 from ctv.main import create_app
-from ctv.scanner import folder_label, root_of, title_from_filename
+from ctv.scanner import folder_label, root_of, title_from_filename, walk
 
 
 def test_helpers():
@@ -104,3 +104,17 @@ def test_scan_indexes_in_place(setup):
     time.sleep(0.3)
     wait_scan(c)
     assert c.get("/api/videos").json()["total"] == 0
+
+
+def test_walk_skips_non_utf8_names(tmp_path):
+    # Windows shares (sshfs/smb) can hand over Latin-1 names; they must not crash the scan.
+    root = os.fsencode(str(tmp_path))
+    for name in (b"ok.mp4", b"Saut\xe9ed.flv"):
+        p = os.path.join(root, name)
+        with open(p, "wb") as f:
+            f.write(b"x")
+        os.utime(p, (0, 0))
+    found, errors, bad = walk([str(tmp_path)], "/nonexistent")
+    assert list(found) == [str(tmp_path / "ok.mp4")]
+    assert not errors
+    assert bad == {str(tmp_path): ["Saut\ufffded.flv"]}

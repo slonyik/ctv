@@ -53,10 +53,15 @@ def title_from_filename(path: str) -> str:
     return re.sub(r"\s+", " ", stem).strip() or Path(path).name
 
 
-def walk(roots: list[str], exclude: str) -> tuple[dict[str, tuple[int, float, str]], dict[str, str]]:
-    """Blocking. Returns ({path: (size, mtime, root)}, {root: error})."""
+def walk(roots: list[str], exclude: str) -> tuple[dict[str, tuple[int, float, str]], dict[str, str], dict[str, list[str]]]:
+    """Blocking. Returns ({path: (size, mtime, root)}, {root: error}, {root: [skipped names]}).
+
+    Names that are not valid UTF-8 (e.g. Latin-1 names from a Windows share) are skipped: they
+    cannot be stored or served, so they are reported for the user to rename.
+    """
     found: dict[str, tuple[int, float, str]] = {}
     errors: dict[str, str] = {}
+    bad: dict[str, list[str]] = {}
     cutoff = time.time() - SETTLE_SECONDS
     for root in roots:
         if not os.path.isdir(root):
@@ -73,12 +78,19 @@ def walk(roots: list[str], exclude: str) -> tuple[dict[str, tuple[int, float, st
                     continue
                 full = os.path.join(dirpath, name)
                 try:
+                    full.encode("utf-8")
+                except UnicodeEncodeError:
+                    shown = os.fsencode(os.path.relpath(full, root)).decode("utf-8", "replace")
+                    log.warning("Scan: skipping %s (file name is not UTF-8; rename it)", shown)
+                    bad.setdefault(root, []).append(shown)
+                    continue
+                try:
                     st = os.stat(full)
                 except OSError:
                     continue
                 if st.st_size > 0 and st.st_mtime < cutoff:
                     found[full] = (st.st_size, st.st_mtime, root)
-    return found, errors
+    return found, errors, bad
 
 
 class Scanner:
@@ -121,50 +133,53 @@ class Scanner:
         if self._lock.locked():
             return self.status()
         async with self._lock:
-            roots = self._roots()
-            self.state.update(running=True, added=0, updated=0, removed=0, pending=0, processed=0)
-            self._emit()
-            found, errors = await asyncio.to_thread(walk, roots, str(self.cfg.data_dir.resolve()))
-            known = {r["path"]: r for r in self.db.all(
-                "SELECT id, path, filesize, file_mtime, status FROM videos WHERE external=1")}
-            todo: list[tuple[int, str]] = []
+            try:
+                roots = self._roots()
+                self.state.update(running=True, added=0, updated=0, removed=0, pending=0, processed=0)
+                self._emit()
+                found, errors, bad = await asyncio.to_thread(walk, roots, str(self.cfg.data_dir.resolve()))
+                known = {r["path"]: r for r in self.db.all(
+                    "SELECT id, path, filesize, file_mtime, status FROM videos WHERE external=1")}
+                todo: list[tuple[int, str]] = []
 
-            for path, row in known.items():
-                root = root_of(path, roots)
-                if root is None:                       # folder removed from settings
-                    self.jobs.delete_video(row["id"]); self.state["removed"] += 1
-                elif root in errors:                   # folder unavailable: keep entries
-                    continue
-                elif path not in found:
-                    if not os.path.exists(path):      # file deleted/moved on disk
+                for path, row in known.items():
+                    root = root_of(path, roots)
+                    if root is None:                       # folder removed from settings
                         self.jobs.delete_video(row["id"]); self.state["removed"] += 1
-                else:
-                    size, mtime, _ = found[path]
-                    if row["filesize"] != size or (row["file_mtime"] or 0) != mtime:
-                        todo.append((row["id"], path)); self.state["updated"] += 1
-                    elif row["status"] in ("queued", "finalizing"):  # interrupted earlier
-                        todo.append((row["id"], path))
+                    elif root in errors:                   # folder unavailable: keep entries
+                        continue
+                    elif path not in found:
+                        if not os.path.exists(path):      # file deleted/moved on disk
+                            self.jobs.delete_video(row["id"]); self.state["removed"] += 1
+                    else:
+                        size, mtime, _ = found[path]
+                        if row["filesize"] != size or (row["file_mtime"] or 0) != mtime:
+                            todo.append((row["id"], path)); self.state["updated"] += 1
+                        elif row["status"] in ("queued", "finalizing"):  # interrupted earlier
+                            todo.append((row["id"], path))
 
-            for path, (size, mtime, root) in found.items():
-                if path in known:
-                    continue
-                vid = self.db.insert("videos", {
-                    "source": "local", "source_id": path, "url": Path(path).as_uri(), "path": path,
-                    "external": 1, "title": title_from_filename(path), "folder": folder_label(path, root),
-                    "filesize": size, "file_mtime": mtime, "status": "queued", "submitted_by": "folder scan",
-                    "created_at": datetime.fromtimestamp(mtime, timezone.utc).isoformat(timespec="seconds"),
-                })
-                todo.append((vid, path)); self.state["added"] += 1
+                for path, (size, mtime, root) in found.items():
+                    if path in known:
+                        continue
+                    vid = self.db.insert("videos", {
+                        "source": "local", "source_id": path, "url": Path(path).as_uri(), "path": path,
+                        "external": 1, "title": title_from_filename(path), "folder": folder_label(path, root),
+                        "filesize": size, "file_mtime": mtime, "status": "queued", "submitted_by": "folder scan",
+                        "created_at": datetime.fromtimestamp(mtime, timezone.utc).isoformat(timespec="seconds"),
+                    })
+                    todo.append((vid, path)); self.state["added"] += 1
 
-            self.state["roots"] = [{"path": r, "ok": r not in errors, "error": errors.get(r, ""),
-                                    "files": sum(1 for v in found.values() if v[2] == r)} for r in roots]
-            self.state["pending"] = len(todo)
-            self._emit()
-            if self.state["added"] or self.state["removed"]:
-                self.bus.publish("video_updated", {"video_id": None})
-            await asyncio.gather(*(self._process(vid, path) for vid, path in todo))
-            self.state.update(running=False, last_scan=now())
-            self._emit()
+                self.state["roots"] = [{"path": r, "ok": r not in errors, "error": errors.get(r, ""),
+                                        "files": sum(1 for v in found.values() if v[2] == r),
+                                        "skipped": bad.get(r, [])} for r in roots]
+                self.state["pending"] = len(todo)
+                self._emit()
+                if self.state["added"] or self.state["removed"]:
+                    self.bus.publish("video_updated", {"video_id": None})
+                await asyncio.gather(*(self._process(vid, path) for vid, path in todo))
+            finally:
+                self.state.update(running=False, last_scan=now())
+                self._emit()
             log.info("folder scan: %s", {k: self.state[k] for k in ("added", "updated", "removed", "pending")})
             return self.status()
 

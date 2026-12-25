@@ -1375,7 +1375,9 @@ function renderScan(st) {
     ? `Scanning… ${st.processed}/${st.pending} processed · ${st.added} new · ${st.updated} changed · ${st.removed} removed`
     : st.last_scan ? `Last scan ${fmt.ago(st.last_scan)}: ${st.added} new, ${st.updated} changed, ${st.removed} removed` : "Not scanned yet";
   $("#scan-roots").innerHTML = (st.roots || []).map((r) =>
-    `<div class="${r.ok ? "" : "bad"}">${r.ok ? "✓" : "⚠"} <code>${esc(r.path)}</code> — ${r.ok ? `${r.files} video file(s)` : esc(r.error)}</div>`).join("");
+    `<div class="${r.ok ? "" : "bad"}">${r.ok ? "✓" : "⚠"} <code>${esc(r.path)}</code> — ${r.ok ? `${r.files} video file(s)` : esc(r.error)}</div>` +
+    ((r.skipped || []).length ? `<div class="bad">⚠ Skipped ${r.skipped.length} file(s) whose name has unsupported characters — rename them:` +
+      r.skipped.map((n) => `<br><code>${esc(n)}</code>`).join("") + `</div>` : "")).join("");
 }
 let scanWasRunning = false;
 function onScan(st) {

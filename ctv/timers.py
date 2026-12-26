@@ -65,6 +65,7 @@ class TimerManager:
     def __init__(self, db: DB, bus: EventBus, player):
         self.db, self.bus, self.player = db, bus, player
         self._changed = asyncio.Event()
+        self._firing: set[asyncio.Task] = set()
         player.after_end = self._after_end
         player.stopped_by_hand = self._stopped_by_hand
 
@@ -161,7 +162,9 @@ class TimerManager:
                 pass
             await self.fire_due()
 
-    async def fire_due(self) -> None:
+    async def fire_due(self) -> list[asyncio.Task]:
+        """Start every due timer; returns their tasks."""
+        started = []
         for r in self.db.all("SELECT * FROM timers WHERE fire_at <= ? ORDER BY fire_at, id", [time.time()]):
             if r["repeat_days"]:   # on to its next day (from now: a late firing doesn't fire twice)
                 done = self.db.run("UPDATE timers SET fire_at=? WHERE id=?", [self._next(r, max(time.time(), r["fire_at"])), r["id"]])
@@ -170,11 +173,19 @@ class TimerManager:
             if not done:
                 continue   # cancelled meanwhile
             self.bus.publish("timers", {"tv_id": r["tv_id"]})
-            try:
-                await self._fire(r)
-            except Exception as e:   # noqa: BLE001 - a broken timer must not stop the others
-                log.warning("timer %s failed: %s", r["id"], e)
-                self.bus.publish("toast", {"level": "error", "message": f"Timer: {e}"}, only_for=self._audience(r))
+            # each on its own: one waiting for its video's download (or a slow TV) must not hold up the others
+            task = asyncio.create_task(self._fire_logged(r))
+            self._firing.add(task)
+            task.add_done_callback(self._firing.discard)
+            started.append(task)
+        return started
+
+    async def _fire_logged(self, r: dict) -> None:
+        try:
+            await self._fire(r)
+        except Exception as e:   # noqa: BLE001 - a broken timer must not stop the others
+            log.warning("timer %s failed: %s", r["id"], e)
+            self.bus.publish("toast", {"level": "error", "message": f"Timer: {e}"}, only_for=self._audience(r))
 
     @staticmethod
     def _next(r: dict, after: float) -> float:

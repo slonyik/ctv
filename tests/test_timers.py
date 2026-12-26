@@ -172,7 +172,10 @@ def test_timers_overdue_after_a_restart_are_dropped_unless_just_missed(tmp_path)
     tm = TimerManager(db, SimpleNamespace(publish=lambda *a, **k: None), player)
     tm.drop_overdue()
     assert [r["id"] for r in db.all("SELECT id FROM timers")] == [just]
-    asyncio.run(tm.fire_due())
+
+    async def fire():
+        await asyncio.gather(*await tm.fire_due())
+    asyncio.run(fire())
     assert calls == ["stop"] and db.all("SELECT id FROM timers") == []
 
 
@@ -314,3 +317,26 @@ def test_saved_timer_checks(tv):
     assert bad.status_code == 400 and "time of day" in bad.json()["detail"]
     assert t.c.post("/api/timer-presets", json={"name": " ", "timer": {"tv_id": t.tv_id, "kind": "stop", "in_minutes": 5}}).status_code == 400
     assert t.c.post("/api/timer-presets", json={"name": "y", "timer": {"tv_id": t.tv_id, "kind": "stop"}}).status_code == 400
+
+
+def test_a_timer_waiting_for_playback_does_not_hold_up_the_others(tmp_path):
+    db = DB(tmp_path / "t.db")
+    a, b = db.insert("tvs", {"name": "A"}), db.insert("tvs", {"name": "B"})
+    for tv_id in (a, b):
+        db.insert("timers", {"tv_id": tv_id, "kind": "stop", "fire_at": time.time() - 1, "created_at": now()})
+    stopped = []
+
+    async def control(tv_id, action):
+        if tv_id == a:
+            await asyncio.sleep(30)          # e.g. a TV that doesn't answer
+        stopped.append(tv_id)
+    player = SimpleNamespace(tv=lambda i: {"id": i, "name": "TV"}, control=control)
+    tm = TimerManager(db, SimpleNamespace(publish=lambda *a, **k: None), player)
+
+    async def go():
+        tasks = await tm.fire_due()
+        await asyncio.sleep(0.1)
+        for t in tasks:
+            t.cancel()
+    asyncio.run(go())
+    assert stopped == [b]

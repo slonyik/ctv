@@ -1267,7 +1267,9 @@ async function videoInfo(id) {
   if (!state.videoCache.has(id)) { try { state.videoCache.set(id, await api(`/api/videos/${id}`)); } catch { return null; } }
   return state.videoCache.get(id);
 }
+let playerSeq = 0;   // renderPlayer() waits for video details: an older call must not overwrite a newer one
 async function renderPlayer() {
+  const seq = ++playerSeq;
   const p = state.player[state.tvId];
   // UNKNOWN: some TVs report odd states while loading; Stop must stay reachable then
   const active = p && p.current && ["PLAYING", "PAUSED", "TRANSITIONING", "UNKNOWN"].includes(p.state);
@@ -1280,8 +1282,10 @@ async function renderPlayer() {
   if (!p) { $("#np-title").textContent = "Nothing playing"; $("#np-state").textContent = "timer set"; $("#np-thumb").src = PLACEHOLDER; $("#np-nextup").hidden = true; $("#np").dataset.vid = ""; return; }
   const id = waiting || p.current;
   const v = id ? await videoInfo(id) : null;
+  if (seq !== playerSeq) return;
   $("#np").dataset.vid = v ? v.id : "";
   const next = (p.queue || []).length ? await videoInfo(p.queue[0]) : null;
+  if (seq !== playerSeq) return;
   $("#np-nextup").hidden = !(p.queue || []).length;
   $("#np-nextup").textContent = `Next: ${next ? next.title : "🔒 Private video"}${p.queue.length > 1 ? ` (+${p.queue.length - 1} more)` : ""}`;
   $("#np-title").textContent = v ? v.title : id ? "🔒 Private video" : active ? "Playing" : (p.queue || []).length ? "Queue ready" : "Nothing playing";
@@ -1604,9 +1608,12 @@ function closeMenus(except) {
   for (const m of $$(".menu:not([hidden])")) if (m !== except) { m.hidden = true; m.previousElementSibling?.setAttribute("aria-expanded", "false"); }
 }
 document.addEventListener("click", (e) => { if (!e.target.closest(".more")) closeMenus(); });
+let drawerSeq = 0;   // only the latest openDrawer() fills the panel (answers can arrive out of order)
 async function openDrawer(id) {
+  const seq = ++drawerSeq;
   let v;
-  try { v = await api(`/api/videos/${id}`); } catch (err) { toast(err.message, "error"); return; }
+  try { v = await api(`/api/videos/${id}`); } catch (err) { if (seq === drawerSeq) toast(err.message, "error"); return; }
+  if (seq !== drawerSeq) return;
   state.videoCache.set(id, v);
   const done = v.status === "done", ch = v.can_change;
   const start = v.play_start || 0, end = v.play_end ?? v.duration ?? 0;

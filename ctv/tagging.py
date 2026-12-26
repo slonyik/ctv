@@ -5,7 +5,8 @@
   it is not generated for it again).
 * A tag deleted everywhere while CTV still generates it is kept as ``ignored`` and never generated again.
 * A renamed or merged tag leaves its old name behind as an alias (``alias_of``), so what was generated under
-  the old name lands on the new tag.
+  the old name lands on the new tag. A video that had both merged tags keeps the stronger assignment:
+  ``user`` > ``rule`` > ``auto`` > ``hidden``, so a merge never takes a visible tag off a video.
 * ``videos.tags`` is something else: the keywords a video came with (YouTube keywords). They stay searchable.
 """
 from __future__ import annotations
@@ -23,6 +24,8 @@ RULE_FIELDS = ("any", "title", "channel", "folder", "keywords", "description")
 # folder names that say nothing about the videos in them
 _GENERIC = {"data", "media", "video", "videos", "movies", "downloads", "download", "files", "new", "misc",
             "other", "others", "tmp", "temp", "private", "stuff", "various"}
+# which of two assignments of one tag to a video wins in a merge: added by hand, then generated, then removed
+_RANK = "CASE {r}.source WHEN 'user' THEN 3 WHEN 'rule' THEN 2 WHEN 'auto' THEN 1 ELSE 0 END"
 _EPISODE = re.compile(r"^(s\d{1,2}(e\d{1,3})?|e\d{1,3}|season\s*\d+|\d{1,2}x\d{1,3})$", re.I)
 
 
@@ -255,8 +258,12 @@ def rename_tag(db: DB, tid: int, new_name: str) -> dict:
             target = tid
         else:   # merge into `other`
             target = other["id"]
+            # a video with both tags keeps the stronger assignment (_RANK); the target's on a tie
+            db.run(f"UPDATE video_tags AS t SET source = m.source, added_by = m.added_by, added_at = m.added_at "
+                   f"FROM video_tags AS m WHERE t.tag_id = ? AND m.tag_id = ? AND m.video_id = t.video_id "
+                   f"AND {_RANK.format(r='m')} > {_RANK.format(r='t')}", [target, tid])
             db.run("UPDATE OR IGNORE video_tags SET tag_id=? WHERE tag_id=?", [target, tid])
-            db.run("DELETE FROM video_tags WHERE tag_id=?", [tid])   # the ones the target already had
+            db.run("DELETE FROM video_tags WHERE tag_id=?", [tid])   # the ones the target already had (resolved above)
             db.run("UPDATE tag_rules SET tag_id=? WHERE tag_id=?", [target, tid])
             db.run("UPDATE tags SET alias_of=? WHERE alias_of=?", [target, tid])
             db.run("UPDATE tags SET alias_of=?, ignored=0, created_by=NULL WHERE id=?", [target, tid])

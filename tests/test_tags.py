@@ -125,6 +125,41 @@ def test_rename_merge_delete(env):
     assert "Pasta" not in all_tags(env) and tags_of(env, "kid", a) == {}
 
 
+def test_merge_keeps_the_stronger_assignment(env):
+    """A video with both tags keeps the stronger of the two: added by hand > rule > folder/metadata > removed."""
+    merge = lambda src, into: env.req("admin", "patch", f"/api/tags/{all_tags(env)[src]['id']}",  # noqa: E731
+                                      json={"name": into}).json()
+    # the reported case: Cooking from the folder, removed by hand, Recipes added by hand, Recipes merged into Cooking
+    a = env.submit("kid", 1)["id"]
+    env.req("kid", "patch", f"/api/videos/{a}", json={"folder": "Cooking"})
+    tag(env, "kid", a, remove=["Cooking"], add=["Recipes"])
+    assert tags_of(env, "kid", a) == {"Recipes": "user"}
+    assert merge("Recipes", "Cooking")["merged"]
+    assert tags_of(env, "kid", a) == {"Cooking": "user"}
+    tagging.retag_all(env.app.state.svc.db)
+    assert tags_of(env, "kid", a) == {"Cooking": "user"}   # and it stays
+
+    # added by hand beats generated: still there after the folder changes
+    b = env.submit("kid", 2)["id"]
+    env.req("kid", "patch", f"/api/videos/{b}", json={"folder": "Cooking"})
+    tag(env, "kid", b, add=["Dishes"])
+    merge("Dishes", "Cooking")
+    assert tags_of(env, "kid", b) == {"Cooking": "user"}
+    env.req("kid", "patch", f"/api/videos/{b}", json={"folder": ""})
+    assert tags_of(env, "kid", b) == {"Cooking": "user"}
+
+    # a merge never hides a visible tag, whichever side was removed
+    c, d = env.submit("kid", 3)["id"], env.submit("kid", 4)["id"]
+    for v in (c, d):
+        env.req("kid", "patch", f"/api/videos/{v}", json={"folder": "Baking/Bread"})
+    tag(env, "kid", c, remove=["Bread"])    # the merged tag was removed here
+    tag(env, "kid", d, remove=["Baking"])   # the target was removed here
+    merge("Bread", "Baking")
+    tagging.retag_all(env.app.state.svc.db)
+    assert tags_of(env, "kid", c) == {"Baking": "auto"}
+    assert tags_of(env, "kid", d) == {"Baking": "auto"}
+
+
 def test_deleted_auto_tag_is_not_made_again_and_rename_keeps_folder_tags(env):
     a, b = (env.submit("kid", n)["id"] for n in (1, 2))
     for v in (a, b):

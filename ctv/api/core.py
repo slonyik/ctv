@@ -125,10 +125,15 @@ async def retry(request: Request, vid: int):
         s.db.update("videos", vid, {"status": "linked", "error": ""})
         s.bus.publish("video_updated", {"video_id": vid})
         return {"video_id": vid, "existing": True}
-    s.jobs.delete_video(vid)
-    return _submit(request, SubmitBody(url=v["url"], action="download", folder=v["folder"], private=v["private"],
-                                               audio_only=bool(v.get("audio_only"))),
-                   owner_id=v["owner_id"])
+    # download again on the same row: its tags, playlists and watched state stay, and nothing is lost if refused
+    if v["private"] and v["owner_id"] is not None and (msg := access.check_room(s.db, v["owner_id"])):
+        raise HTTPException(400, msg)
+    try:
+        s.jobs.start_on(vid, "download")
+    except SourceError as e:
+        raise HTTPException(400, str(e))
+    log.info("Video %s: retry requested by %s", vid, client_name(request))
+    return {"video_id": vid, "existing": False}
 
 
 @router.get("/settings", dependencies=[VIEWER])

@@ -203,3 +203,28 @@ def test_deleting_a_user_deletes_their_private_videos(env):
     db = env.app.state.svc.db
     assert db.video(p["id"]) is None and not path.exists()
     assert db.video(s["id"])["owner_id"] is None                               # shared one stays, admin-only
+
+
+def test_retry_keeps_the_row_and_refuses_without_losing_it(env):
+    db = env.app.state.svc.db
+    db.update("users", env.ids["kid"], {"private_quota_mb": 1})
+    FakeSource.est_size = 5 * 1024**2                         # too big: fails before downloading
+    v = env.submit("kid", 6, private=True)
+    assert v["status"] == "failed"
+    env.req("kid", "post", f"/api/videos/{v['id']}/tags", json={"add": ["keep me"]})
+    pl = env.req("kid", "post", "/api/playlists", json={"name": "Mine"}).json()["id"]
+    env.req("kid", "post", "/api/videos/bulk", json={"action": "playlist", "ids": [v["id"]], "playlist_id": pl})
+    # private space full: refused, and the video is still there
+    full = env.submit("kid", 7)
+    db.update("videos", full["id"], {"private": 1, "owner_id": env.ids["kid"], "filesize": 2 * 1024**2})
+    r = env.req("kid", "post", f"/api/videos/{v['id']}/retry")
+    assert r.status_code == 400 and "private space" in r.json()["detail"]
+    assert db.one("SELECT status FROM videos WHERE id=?", [v["id"]])["status"] == "failed"
+    # room again: the same video downloads, with its tags and playlist
+    db.update("videos", full["id"], {"filesize": 1})
+    FakeSource.est_size = None
+    r = env.req("kid", "post", f"/api/videos/{v['id']}/retry")
+    assert r.status_code == 200 and r.json()["video_id"] == v["id"]
+    assert env.wait(v["id"])["status"] == "done"
+    assert [t["name"] for t in env.req("kid", "get", f"/api/videos/{v['id']}").json()["labels"]] == ["keep me"]
+    assert db.one("SELECT 1 FROM playlist_items WHERE playlist_id=? AND video_id=?", [pl, v["id"]])

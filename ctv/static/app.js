@@ -190,6 +190,7 @@ const sameFilter = (a, b) => {
 };
 
 let loadSeq = 0;
+let plGen = 0;   // bumped whenever state.plItems is cleared: answers to older playlist requests are dropped
 async function loadLibrary() {
   const seq = ++loadSeq;
   const tree = state.view === "tree";
@@ -197,7 +198,7 @@ async function loadLibrary() {
   if (state.group && !tree) p.set("group", state.group);
   if (tree) p.set("limit", "2000");   // whole branches (the API's maximum)
   const reloadPl = playlistTree() ? [...state.plItems.keys()] : [];   // their ticked videos must survive the reload
-  state.plItems.clear();
+  state.plItems.clear(); plGen++;
   try {
     const res = await api("/api/videos?" + p);
     if (seq !== loadSeq) return;
@@ -968,21 +969,22 @@ function renderTreeView() {
   lib.innerHTML = html || `<p class="muted">${state.treeBy === "playlist" ? "No playlists yet." : "Nothing here."}</p>`;
   $$("#library .tsel[data-ind='1']").forEach((c) => (c.indeterminate = true));
 }
-const plLoading = new Map();   // query → its request in flight (a second caller waits for the same one)
+const plLoading = new Map();   // plGen|query → its request in flight (a second caller waits for the same one)
 function loadTreePlaylist(pid) {
-  const q = loadTreePlaylistQuery(pid);
-  if (plLoading.has(q)) return plLoading.get(q);
+  const q = loadTreePlaylistQuery(pid), gen = plGen, key = gen + "|" + q;
+  if (plLoading.has(key)) return plLoading.get(key);
   const run = (async () => {
     try {
       const res = await api("/api/videos?" + q);
-      if (q !== loadTreePlaylistQuery(pid)) return;   // the filter changed meanwhile: a newer request fills it
+      // the library reloaded or the filter changed meanwhile: a newer request fills it
+      if (gen !== plGen || q !== loadTreePlaylistQuery(pid)) return;
       res.items.forEach((v) => state.videoCache.set(v.id, v));
       state.plItems.set(pid, res.items);
       if (playlistTree()) renderLibrary();
     } catch (err) { toast(err.message, "error"); }
-    finally { plLoading.delete(q); }
+    finally { plLoading.delete(key); }
   })();
-  plLoading.set(q, run);
+  plLoading.set(key, run);
   return run;
 }
 function loadTreePlaylistQuery(pid) {   // a playlist's videos under the current filter, in its order

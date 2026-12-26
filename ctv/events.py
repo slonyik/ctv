@@ -27,5 +27,15 @@ class EventBus:
         self._subs[q] = user
         return q
 
+    def disconnect_user(self, user_id: int) -> None:
+        """End this user's streams (they connected as who they were then: admin rights, a deleted account). The
+        browser reconnects by itself and is signed in again as who they are now."""
+        for q, user in list(self._subs.items()):
+            if user and user["id"] == user_id:
+                self._subs.pop(q, None)
+                if q.full():
+                    q.get_nowait()
+                q.put_nowait(None)   # the stream ends at this
+
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self._subs.pop(q, None)

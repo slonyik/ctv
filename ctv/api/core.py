@@ -262,6 +262,8 @@ async def events(request: Request):
             while True:
                 try:
                     msg = await asyncio.wait_for(q.get(), 15)
+                    if msg is None:   # disconnected by the server (the user's account changed)
+                        break
                     yield f"data: {msg}\n\n"
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"

@@ -92,6 +92,7 @@ async def change_password(request: Request, body: PasswordChange):
         auth.set_password(db, user["id"], body.new, keep_session=request.cookies.get(auth.COOKIE))
     except auth.AuthError as e:
         raise HTTPException(400, str(e))
+    svc(request).bus.disconnect_user(user["id"])   # streams of the devices that were just signed out
     log.info("%s changed their password", client_name(request))
     return {"ok": True}
 
@@ -168,6 +169,8 @@ async def update_user(request: Request, user_id: int, body: UserPatch):
             log.info("Password of %s reset by %s", u["username"], client_name(request))
     except auth.AuthError as e:
         raise HTTPException(400, str(e))
+    if body.is_admin is not None or body.password:   # open event streams still carry the old rights / session
+        svc(request).bus.disconnect_user(user_id)
     return auth.public_user(auth.get_user(db, user_id))
 
 
@@ -181,6 +184,7 @@ async def remove_user(request: Request, user_id: int):
         auth.delete_user(s.db, user_id)
     except auth.AuthError as e:
         raise HTTPException(400, str(e))
+    s.bus.disconnect_user(user_id)
     log.info("User %s removed by %s (%d private video(s) deleted)", u["username"], client_name(request), n)
     return {"ok": True}
 

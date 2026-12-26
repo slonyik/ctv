@@ -70,3 +70,12 @@ def test_startup_removes_interrupted_remux_files(jm):
     keep.write_bytes(b"x")
     jm.recover_interrupted()
     assert not left.exists() and keep.exists()
+
+
+def test_account_change_ends_that_users_event_streams():
+    bus = EventBus()
+    kid, other = bus.subscribe({"id": 2, "is_admin": True}), bus.subscribe({"id": 3, "is_admin": False})
+    bus.disconnect_user(2)
+    assert kid.get_nowait() is None                       # the stream ends; the browser reconnects as who they are now
+    bus.publish("job", {"x": 1}, only_for=9)              # private to someone else: the old admin no longer gets it
+    assert kid.empty() and other.empty()

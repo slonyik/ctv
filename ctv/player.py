@@ -152,7 +152,7 @@ class PlayerManager:
                 await self._start(tv_id, vid, resume)
         except (TargetError, ValueError) as e:
             log.warning("Play video %s on TV %s failed: %s", vid, tv_id, e)
-            self.bus.publish("toast", {"level": "error", "message": str(e)})
+            self.bus.publish("toast", {"level": "error", "message": str(e)}, only_for=self.audience([vid]))
             if raise_errors:
                 raise
 
@@ -255,7 +255,7 @@ class PlayerManager:
                 s.waiting = vid
                 self.bus.publish("toast", {"level": "info", "message":
                                  f"{tv['name']} can't start '{video['title']}' while it downloads: "
-                                 "it starts when the download is complete"})
+                                 "it starts when the download is complete"}, only_for=self.audience([vid]))
                 asyncio.create_task(self._play_when_downloaded(tv_id, vid, job))
             else:
                 self._publish(s)
@@ -619,6 +619,16 @@ class PlayerManager:
         """A stream job (played without saving) whose cache file the TV can still play."""
         return bool(job and job.action == "stream" and not job.released and not job.failed and job.cache_path
                     and (job.state in ("queued", "resolving", "downloading") or job.cache_path.exists()))
+
+    def audience(self, ids: list[int]) -> int | None:
+        """only_for for a message naming these videos: a private one's owner (and admins), else everyone."""
+        if not ids:
+            return None
+        rows = self.db.all(f"SELECT owner_id FROM videos WHERE private=1 AND id IN ({','.join('?' * len(ids))})", ids)
+        if not rows:
+            return None
+        owners = {r["owner_id"] for r in rows}
+        return owners.pop() if len(owners) == 1 and None not in owners else -1   # -1: admins only
 
     def _in_use(self, vid: int) -> bool:
         return any(s.current == vid and s.status.get("state") in (PLAYING, PAUSED, TRANSITIONING)

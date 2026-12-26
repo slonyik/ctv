@@ -51,12 +51,19 @@ async def list_tags(request: Request):
         "SELECT t.id, t.name, t.created_by, u.username AS creator, "
         "COUNT(DISTINCT CASE WHEN vt.source <> 'hidden' THEN v.id END) AS n, "
         "COUNT(DISTINCT CASE WHEN vt.source = 'user' THEN v.id END) AS n_user, "
+        "COUNT(DISTINCT CASE WHEN vt.source <> 'hidden' THEN vt.video_id END) AS n_all, "
         "(SELECT COUNT(*) FROM tag_rules r WHERE r.tag_id = t.id) AS rules "
         "FROM tags t LEFT JOIN users u ON u.id = t.created_by "
         "LEFT JOIN video_tags vt ON vt.tag_id = t.id "
         f"LEFT JOIN videos v ON v.id = vt.video_id{' AND ' + cond if cond else ''} "
         "WHERE t.alias_of IS NULL AND t.ignored = 0 GROUP BY t.id ORDER BY t.name COLLATE NOCASE", args)
+    # a tag that is only on videos this user may not see (private ones) would give them away: left out,
+    # unless it is theirs or a rule's (those are listed even before they match anything)
+    uid = user["id"] if user else None
+    rows = [r for r in rows if access.is_admin(user) or r["n"] or not r["n_all"] or r["rules"] or
+            (uid is not None and r["created_by"] == uid)]
     for r in rows:
+        r.pop("n_all")
         r["auto"] = r["created_by"] is None
         r["can_change"] = _can_change(user, r["created_by"])
     return rows

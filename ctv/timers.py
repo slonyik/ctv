@@ -174,7 +174,7 @@ class TimerManager:
                 await self._fire(r)
             except Exception as e:   # noqa: BLE001 - a broken timer must not stop the others
                 log.warning("timer %s failed: %s", r["id"], e)
-                self.bus.publish("toast", {"level": "error", "message": f"Timer: {e}"})
+                self.bus.publish("toast", {"level": "error", "message": f"Timer: {e}"}, only_for=self._audience(r))
 
     @staticmethod
     def _next(r: dict, after: float) -> float:
@@ -211,7 +211,15 @@ class TimerManager:
         s = self.player.session(tv_id)
         if s.current is None and s.waiting is None:
             raise TargetError(f"could not start {r['label'] or 'playback'} on {tv['name']}")
-        self.bus.publish("toast", {"level": "info", "message": f"Timer: playing {r['label'] or 'the queue'} on {tv['name']}"})
+        self.bus.publish("toast", {"level": "info", "message": f"Timer: playing {r['label'] or 'the queue'} on {tv['name']}"},
+                         only_for=self._audience(r))
+
+    def _audience(self, r: dict) -> int | None:
+        """A start timer's label can be a private video's title: then only its owner (and admins) see messages."""
+        ids = json.loads(r["video_ids"]) if r.get("video_ids") else []
+        if not ids or self.player.audience(ids) is None:
+            return None
+        return r["user_id"] if r["user_id"] is not None else -1
 
     def playlist_videos(self, pid: int, user_id: int | None) -> list[int]:
         """The playlist's videos in its order, as the timer's owner may see them now."""

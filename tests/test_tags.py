@@ -252,3 +252,21 @@ def test_migration_to_tags(tmp_path):
     db.run("DELETE FROM video_tags")
     tagging.seed_once(db)                     # only once
     assert tagging.labels(db, [1])[1] == []
+
+
+def test_tags_only_on_private_videos_are_not_listed_for_others(env):
+    p = env.submit("kid", 3, private=True)["id"]
+    tag(env, "kid", p, add=["secret project"])
+    names = lambda who: {t["name"] for t in env.req(who, "get", "/api/tags").json()}   # noqa: E731
+    assert "secret project" in names("kid") and "secret project" in names("admin")
+    assert "secret project" not in names("bob")
+    # a tag with no videos yet (made for a rule) is listed for everyone
+    env.req("bob", "post", "/api/tag-rules", json={"tag": "later", "contains": "nothing matches this"})
+    assert "later" in names("kid")
+
+
+def test_messages_naming_a_private_video_go_only_to_its_owner(env):
+    p = env.submit("kid", 4, private=True)["id"]
+    s = env.submit("kid", 5)["id"]
+    pm = env.app.state.svc.player
+    assert pm.audience([s]) is None and pm.audience([p]) == env.ids["kid"] and pm.audience([s, p]) == env.ids["kid"]

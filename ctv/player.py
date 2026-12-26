@@ -76,6 +76,8 @@ class PlayerManager:
         self.sessions: dict[int, Session] = {}
         jobs.on_ready = self._on_job_ready
         jobs.in_use = self._in_use
+        jobs.busy = self._busy
+        jobs.on_removed = self.forget_video
         self.after_end = None        # set by the timers: (tv_id, continues) -> True = stop here, don't advance
         self.stopped_by_hand = None  # set by the timers: (tv_id) on Stop / power off
         db.run("UPDATE plays SET ended_at=COALESCE(ended_at, started_at) WHERE ended_at IS NULL")  # after restart
@@ -526,43 +528,47 @@ class PlayerManager:
                     self._publish(s)
                     return
                 continue
-            st["online"] = True
-            s.status = st
             state = st.get("state")
-            mine = bool(s.current_url) and st.get("uri") in (s.current_url, None, "")
-            if state in (PLAYING, PAUSED) and mine:
-                s.seen_playing, s.idle_since = True, None
-                self._save_position(s, st.get("position"))
-                if state == PLAYING:
-                    self._watch_end_point(s, st.get("position"))
-            ended = (s.current is not None and s.seen_playing and state == STOPPED
-                     and prev in (PLAYING, PAUSED, TRANSITIONING) and not s.manual_stop)
-            if state == STOPPED and s.manual_stop and s.play_id:
-                self._close_play(s)          # stopped from our UI: keep resume position, close history row
-                self._left(s.current, but=s)
-            if ended:
-                ended_vid = s.current
-                reached_end = self._finish_current(s)
-                log.info("TV %s: video %s ended (%s)", s.tv_id, ended_vid, "watched to the end" if reached_end else "stopped")
-                continues = bool(s.queue) and reached_end   # stop pressed on the TV remote mid-video: don't advance
-                if self.after_end and self.after_end(s.tv_id, continues):
-                    continues = False                       # a "stop when this video ends" timer
-                if continues:
-                    asyncio.create_task(self.play_next(s.tv_id))
-                elif s.screen_off:
-                    asyncio.create_task(self._screen_back(s))
-            if state == STOPPED and not s.queue:
-                s.idle_since = s.idle_since or loop.time()
-                if loop.time() - s.idle_since > IDLE_STOP_SECONDS:
+            try:
+                st["online"] = True
+                s.status = st
+                mine = bool(s.current_url) and st.get("uri") in (s.current_url, None, "")
+                if state in (PLAYING, PAUSED) and mine:
+                    s.seen_playing, s.idle_since = True, None
+                    self._save_position(s, st.get("position"))
+                    if state == PLAYING:
+                        self._watch_end_point(s, st.get("position"))
+                ended = (s.current is not None and s.seen_playing and state == STOPPED
+                         and prev in (PLAYING, PAUSED, TRANSITIONING) and not s.manual_stop)
+                if state == STOPPED and s.manual_stop and s.play_id:
+                    self._close_play(s)          # stopped from our UI: keep resume position, close history row
+                    self._left(s.current, but=s)
+                if ended:
+                    ended_vid = s.current
+                    reached_end = self._finish_current(s)
+                    log.info("TV %s: video %s ended (%s)", s.tv_id, ended_vid, "watched to the end" if reached_end else "stopped")
+                    continues = bool(s.queue) and reached_end   # stop pressed on the TV remote mid-video: don't advance
+                    if self.after_end and self.after_end(s.tv_id, continues):
+                        continues = False                       # a "stop when this video ends" timer
+                    if continues:
+                        asyncio.create_task(self.play_next(s.tv_id))
+                    elif s.screen_off:
+                        asyncio.create_task(self._screen_back(s))
+                if state == STOPPED and not s.queue:
+                    s.idle_since = s.idle_since or loop.time()
+                    if loop.time() - s.idle_since > IDLE_STOP_SECONDS:
+                        self._publish(s)
+                        return
+                if state in (PLAYING, PAUSED) and not mine and s.current is not None:
+                    # someone started something else on the TV (its own app / another sender)
+                    self._close_play(s)
+                    s.current, s.current_url, s.seen_playing = None, "", False
+                if st != getattr(s, "_last_published", None):
                     self._publish(s)
-                    return
-            if state in (PLAYING, PAUSED) and not mine and s.current is not None:
-                # someone started something else on the TV (its own app / another sender)
-                self._close_play(s)
-                s.current, s.current_url, s.seen_playing = None, "", False
-            if st != getattr(s, "_last_published", None):
-                self._publish(s)
-            prev = state
+                prev = state
+            except Exception:   # a bug (or a row deleted under us) must not end the monitoring of this TV
+                log.exception("TV %s: status handling failed", s.tv_id)
+                prev = state
 
     def _watch_end_point(self, s: Session, pos: float | None) -> None:
         """Close to the video's end point: stop the TV right on time (the poll alone is every POLL_SECONDS)."""
@@ -590,7 +596,7 @@ class PlayerManager:
             log.info("stop at end point failed: %s", e)
 
     def _save_position(self, s: Session, pos: float | None) -> None:
-        if s.current and pos is not None and pos > 0:
+        if s.current and pos is not None and pos > 0 and self.db.video(s.current) is not None:
             self.db.run("UPDATE videos SET resume_position=? WHERE id=?", [pos, s.current])
             if s.user_id is not None:
                 watch.save_position(self.db, s.user_id, s.current, pos)
@@ -602,9 +608,15 @@ class PlayerManager:
         if s.current is None:
             return False
         v = self.db.video(s.current)
-        end = bounds(v)[1] if v else 0
-        pos = watch.position(self.db, s.user_id, s.current) if s.user_id is not None else (v or {}).get("resume_position") or 0
-        reached_end = bool(v) and (not end or pos >= end - 30)
+        if v is None:   # deleted while it played: nothing to save; the queue goes on
+            s.play_id = None
+            vid, s.current = s.current, None
+            s.seen_playing = False
+            self._left(vid)
+            return True
+        end = bounds(v)[1]
+        pos = watch.position(self.db, s.user_id, s.current) if s.user_id is not None else v.get("resume_position") or 0
+        reached_end = not end or pos >= end - 30
         if reached_end:
             self.db.update("videos", s.current, {"resume_position": 0})
             if s.user_id is not None:
@@ -633,6 +645,27 @@ class PlayerManager:
     def _in_use(self, vid: int) -> bool:
         return any(s.current == vid and s.status.get("state") in (PLAYING, PAUSED, TRANSITIONING)
                    for s in self.sessions.values())
+
+    def _busy(self, vid: int) -> bool:
+        """Playing, queued or waited for on some TV: the library size limit doesn't remove it."""
+        return self._in_use(vid) or any(s.waiting == vid or vid in s.queue for s in self.sessions.values())
+
+    def forget_video(self, vid: int) -> None:
+        """The video was deleted: no TV queue or waiting play keeps its id. A TV playing it plays on (it may have
+        the file buffered), but nothing more is saved for it and its end moves on to the next queued video."""
+        for s in self.sessions.values():
+            changed = False
+            if vid in s.queue:
+                s.queue[:] = [i for i in s.queue if i != vid]
+                changed = True
+            if s.waiting == vid:
+                s.waiting = None
+                changed = True
+            if s.current == vid:
+                s.play_id = None   # its plays row went with the video
+                changed = True
+            if changed:
+                self._publish(s)
 
     def _left(self, vid: int | None, but: Session | None = None) -> None:
         """Playback left `vid` (ended, stopped, replaced): a video played without saving loses its temporary file,

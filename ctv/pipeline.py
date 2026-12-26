@@ -96,6 +96,8 @@ class JobManager:
         self.on_ready = None   # async callback(job) -> start playback; set by PlayerManager
         self.on_resolved = None  # async callback(job, Resolved) for playlists etc.
         self.in_use = lambda vid: False  # is a TV playing this video right now? set by PlayerManager
+        self.busy = lambda vid: False    # playing, queued or awaited on a TV (retention leaves it alone); PlayerManager
+        self.on_removed = lambda vid: None   # a video row was deleted: PlayerManager drops it from queues
         self.cutting: set[int] = set()   # videos being cut right now
         self._cut_tasks: set[asyncio.Task] = set()
 
@@ -352,7 +354,7 @@ class JobManager:
             [r.source, r.source_id, job.video_id, *cargs, *ACTIVE])
         if dup:
             self.db.run("DELETE FROM videos WHERE id=?", [job.video_id])
-            self.bus.publish("video_removed", {"video_id": job.video_id})
+            self._removed(job.video_id)
             self.jobs.pop(job.video_id, None)
             job.state = "done"
             if dup["status"] == "linked" and job.action != "stream":
@@ -395,7 +397,7 @@ class JobManager:
 
     async def _expand_playlist(self, job: Job, r: Resolved, submitted_by: str, folder: str | None) -> None:
         self.db.run("DELETE FROM videos WHERE id=?", [job.video_id])
-        self.bus.publish("video_removed", {"video_id": job.video_id})
+        self._removed(job.video_id)
         job.state = "done"
         first: int | None = None
         later: list[int] = []   # played without saving: placeholders queued on the TV after the first one
@@ -667,9 +669,10 @@ class JobManager:
         # Private videos have their own quota and are never removed automatically.
         rows = self.db.all("SELECT id, filesize FROM videos WHERE status='done' AND external=0 AND private=0 ORDER BY COALESCE(last_played_at, created_at)")
         total = sum(r["filesize"] or 0 for r in rows) + self._originals_bytes(private=0)
+        # not the new download, nor what a TV plays, has queued or waits for, nor a video being cut
         removable = [r for r in self.db.all(
             "SELECT id, filesize FROM videos WHERE status='done' AND pinned=0 AND external=0 AND private=0 ORDER BY COALESCE(last_played_at, created_at)")
-            if r["id"] != keep_id]
+            if r["id"] != keep_id and r["id"] not in self.cutting and not self.busy(r["id"])]
         victims = pick_retention_victims(total, int(limit_gb * 1024**3), removable)
         for vid in victims:
             self.delete_video(vid)
@@ -882,7 +885,14 @@ class JobManager:
         if row["preview"]:
             (self.cfg.previews_dir / row["preview"]).unlink(missing_ok=True)
         self.db.run("DELETE FROM videos WHERE id=?", [vid])
+        self._removed(vid)
+
+    def _removed(self, vid: int) -> None:
         self.bus.publish("video_removed", {"video_id": vid})
+        try:
+            self.on_removed(vid)
+        except Exception:
+            log.exception("Video %s: removing it from the TV queues failed", vid)
 
     def move_video(self, vid: int, folder: str) -> None:
         folder = safe_folder(folder)

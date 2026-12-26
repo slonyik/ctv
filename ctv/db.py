@@ -258,6 +258,72 @@ SCHEMA = [
     ALTER TABLE playlists ADD COLUMN rule TEXT; -- NULL = normal playlist; JSON {all, any, none, sort, order} = smart
     ALTER TABLE videos ADD COLUMN categories TEXT NOT NULL DEFAULT '[]';
     """,
+    # v15: video ids are never reused (AUTOINCREMENT), so a queue, a waiting TV or a timer holding the id of a
+    # deleted video can't play a different one later. Same columns and ids; rebuilt with foreign keys off (_migrate).
+    """
+    CREATE TABLE videos_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL DEFAULT '',
+        source_id TEXT NOT NULL DEFAULT '',
+        url TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        channel TEXT NOT NULL DEFAULT '',
+        channel_url TEXT NOT NULL DEFAULT '',
+        upload_date TEXT NOT NULL DEFAULT '',      -- YYYYMMDD
+        description TEXT NOT NULL DEFAULT '',
+        tags TEXT NOT NULL DEFAULT '[]',
+        duration REAL,
+        width INTEGER, height INTEGER,
+        vcodec TEXT NOT NULL DEFAULT '', acodec TEXT NOT NULL DEFAULT '',
+        fps REAL, bitrate INTEGER,
+        filesize INTEGER,
+        path TEXT NOT NULL DEFAULT '',             -- relative to media dir
+        folder TEXT NOT NULL DEFAULT '',
+        thumb TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'queued',     -- queued|resolving|downloading|finalizing|done|failed|cancelled|linked (played without saving: no file)
+        error TEXT NOT NULL DEFAULT '',
+        submitted_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        last_played_at TEXT,
+        play_count INTEGER NOT NULL DEFAULT 0,
+        resume_position REAL NOT NULL DEFAULT 0,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        external INTEGER NOT NULL DEFAULT 0,
+        file_mtime REAL,
+        owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        private INTEGER NOT NULL DEFAULT 0,
+        media_key TEXT NOT NULL DEFAULT '',
+        play_start REAL, play_end REAL,
+        stream_only INTEGER NOT NULL DEFAULT 0,
+        audio_only INTEGER NOT NULL DEFAULT 0,
+        categories TEXT NOT NULL DEFAULT '[]'
+    );
+    INSERT INTO videos_new (id, source, source_id, url, title, channel, channel_url, upload_date, description, tags,
+        duration, width, height, vcodec, acodec, fps, bitrate, filesize, path, folder, thumb, preview, status, error,
+        submitted_by, created_at, last_played_at, play_count, resume_position, pinned, external, file_mtime, owner_id,
+        private, media_key, play_start, play_end, stream_only, audio_only, categories)
+    SELECT id, source, source_id, url, title, channel, channel_url, upload_date, description, tags,
+        duration, width, height, vcodec, acodec, fps, bitrate, filesize, path, folder, thumb, preview, status, error,
+        submitted_by, created_at, last_played_at, play_count, resume_position, pinned, external, file_mtime, owner_id,
+        private, media_key, play_start, play_end, stream_only, audio_only, categories FROM videos;
+    DROP TABLE videos;
+    ALTER TABLE videos_new RENAME TO videos;
+    CREATE INDEX videos_source ON videos(source, source_id);
+    CREATE INDEX videos_created ON videos(created_at);
+    CREATE INDEX videos_external_path ON videos(external, path);
+    CREATE INDEX videos_owner ON videos(owner_id, private);
+    CREATE TRIGGER videos_ai AFTER INSERT ON videos BEGIN
+        INSERT INTO videos_fts(rowid, title, channel, description, tags) VALUES (new.id, new.title, new.channel, new.description, new.tags);
+    END;
+    CREATE TRIGGER videos_ad AFTER DELETE ON videos BEGIN
+        INSERT INTO videos_fts(videos_fts, rowid, title, channel, description, tags) VALUES ('delete', old.id, old.title, old.channel, old.description, old.tags);
+    END;
+    CREATE TRIGGER videos_au AFTER UPDATE OF title, channel, description, tags ON videos BEGIN
+        INSERT INTO videos_fts(videos_fts, rowid, title, channel, description, tags) VALUES ('delete', old.id, old.title, old.channel, old.description, old.tags);
+        INSERT INTO videos_fts(rowid, title, channel, description, tags) VALUES (new.id, new.title, new.channel, new.description, new.tags);
+    END;
+    INSERT INTO videos_fts(videos_fts) VALUES ('rebuild');
+    """,
 ]
 
 
@@ -276,9 +342,21 @@ class DB:
 
     def _migrate(self) -> None:
         ver = self.conn.execute("PRAGMA user_version").fetchone()[0]
-        for i, script in enumerate(SCHEMA[ver:], start=ver + 1):
-            with self.lock:
-                self.conn.executescript("BEGIN;" + script + f"PRAGMA user_version={i}; COMMIT;")
+        if ver >= len(SCHEMA):
+            return
+        # Foreign keys off while migrating (SQLite's way to rebuild a table: dropping `videos` must not cascade);
+        # checked before each commit, so a migration that broke a reference is rolled back.
+        with self.lock:
+            self.conn.execute("PRAGMA foreign_keys=OFF")
+            try:
+                for i, script in enumerate(SCHEMA[ver:], start=ver + 1):
+                    self.conn.executescript("BEGIN;" + script + f"PRAGMA user_version={i};")   # no COMMIT yet
+                    if bad := self.conn.execute("PRAGMA foreign_key_check").fetchall():
+                        self.conn.execute("ROLLBACK")
+                        raise RuntimeError(f"Database upgrade to version {i} broke {len(bad)} references, e.g. {tuple(bad[0])}")
+                    self.conn.execute("COMMIT")
+            finally:
+                self.conn.execute("PRAGMA foreign_keys=ON")
 
     # -- generic helpers -------------------------------------------------
     @contextmanager

@@ -85,6 +85,7 @@ const state = {
   selected: new Set(),
   browserWait: new Set(),   // links sent with "Play in browser" that are still downloading
   allMatching: false,
+  allMatchingFilter: null,   // the filter "all matching" was selected under; bulk actions use it
   collapsed: new Set(),
   tvs: [],
   jobs: new Map(),
@@ -181,6 +182,12 @@ function filterObj() {
   for (const k of Object.keys(f)) if (f[k] === "" || f[k] == null || f[k] === false) delete f[k];
   return f;
 }
+// which videos match (not their order): "all matching" holds only while this stays the same
+const matchFilter = () => ({ ...filterObj(), ...streamsParam() });
+const sameFilter = (a, b) => {
+  const key = (f) => JSON.stringify(Object.keys(f).sort().map((k) => [k, String(f[k])]));
+  return !!a && !!b && key(a) === key(b);
+};
 
 let loadSeq = 0;
 async function loadLibrary() {
@@ -197,6 +204,9 @@ async function loadLibrary() {
     res.items.forEach((v) => state.videoCache.set(v.id, v));
     const ids = new Set(res.items.map((v) => v.id));
     for (const id of [...state.selected]) if (!ids.has(id)) state.selected.delete(id);
+    // the filter changed since "select all" (cleared, playlist closed, …): that selection no longer applies
+    if (state.allMatching && !sameFilter(state.allMatchingFilter, matchFilter())) state.allMatching = false;
+    if (!state.allMatching) state.allMatchingFilter = null;
     $("#summary-text").textContent = `${res.total} video${res.total === 1 ? "" : "s"} · ${fmt.size(res.total_bytes)} · ${fmt.dur(res.total_seconds)}` +
       (res.total > res.items.length ? ` · showing the first ${res.items.length} — narrow it with a search or filter` : "");
     renderLibrary();
@@ -367,14 +377,18 @@ $("#library").addEventListener("mouseout", (e) => {
 $("#select-all").addEventListener("change", (e) => {
   state.selected.clear();
   state.allMatching = e.target.checked;
+  state.allMatchingFilter = state.allMatching ? matchFilter() : null;
   renderLibrary();
 });
 $("#bulk-clear").addEventListener("click", () => { state.selected.clear(); state.allMatching = false; renderLibrary(); });
 $$("[data-bulk]").forEach((b) => b.addEventListener("click", () => bulk(b.dataset.bulk)));
 
 async function bulk(action, ids) {
-  const body = { action, sort: state.sort, order: state.order, filter: { ...filterObj(), ...streamsParam() }, tv_id: state.tvId };
-  if (ids) body.ids = ids; else if (!state.allMatching) body.ids = [...state.selected];
+  const body = { action, sort: state.sort, order: state.order, filter: matchFilter(), tv_id: state.tvId };
+  if (ids) body.ids = ids;
+  else if (!state.allMatching) body.ids = [...state.selected];
+  else if (!state.allMatchingFilter) { toast("Select the videos again", "error"); return; }
+  else body.filter = state.allMatchingFilter;   // what was selected, even if the filter changed since
   const count = ids ? ids.length : state.allMatching ? state.total : state.selected.size;
   if (action === "timer") body.action = "ids";   // the playable ones in order, then the timer dialog
   if (action === "delete" && !confirm(`Delete ${count} video${count === 1 ? "" : "s"}?\n\nDownloaded videos: the file is deleted.\nVideos from server folders: only removed from the library (the file stays; a rescan adds it back unless you remove the folder in Settings).`)) return;
@@ -511,7 +525,7 @@ $$("#filters [id^=f-]").forEach((el) => el.addEventListener("change", () => {
   if (el.id === "f-playlist") playlistSort();
   state.allMatching = false; syncToolbar(); persist(); loadLibrary();
 }));
-$("#filters-clear").addEventListener("click", () => { state.filters = {}; playlistSort(); syncToolbar(); persist(); loadLibrary(); });
+$("#filters-clear").addEventListener("click", () => { state.filters = {}; state.allMatching = false; playlistSort(); syncToolbar(); persist(); loadLibrary(); });
 
 async function loadFacets() {
   try {

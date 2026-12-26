@@ -618,22 +618,28 @@ class JobManager:
         stem = f"{safe_filename(r.title or 'video')} [{safe_filename(r.source_id)}]"
         dest = unique_path(dest_dir / f"{stem}.mp4")
         assert job.cache_path
-        if not await media.remux(job.cache_path, dest):
-            # Unusual codec combination: keep the original container.
-            dest = unique_path(dest_dir / f"{stem}.{job.container}")
-            await asyncio.to_thread(shutil.copyfile, job.cache_path, dest)
-        info = await media.probe(dest)
         base = _art_name(row)
         thumb = self.cfg.thumbs_dir / f"{base}.jpg"
         pfmt = settings["preview_format"] if settings["preview_format"] in ("gif", "webp") else "webp"
         prev = self.cfg.previews_dir / f"{base}.{pfmt}"
-        dur = info.get("duration") or r.duration
-        if job.audio_only:   # the picture is black: the source's thumbnail, no animated preview
-            ok_t = bool(r.thumbnail_url) and await media.fetch_image(r.thumbnail_url, thumb)
-            ok_p = False
-        else:
-            ok_t = await media.screenshot(dest, thumb, dur)
-            ok_p = await media.preview(dest, prev, dur, int(settings["preview_seconds"]), pfmt)
+        new_art = [p for p in (thumb, prev) if not p.exists()]   # a placeholder being kept may have a thumbnail
+        try:
+            if not await media.remux(job.cache_path, dest):
+                # Unusual codec combination: keep the original container.
+                dest = unique_path(dest_dir / f"{stem}.{job.container}")
+                await asyncio.to_thread(shutil.copyfile, job.cache_path, dest)
+            info = await media.probe(dest)
+            dur = info.get("duration") or r.duration
+            if job.audio_only:   # the picture is black: the source's thumbnail, no animated preview
+                ok_t = bool(r.thumbnail_url) and await media.fetch_image(r.thumbnail_url, thumb)
+                ok_p = False
+            else:
+                ok_t = await media.screenshot(dest, thumb, dur)
+                ok_p = await media.preview(dest, prev, dur, int(settings["preview_seconds"]), pfmt)
+        except BaseException:   # cancelled or failed before the library knows the file: don't leave it behind
+            for p in (dest, *new_art):
+                p.unlink(missing_ok=True)
+            raise
         self.db.update("videos", job.video_id, {
             **{k: v for k, v in info.items() if v not in (None, "")},
             "path": str(dest.relative_to(self.cfg.media_dir)), "folder": folder,
@@ -965,6 +971,8 @@ class JobManager:
             elif p.is_dir() and p.name.startswith("cut-"):
                 shutil.rmtree(p, ignore_errors=True)
         for p in self.cfg.media_dir.rglob(".ctv-cut-*"):   # a cut interrupted before its final rename
+            p.unlink(missing_ok=True)
+        for p in self.cfg.media_dir.rglob("*" + media.TMP_SUFFIX):   # a remux interrupted by a crash
             p.unlink(missing_ok=True)
 
     # -- helpers ----------------------------------------------------------------

@@ -27,3 +27,46 @@ def test_failed_staged_download_leaves_no_partial_files(jm):
             await jm._mux(job, r, staged=True)
     asyncio.run(go())
     assert list(jm.cfg.cache_dir.iterdir()) == []
+
+
+def test_cancel_while_finalizing_kills_ffmpeg_and_leaves_no_file(jm, tmp_path, monkeypatch):
+    from ctv import media
+    started = []
+    real_run = media.run
+
+    async def slow_run(*cmd, timeout=600):
+        if cmd[0] == "ffmpeg" and str(cmd[-1]).endswith(media.TMP_SUFFIX):   # the remux: write, then hang
+            cmd = ("sh", "-c", f"echo partial > '{cmd[-1]}'; exec sleep 30")
+            started.append(True)
+        return await real_run(*cmd, timeout=timeout)
+    monkeypatch.setattr(media, "run", slow_run)
+
+    async def go():
+        vid = jm.db.insert("videos", {"url": "https://example.test/v", "title": "T", "status": "downloading",
+                                      "created_at": "2024-01-01T00:00:00+00:00"})
+        job = Job(video_id=vid, url="https://example.test/v", action="download", tv_id=None)
+        job.cache_path = jm.cfg.cache_dir / f"{vid}.ts"
+        job.cache_path.write_bytes(b"x")
+        r = Resolved(source="fake", source_id="abc", url=job.url, title="T")
+        task = asyncio.create_task(jm._finalize(job, r))
+        while not started:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.2)
+    asyncio.run(go())
+    assert [p for p in jm.cfg.media_dir.rglob("*") if p.is_file()] == []
+    import subprocess
+    assert "sleep 30" not in subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+
+
+def test_startup_removes_interrupted_remux_files(jm):
+    (jm.cfg.media_dir / "f").mkdir()
+    left = jm.cfg.media_dir / "f" / "Title [x].tmp.mp4"
+    left.write_bytes(b"x")
+    keep = jm.cfg.media_dir / "f" / "Title [x].mp4"
+    keep.write_bytes(b"x")
+    jm.recover_interrupted()
+    assert not left.exists() and keep.exists()

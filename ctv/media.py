@@ -10,6 +10,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+TMP_SUFFIX = ".tmp.mp4"   # remux() writes here first; left over only by a crash
+
 
 async def run(*cmd: str, timeout: float = 600) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -19,6 +21,10 @@ async def run(*cmd: str, timeout: float = 600) -> tuple[int, str, str]:
         proc.kill()
         await proc.wait()
         return -1, "", "timeout"
+    except BaseException:   # cancelled: don't leave ffmpeg running (and writing files) on its own
+        if proc.returncode is None:
+            proc.kill()
+        raise
     return proc.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
 
 
@@ -50,10 +56,14 @@ async def probe(path: Path, with_tags: bool = False) -> dict:
 
 async def remux(src: Path, dst: Path) -> bool:
     """Stream-copy into MP4 (faststart) so the library file is seekable everywhere, browsers included."""
-    tmp = dst.with_suffix(".tmp.mp4")
-    rc, _, err = await run("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
-                           "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart",
-                           "-f", "mp4", str(tmp))
+    tmp = dst.with_suffix(TMP_SUFFIX)
+    try:
+        rc, _, err = await run("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
+                               "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart",
+                               "-f", "mp4", str(tmp))
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     if rc != 0:
         tmp.unlink(missing_ok=True)
         return False

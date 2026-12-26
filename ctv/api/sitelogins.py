@@ -142,12 +142,13 @@ async def test_login(request: Request, lid: int, url: str):
         raise HTTPException(400, "Link must start with http:// or https://")
     auth = sitelogins.SiteLogin(name=r["name"], domains=r["domains"].split(), cookies=r["cookies"],
                                 username=r["username"], password=r["password"], id=r["id"])
-    host_ok = auth.matches(url)
+    if not auth.matches(url):   # never send the sign-in (a shared one is an admin's) to another site
+        raise HTTPException(400, f"This link is not on the sign-in's sites ({', '.join(auth.domains)})")
     with tempfile.TemporaryDirectory() as work:
         try:
             res = await asyncio.to_thread(source_for(url).resolve, url, Quality(), work, auth=auth)
         except SourceError as e:
-            return {"ok": False, "error": str(e), "matches": host_ok}
+            return {"ok": False, "error": str(e), "matches": True}
         finally:
             auth.cleanup()
-    return {"ok": True, "title": res.title, "matches": host_ok}
+    return {"ok": True, "title": res.title, "matches": True}

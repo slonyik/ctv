@@ -217,3 +217,12 @@ def test_direct_source_error_does_not_reveal_the_sign_in(tmp_path):
 def test_cookie_count_is_per_cookie_not_per_domain():
     body, n = parse_cookies("a=1; b=2", ["one.test", "two.test"])
     assert n == 2 and sitelogins.count_cookies(body) == 2
+
+
+def test_testing_a_sign_in_never_sends_it_to_another_site(env, monkeypatch):
+    from ctv.api import sitelogins as api_mod
+    called = []
+    monkeypatch.setattr(api_mod, "source_for", lambda url: called.append(url))
+    s = add(env, "admin", name="Everyone", shared=True, username="admin", password="admin-site-pw").json()
+    r = env.req("bob", "post", f"/api/site-logins/{s['id']}/test", params={"url": "https://elsewhere.test/x.mp4"})
+    assert r.status_code == 400 and "not on the sign-in's sites" in r.json()["detail"] and called == []

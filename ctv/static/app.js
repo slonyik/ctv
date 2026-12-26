@@ -2289,7 +2289,7 @@ $("#sl-test").addEventListener("click", async () => {
     const r = await saveSiteLogin();   // test what is in the form
     const t = await api(`/api/site-logins/${r.id}/test?url=${encodeURIComponent(url)}`, { method: "POST" });
     out.className = "sl-test-out " + (t.ok ? "ok" : "err");
-    out.textContent = (t.ok ? `✓ Works: "${t.title}"` : `✗ ${t.error}`) + (t.matches ? "" : " — note: this link's site is not in the sign-in's sites, so downloads won't use it");
+    out.textContent = t.ok ? `✓ Works: "${t.title}"` : `✗ ${t.error}`;
   } catch (err) { out.className = "sl-test-out err"; out.textContent = err.message; }
 });
 $("#me-save").addEventListener("click", async () => {

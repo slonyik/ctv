@@ -30,6 +30,7 @@ from .config import Config
 from .db import DB, now
 from .events import EventBus
 from .sources import Quality, Resolved, SourceError, source_for
+from .sources.ytdlp import _safe as _info_safe
 
 log = logging.getLogger(__name__)
 
@@ -915,7 +916,7 @@ class JobManager:
                 raise ValueError("Videos from server folders can't be private (CTV doesn't manage their files)")
             if row["owner_id"] is None:
                 raise ValueError("This video has no owner: an admin must assign one first")
-            if msg := access.check_room(self.db, row["owner_id"], row["filesize"] or 0 if row["status"] == "done" else 0):
+            if msg := access.check_room(self.db, row["owner_id"], (row["filesize"] or 0) if row["status"] == "done" else 0):
                 raise ValueError(msg)
             fields = {"private": 1, "media_key": secrets.token_urlsafe(12), "folder": access.private_dir(row["owner_id"])}
         else:
@@ -998,7 +999,7 @@ class JobManager:
 
     def _drop_info_json(self, source: str, source_id: str) -> None:
         """yt-dlp's metadata file for the download (kept in the cache folder until the video is done)."""
-        name = f"{source}-{source_id}.info.json".lower()
+        name = f"{_info_safe(source)}-{_info_safe(source_id)}.info.json".lower()   # as ytdlp names it
         for p in self.cfg.cache_dir.glob("*.info.json"):
             if p.name.lower() == name:
                 p.unlink(missing_ok=True)

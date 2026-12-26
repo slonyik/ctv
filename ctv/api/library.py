@@ -166,12 +166,12 @@ def trim_points(v: dict, body: VideoPatch) -> dict:
     start = body.play_start if "play_start" in body.model_fields_set else v.get("play_start")
     end = body.play_end if "play_end" in body.model_fields_set else v.get("play_end")
     dur = v.get("duration") or 0
+    if (start is not None and start < 0) or (end is not None and end <= 0):
+        raise HTTPException(400, "Times must be positive")
     if start is not None and start <= 0.5:
         start = None
     if end is not None and dur and end >= dur - 0.5:
         end = None
-    if (start is not None and start < 0) or (end is not None and end <= 0):
-        raise HTTPException(400, "Times must be positive")
     if start is not None and dur and start >= dur:
         raise HTTPException(400, "The start is after the end of the video")
     if start is not None and end is not None and start >= end - 1:
@@ -335,6 +335,8 @@ async def create_folder(request: Request, body: FolderBody):
 async def delete_folder(request: Request, name: str):
     s = svc(request)
     name = safe_folder(name)
+    if not name:   # would be the library root itself
+        raise HTTPException(400, "Invalid folder name")
     if s.db.one("SELECT 1 FROM videos WHERE folder=? OR folder LIKE ?", [name, name + "/%"]):
         raise HTTPException(409, "Folder is not empty")
     p = s.cfg.media_dir / name

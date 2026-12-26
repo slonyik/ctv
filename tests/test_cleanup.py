@@ -79,3 +79,20 @@ def test_account_change_ends_that_users_event_streams():
     assert kid.get_nowait() is None                       # the stream ends; the browser reconnects as who they are now
     bus.publish("job", {"x": 1}, only_for=9)              # private to someone else: the old admin no longer gets it
     assert kid.empty() and other.empty()
+
+
+def test_info_json_with_an_unusual_id_is_removed(jm):
+    f = jm.cfg.cache_dir / "Vimeo-a_b_c.info.json"      # yt-dlp's file for extractor Vimeo, id "a/b:c"
+    f.write_text("{}")
+    jm._drop_info_json("vimeo", "a/b:c")
+    assert not f.exists()
+
+
+def test_folder_name_that_cleans_up_to_nothing_is_refused(tmp_path, signin):
+    from fastapi.testclient import TestClient
+    from ctv.main import create_app
+    with TestClient(create_app(Config(data_dir=tmp_path / "data"))) as c:
+        signin(c)
+        assert c.delete("/api/folders/%2E%2E").status_code in (400, 404)
+        assert c.delete("/api/folders/%20").status_code == 400
+        assert (tmp_path / "data" / "media").is_dir()

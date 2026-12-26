@@ -42,6 +42,9 @@ REMOVE_PREFIX = "__remove__"   # the kept original of a cut video, removed first
 CUT_SAVED = ("duration", "width", "height", "vcodec", "acodec", "fps", "bitrate", "filesize", "play_start", "play_end")
 
 
+_ROW = object()   # start_on: the row's owner asked
+
+
 @dataclass
 class Job:
     video_id: int
@@ -146,9 +149,11 @@ class JobManager:
         self._emit(job)
         return {"video_id": vid, "existing": False}
 
-    def start_on(self, vid: int, action: str, tv_id: int | None = None, notify_ready: bool = True) -> Job:
+    def start_on(self, vid: int, action: str, tv_id: int | None = None, notify_ready: bool = True,
+                 requester: int | None | object = _ROW) -> Job:
         """Run a job on an existing row (a placeholder that is streamed again or downloaded): same id, so playlists,
-        watched state and resume positions stay. Any running job of the row is returned as it is."""
+        watched state and resume positions stay. Any running job of the row is returned as it is.
+        requester: who asked (they watch it, their sign-ins and messages); default: the row's owner."""
         job = self.jobs.get(vid)
         if job and job.state in ACTIVE:
             return job
@@ -159,7 +164,8 @@ class JobManager:
         if job:   # an earlier stream of this row, finished: let its cache go
             self._release_finished(job)
         self.db.update("videos", vid, {"status": "queued", "error": "", "stream_only": int(action == "stream")})
-        job = Job(video_id=vid, url=row["url"], action=action, tv_id=tv_id, owner_id=row["owner_id"],
+        job = Job(video_id=vid, url=row["url"], action=action, tv_id=tv_id,
+                  owner_id=row["owner_id"] if requester is _ROW else requester,
                   private=bool(row["private"]), title=row["title"], notify_ready=notify_ready,
                   audio_only=bool(row.get("audio_only")))
         self.jobs[vid] = job
@@ -360,7 +366,7 @@ class JobManager:
             if dup["status"] == "linked" and job.action != "stream":
                 # played without saving earlier: download it on that row (keeps its watched state)
                 log.info("Video %s is the same as video %s (not saved): downloading that one", job.video_id, dup["id"])
-                self.start_on(dup["id"], job.action, job.tv_id)
+                self.start_on(dup["id"], job.action, job.tv_id, requester=job.owner_id)
                 return None
             if job.action != "stream" and dup["stream_only"]:
                 self.download_placeholder(dup["id"])   # being streamed right now: keep it after all
@@ -373,7 +379,8 @@ class JobManager:
             if job.action in ("play", "queue", "stream") and self.on_ready:
                 # playback waits for the running download's buffer if it isn't finished yet
                 # (a placeholder is streamed again by the player)
-                handle = Job(video_id=dup["id"], url=job.url, action=job.action, tv_id=job.tv_id)
+                handle = Job(video_id=dup["id"], url=job.url, action=job.action, tv_id=job.tv_id,
+                             owner_id=job.owner_id)   # the requester watches it (their history and resume position)
                 asyncio.create_task(self.on_ready(handle, existing=True))
             return None
         if job.audio_only:
@@ -643,6 +650,28 @@ class JobManager:
             for p in (dest, *new_art):
                 p.unlink(missing_ok=True)
             raise
+        # Moved to another folder, made private / shared or deleted while this ran: follow the row as it is now
+        # (no await from here to the update, so nothing can change it in between).
+        row = self.db.video(job.video_id)
+        if row is None:
+            for p in (dest, *new_art):
+                p.unlink(missing_ok=True)
+            job.cache_obsolete = True
+            return
+        now_folder = access.private_dir(row["owner_id"]) if row["private"] else safe_folder(row["folder"])
+        if now_folder != folder:
+            folder = now_folder
+            (self.cfg.media_dir / folder).mkdir(parents=True, exist_ok=True)
+            moved = unique_path(self.cfg.media_dir / folder / dest.name)
+            shutil.move(dest, moved)
+            dest = moved
+        if (now_base := _art_name(row)) != base:   # made private / shared: artwork names carry the private key
+            for old in (thumb, prev):
+                new_p = old.with_name(now_base + old.suffix)
+                if old.exists():
+                    old.replace(new_p)
+                new_art = [new_p if p == old else p for p in new_art]
+            thumb, prev = thumb.with_name(now_base + thumb.suffix), prev.with_name(now_base + prev.suffix)
         self.db.update("videos", job.video_id, {
             **{k: v for k, v in info.items() if v not in (None, "")},
             "path": str(dest.relative_to(self.cfg.media_dir)), "folder": folder,

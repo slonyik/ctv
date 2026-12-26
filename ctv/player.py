@@ -131,9 +131,11 @@ class PlayerManager:
             await self.play_video(tv_id, job.video_id, raise_errors=False, user_id=job.owner_id)
 
     async def play_video(self, tv_id: int, vid: int, resume: bool | None = None, raise_errors: bool = True,
-                         user_id: int | None | object = KEEP, screen_off: bool | None = None) -> None:
+                         user_id: int | None | object = KEEP, screen_off: bool | None = None,
+                         at: float | None = None) -> None:
         """user_id: who is watching from now on; KEEP = whoever started the session (queue auto-advance).
-        screen_off: True = play with the screen off (sound only); None = as before."""
+        screen_off: True = play with the screen off (sound only); None = as before.
+        at: start exactly here (a seek asked for), within the part that plays; None = start point or resume."""
         s = self.session(tv_id)
         if user_id is not KEEP:
             s.user_id = user_id
@@ -151,7 +153,7 @@ class PlayerManager:
                     self._left(vid)
                 return
             async with s.lock:
-                await self._start(tv_id, vid, resume)
+                await self._start(tv_id, vid, resume, at)
         except (TargetError, ValueError) as e:
             log.warning("Play video %s on TV %s failed: %s", vid, tv_id, e)
             self.bus.publish("toast", {"level": "error", "message": str(e)}, only_for=self.audience([vid]))
@@ -171,7 +173,7 @@ class PlayerManager:
         if video["status"] != "done" and job and not job.failed:
             await (job.done if tv["stream_mode"] == "wait" else job.ready).wait()
 
-    async def _start(self, tv_id: int, vid: int, resume: bool | None) -> None:
+    async def _start(self, tv_id: int, vid: int, resume: bool | None, at: float | None = None) -> None:
         tv = self.tv(tv_id)
         video = self.db.video(vid)
         if not video:
@@ -214,7 +216,9 @@ class PlayerManager:
             resume = bool(self.db.settings()["resume_playback"]) and not start
         pos = watch.position(self.db, s.user_id, vid) if s.user_id is not None else video["resume_position"] or 0
         begin = 0.0
-        if kind == "file":   # a stream that is still downloading can't seek: it starts at 0
+        if kind == "file" and at is not None:   # a seek asked for: there, even near the start or the end
+            begin = max(start, min(at, end)) if end else max(start, at)
+        elif kind == "file":   # a stream that is still downloading can't seek: it starts at 0
             begin = pos if resume and pos > max(30, start + 1) and (not end or pos < end - 30) else start
         req.start_at = begin
         s.seek_gen += 1
@@ -287,9 +291,10 @@ class PlayerManager:
         self._publish(s)
 
     async def _play_when_downloaded(self, tv_id: int, vid: int, job: Job) -> None:
-        await job.done.wait()
         s = self.session(tv_id)
-        if s.waiting != vid:   # stopped, or something else was played meanwhile
+        stops = s.stop_gen
+        await job.done.wait()
+        if s.waiting != vid or s.stop_gen != stops:   # stopped / turned off, or something else was played meanwhile
             return
         s.waiting = None
         if job.failed:
@@ -449,9 +454,7 @@ class PlayerManager:
             if self.stopped_by_hand:
                 self.stopped_by_hand(tv_id)
             s.manual_stop = True
-            if s.waiting is not None:   # don't start it when the download completes
-                self._left(s.waiting, but=s)
-                s.waiting = None
+            self._drop_waiting(s)
             await t.stop()
             await self._screen_back(s)
         elif action == "next":
@@ -463,7 +466,7 @@ class PlayerManager:
                 if video and (video["status"] == "done" or (self._live_stream(job) and job.finished.is_set())):
                     # download finished meanwhile: switch to the seekable file at the requested spot
                     self._save_position(s, value)
-                    await self.play_video(tv_id, s.current, resume=True)
+                    await self.play_video(tv_id, s.current, at=value)
                     return s.to_dict()
                 raise TargetError("Seeking is available once the download finishes")
             await t.seek(value)
@@ -482,6 +485,7 @@ class PlayerManager:
             s.stop_gen += 1
             if self.stopped_by_hand:
                 self.stopped_by_hand(tv_id)
+            self._drop_waiting(s)   # before any TV command: the download may complete meanwhile
             if s.current is not None:   # stop first so the resume position is kept and the queue does not advance
                 s.manual_stop = True
                 try:
@@ -645,6 +649,12 @@ class PlayerManager:
     def _in_use(self, vid: int) -> bool:
         return any(s.current == vid and s.status.get("state") in (PLAYING, PAUSED, TRANSITIONING)
                    for s in self.sessions.values())
+
+    def _drop_waiting(self, s: Session) -> None:
+        """Stop / power off: a video waiting for its download is not started when the download completes."""
+        if s.waiting is not None:
+            self._left(s.waiting, but=s)
+            s.waiting = None
 
     def _busy(self, vid: int) -> bool:
         """Playing, queued or waited for on some TV: the library size limit doesn't remove it."""

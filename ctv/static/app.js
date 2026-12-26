@@ -70,6 +70,12 @@ const ACTIVE = ["queued", "resolving", "downloading", "finalizing"];
 
 // ---------- state ----------
 const saved = JSON.parse(localStorage.getItem("ctv.view") || "{}");
+// The selected video ids. Clearing it (another view, filter, select all, Esc, …) also bumps `gen`, so a selection
+// still waiting for a playlist to load is dropped instead of coming back afterwards.
+class Selection extends Set {
+  clear() { this.gen = (this.gen || 0) + 1; super.clear(); }
+}
+const pendingSel = new Map();   // playlist id → the latest click on its checkbox while it loads (the last one wins)
 const state = {
   me: null,          // the signed-in user (null = guest)
   role: "guest",     // admin | user | guest
@@ -82,7 +88,7 @@ const state = {
   tvId: saved.tvId || null,
   q: "",
   items: [], total: 0,
-  selected: new Set(),
+  selected: new Selection(),
   browserWait: new Set(),   // links sent with "Play in browser" that are still downloading
   allMatching: false,
   allMatchingFilter: null,   // the filter "all matching" was selected under; bulk actions use it
@@ -389,8 +395,9 @@ $("#select-all").addEventListener("change", async (e) => {
   if (playlistTree()) {   // the videos the tree holds, not the whole library: load every playlist first
     state.allMatching = false; state.allMatchingFilter = null;
     if (e.target.checked) {
+      const gen = state.selected.gen;
       await Promise.all(state.playlists.map((p) => loadTreePlaylist(p.id)));
-      if (!playlistTree()) return;
+      if (!playlistTree() || gen !== state.selected.gen || !e.target.checked) return;   // changed meanwhile
       playlistTreeIds().forEach((i) => state.selected.add(i));
     }
     renderLibrary();
@@ -1017,7 +1024,13 @@ function treeNodeClick(e, el) {
   if (e.target.classList.contains("tsel")) {
     const on = e.target.checked;
     if (n.pid && !n.loaded) {   // a collapsed playlist: its videos aren't loaded yet
+      const click = { gen: state.selected.gen, q: loadTreePlaylistQuery(n.pid) };
+      pendingSel.set(n.pid, click);
       loadTreePlaylist(n.pid).then(() => {
+        if (pendingSel.get(n.pid) !== click) return;   // clicked again meanwhile: that click decides
+        pendingSel.delete(n.pid);
+        // the selection was cleared, the view or the filter changed: this click no longer applies
+        if (click.gen !== state.selected.gen || !playlistTree() || click.q !== loadTreePlaylistQuery(n.pid)) return;
         (state.plItems.get(n.pid) || []).forEach((v) => (on ? state.selected.add(v.id) : state.selected.delete(v.id)));
         renderLibrary();
       });

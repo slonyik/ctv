@@ -196,6 +196,7 @@ async function loadLibrary() {
   const p = new URLSearchParams({ sort: state.sort, order: state.order, ...filterObj(), ...streamsParam() });
   if (state.group && !tree) p.set("group", state.group);
   if (tree) p.set("limit", "2000");   // whole branches (the API's maximum)
+  const reloadPl = playlistTree() ? [...state.plItems.keys()] : [];   // their ticked videos must survive the reload
   state.plItems.clear();
   try {
     const res = await api("/api/videos?" + p);
@@ -203,6 +204,11 @@ async function loadLibrary() {
     state.items = res.items; state.total = res.total;
     res.items.forEach((v) => state.videoCache.set(v.id, v));
     const ids = new Set(res.items.map((v) => v.id));
+    if (reloadPl.length) {   // a playlist can hold videos the library query leaves out (placeholders, past the cap)
+      await Promise.all(reloadPl.map((pid) => loadTreePlaylist(pid)));
+      if (seq !== loadSeq) return;
+      if (playlistTree()) playlistTreeIds().forEach((i) => ids.add(i));
+    }
     for (const id of [...state.selected]) if (!ids.has(id)) state.selected.delete(id);
     // the filter changed since "select all" (cleared, playlist closed, …): that selection no longer applies
     if (state.allMatching && !sameFilter(state.allMatchingFilter, matchFilter())) state.allMatching = false;
@@ -325,7 +331,10 @@ function renderBulk() {
   $("#bulk").hidden = n === 0;
   $("#bulk-count").textContent = state.allMatching ? `All ${state.total} matching` : `${n} selected`;
   const all = $("#select-all");
-  all.checked = state.allMatching || (state.items.length > 0 && state.selected.size === state.items.length);
+  if (playlistTree()) {   // everything in every playlist, once they are all loaded
+    const ids = playlistTreeIds();
+    all.checked = state.playlists.every((p) => state.plItems.has(p.id)) && ids.size > 0 && [...ids].every((i) => state.selected.has(i));
+  } else all.checked = state.allMatching || (state.items.length > 0 && state.selected.size === state.items.length);
   all.indeterminate = !all.checked && state.selected.size > 0;
 }
 
@@ -374,8 +383,18 @@ $("#library").addEventListener("mouseout", (e) => {
   if (img) { img.src = img.dataset.still; delete img.dataset.still; }
 });
 
-$("#select-all").addEventListener("change", (e) => {
+$("#select-all").addEventListener("change", async (e) => {
   state.selected.clear();
+  if (playlistTree()) {   // the videos the tree holds, not the whole library: load every playlist first
+    state.allMatching = false; state.allMatchingFilter = null;
+    if (e.target.checked) {
+      await Promise.all(state.playlists.map((p) => loadTreePlaylist(p.id)));
+      if (!playlistTree()) return;
+      playlistTreeIds().forEach((i) => state.selected.add(i));
+    }
+    renderLibrary();
+    return;
+  }
   state.allMatching = e.target.checked;
   state.allMatchingFilter = state.allMatching ? matchFilter() : null;
   renderLibrary();
@@ -910,7 +929,15 @@ function subtreeItems(n, out = new Map()) {
 }
 const isOpen = (n, depth) => state.q ? true : depth === 0 ? !treeClosed.has(state.treeBy + ":" + n.key) : treeOpen.has(state.treeBy + ":" + n.key);
 let treeIndex = new Map();   // key → node, for clicks
+// tree by playlist: it shows only videos in playlists, so "all matching" (the whole library query) can't apply
+function playlistTree() { return state.view === "tree" && state.treeBy === "playlist"; }
+function playlistTreeIds() {
+  const ids = new Set();
+  for (const list of state.plItems.values()) list.forEach((v) => ids.add(v.id));
+  return ids;
+}
 function renderTreeView() {
+  if (playlistTree() && state.allMatching) { state.allMatching = false; state.allMatchingFilter = null; }
   const lib = $("#library"), playingId = currentPlayingId(), top = treeNodes();
   treeIndex = new Map();
   const leaf = (v, depth) => {
@@ -941,19 +968,26 @@ function renderTreeView() {
   lib.innerHTML = html || `<p class="muted">${state.treeBy === "playlist" ? "No playlists yet." : "Nothing here."}</p>`;
   $$("#library .tsel[data-ind='1']").forEach((c) => (c.indeterminate = true));
 }
-const plLoading = new Set();
-async function loadTreePlaylist(pid) {
-  if (plLoading.has(pid)) return;
-  plLoading.add(pid);
-  try {
-    const f = filterObj(); delete f.playlist;
-    const p = new URLSearchParams({ ...f, ...streamsParam(), playlist: pid, sort: "position", order: "asc", limit: "2000" });
-    const res = await api("/api/videos?" + p);
-    res.items.forEach((v) => state.videoCache.set(v.id, v));
-    state.plItems.set(pid, res.items);
-    if (state.view === "tree" && state.treeBy === "playlist") renderLibrary();
-  } catch (err) { toast(err.message, "error"); }
-  finally { plLoading.delete(pid); }
+const plLoading = new Map();   // query → its request in flight (a second caller waits for the same one)
+function loadTreePlaylist(pid) {
+  const q = loadTreePlaylistQuery(pid);
+  if (plLoading.has(q)) return plLoading.get(q);
+  const run = (async () => {
+    try {
+      const res = await api("/api/videos?" + q);
+      if (q !== loadTreePlaylistQuery(pid)) return;   // the filter changed meanwhile: a newer request fills it
+      res.items.forEach((v) => state.videoCache.set(v.id, v));
+      state.plItems.set(pid, res.items);
+      if (playlistTree()) renderLibrary();
+    } catch (err) { toast(err.message, "error"); }
+    finally { plLoading.delete(q); }
+  })();
+  plLoading.set(q, run);
+  return run;
+}
+function loadTreePlaylistQuery(pid) {   // a playlist's videos under the current filter, in its order
+  const f = filterObj(); delete f.playlist;
+  return new URLSearchParams({ ...f, ...streamsParam(), playlist: pid, sort: "position", order: "asc", limit: "2000" }).toString();
 }
 function treeNodeClick(e, el) {
   const n = treeIndex.get(el.dataset.tkey);
@@ -970,8 +1004,15 @@ function treeNodeClick(e, el) {
     return;
   }
   if (e.target.classList.contains("tsel")) {
-    if (state.allMatching) { state.allMatching = false; state.items.forEach((v) => state.selected.add(v.id)); }
     const on = e.target.checked;
+    if (n.pid && !n.loaded) {   // a collapsed playlist: its videos aren't loaded yet
+      loadTreePlaylist(n.pid).then(() => {
+        (state.plItems.get(n.pid) || []).forEach((v) => (on ? state.selected.add(v.id) : state.selected.delete(v.id)));
+        renderLibrary();
+      });
+      return;
+    }
+    if (state.allMatching) { state.allMatching = false; state.items.forEach((v) => state.selected.add(v.id)); }
     ids.forEach((i) => (on ? state.selected.add(i) : state.selected.delete(i)));
     renderLibrary();
     return;

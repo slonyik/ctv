@@ -467,36 +467,36 @@ class JobManager:
         sources: list[str] = []
         args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y"]
 
-        if staged:
-            sources = await self._stage_inputs(job, r, temp)
-        for i, inp in enumerate(r.inputs):
-            if staged and inp.cmd:
-                args += ["-i", sources[i]]
-            elif inp.cmd:
-                fifo = cache / f"{job.video_id}.in{i}"
-                fifo.unlink(missing_ok=True)
-                os.mkfifo(fifo)
-                temp.append(fifo)
-                # The shell (not us) blocks opening the FIFO until ffmpeg opens it for reading.
-                p = await asyncio.create_subprocess_exec(
-                    "sh", "-c", 'exec "$@" > "$0"', str(fifo), *inp.cmd,
-                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-                job.procs.append(p)
-                args += ["-i", str(fifo)]
+        try:   # the temporary inputs (FIFOs, staged downloads) are deleted whatever happens
+            if staged:
+                sources = await self._stage_inputs(job, r, temp)
+            for i, inp in enumerate(r.inputs):
+                if staged and inp.cmd:
+                    args += ["-i", sources[i]]
+                elif inp.cmd:
+                    fifo = cache / f"{job.video_id}.in{i}"
+                    fifo.unlink(missing_ok=True)
+                    os.mkfifo(fifo)
+                    temp.append(fifo)
+                    # The shell (not us) blocks opening the FIFO until ffmpeg opens it for reading.
+                    p = await asyncio.create_subprocess_exec(
+                        "sh", "-c", 'exec "$@" > "$0"', str(fifo), *inp.cmd,
+                        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+                    job.procs.append(p)
+                    args += ["-i", str(fifo)]
+                else:
+                    if inp.headers:
+                        args += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in inp.headers.items())]
+                    args += ["-i", inp.url]
+            if job.audio_only:
+                args += black_video_args(len(r.inputs), r.acodec)
             else:
-                if inp.headers:
-                    args += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in inp.headers.items())]
-                args += ["-i", inp.url]
-        if job.audio_only:
-            args += black_video_args(len(r.inputs), r.acodec)
-        else:
-            for i in range(len(r.inputs)):
-                args += ["-map", f"{i}:v:0?", "-map", f"{i}:a:0?"]
-            args += ["-c", "copy"]
-        args += ["-f", "mpegts"] if job.container == "ts" else ["-f", "matroska"]
-        args.append(str(job.cache_path))
+                for i in range(len(r.inputs)):
+                    args += ["-map", f"{i}:v:0?", "-map", f"{i}:a:0?"]
+                args += ["-c", "copy"]
+            args += ["-f", "mpegts"] if job.container == "ts" else ["-f", "matroska"]
+            args.append(str(job.cache_path))
 
-        try:
             ff = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             job.procs.append(ff)
             stderr_task = asyncio.create_task(ff.stderr.read())

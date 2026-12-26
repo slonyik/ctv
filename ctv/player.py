@@ -55,6 +55,9 @@ class Session:
     manual_stop: bool = False
     waiting: int | None = None      # couldn't start while downloading: plays when the download is complete
     screen_off: bool = False        # keep the TV's screen off (sound only) while it plays, queue included
+    play_gen: int = 0               # bumped by every play request: a request still waiting for its download is dropped
+    stop_gen: int = 0               # bumped by Stop / power off: ... and so is one waiting when Stop is pressed
+    requested: int | None = None    # the video of the latest play request
     status: dict = field(default_factory=dict)
     monitor: asyncio.Task | None = None
     idle_since: float | None = None
@@ -134,7 +137,17 @@ class PlayerManager:
             s.user_id = user_id
         if screen_off and "screen" in self.target(tv_id).capabilities:
             s.screen_off = True
+        s.play_gen += 1
+        s.requested = vid
+        gen, stops = s.play_gen, s.stop_gen
         try:
+            # wait for a download's buffer without holding the session: Stop and other videos aren't blocked by it
+            await self._wait_playable(tv_id, vid)
+            if s.play_gen != gen or s.stop_gen != stops:
+                log.info("TV %s: video %s is ready, but it was stopped or something else was played meanwhile", tv_id, vid)
+                if s.requested != vid or s.play_gen == gen:   # not asked for again meanwhile: let its stream go
+                    self._left(vid)
+                return
             async with s.lock:
                 await self._start(tv_id, vid, resume)
         except (TargetError, ValueError) as e:
@@ -142,6 +155,19 @@ class PlayerManager:
             self.bus.publish("toast", {"level": "error", "message": str(e)})
             if raise_errors:
                 raise
+
+    async def _wait_playable(self, tv_id: int, vid: int) -> None:
+        """Until the video can be sent to the TV: a running download has buffered enough (stream_mode 'wait':
+        finished). A placeholder played without saving starts streaming again."""
+        tv = self.tv(tv_id)
+        video = self.db.video(vid)
+        if not video:
+            raise ValueError(f"Video {vid} not found")
+        job = self.jobs.jobs.get(vid)
+        if video["status"] == "linked" and not self._live_stream(job):
+            job = self.jobs.start_on(vid, "stream", tv_id, notify_ready=False)
+        if video["status"] != "done" and job and not job.failed:
+            await (job.done if tv["stream_mode"] == "wait" else job.ready).wait()
 
     async def _start(self, tv_id: int, vid: int, resume: bool | None) -> None:
         tv = self.tv(tv_id)
@@ -417,6 +443,7 @@ class PlayerManager:
         elif action == "resume":
             await t.resume()
         elif action == "stop":
+            s.stop_gen += 1
             if self.stopped_by_hand:
                 self.stopped_by_hand(tv_id)
             s.manual_stop = True
@@ -450,6 +477,7 @@ class PlayerManager:
         elif action == "wake":
             await t.wake()
         elif action == "power_off":
+            s.stop_gen += 1
             if self.stopped_by_hand:
                 self.stopped_by_hand(tv_id)
             if s.current is not None:   # stop first so the resume position is kept and the queue does not advance

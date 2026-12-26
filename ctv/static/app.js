@@ -406,10 +406,14 @@ $$("[data-bulk]").forEach((b) => b.addEventListener("click", () => bulk(b.datase
 async function bulk(action, ids) {
   const body = { action, sort: state.sort, order: state.order, filter: matchFilter(), tv_id: state.tvId };
   if (ids) body.ids = ids;
-  else if (!state.allMatching) body.ids = [...state.selected];
+  else if (!state.allMatching) {   // only what the view shows, never a selection left over from another view
+    const shown = playlistTree() ? playlistTreeIds() : new Set(state.items.map((v) => v.id));
+    body.ids = [...state.selected].filter((i) => shown.has(i));
+    if (!body.ids.length) { toast("Nothing selected", "error"); return; }
+  }
   else if (!state.allMatchingFilter) { toast("Select the videos again", "error"); return; }
   else body.filter = state.allMatchingFilter;   // what was selected, even if the filter changed since
-  const count = ids ? ids.length : state.allMatching ? state.total : state.selected.size;
+  const count = body.ids ? body.ids.length : state.total;
   if (action === "timer") body.action = "ids";   // the playable ones in order, then the timer dialog
   if (action === "delete" && !confirm(`Delete ${count} video${count === 1 ? "" : "s"}?\n\nDownloaded videos: the file is deleted.\nVideos from server folders: only removed from the library (the file stays; a rescan adds it back unless you remove the folder in Settings).`)) return;
   if (action === "move") { const folder = await askFolder(); if (folder == null) return; body.folder = folder; }
@@ -534,10 +538,10 @@ $("#q").addEventListener("input", (e) => { clearTimeout(qTimer); qTimer = setTim
 $("#sort").addEventListener("change", (e) => { state.sort = e.target.value; state.order = ["title", "channel"].includes(state.sort) ? "asc" : "desc"; syncToolbar(); persist(); loadLibrary(); });
 $("#order").addEventListener("click", () => { state.order = state.order === "asc" ? "desc" : "asc"; syncToolbar(); persist(); loadLibrary(); });
 $("#group").addEventListener("change", (e) => { state.group = e.target.value; state.collapsed.clear(); persist(); loadLibrary(); });
-$("#view-grid").addEventListener("click", () => { const was = state.view; state.view = "grid"; syncToolbar(); persist(); was === "tree" ? loadLibrary() : renderLibrary(); });
-$("#view-list").addEventListener("click", () => { const was = state.view; state.view = "list"; syncToolbar(); persist(); was === "tree" ? loadLibrary() : renderLibrary(); });
-$("#view-tree").addEventListener("click", () => { state.view = "tree"; syncToolbar(); persist(); loadLibrary(); });
-$("#tree-by").addEventListener("change", (e) => { state.treeBy = e.target.value; persist(); renderLibrary(); });
+$("#view-grid").addEventListener("click", () => { const was = state.view; switchView(() => (state.view = "grid")); syncToolbar(); persist(); was === "tree" ? loadLibrary() : renderLibrary(); });
+$("#view-list").addEventListener("click", () => { const was = state.view; switchView(() => (state.view = "list")); syncToolbar(); persist(); was === "tree" ? loadLibrary() : renderLibrary(); });
+$("#view-tree").addEventListener("click", () => { switchView(() => (state.view = "tree")); syncToolbar(); persist(); loadLibrary(); });
+$("#tree-by").addEventListener("change", (e) => { switchView(() => (state.treeBy = e.target.value)); persist(); renderLibrary(); });
 $("#folder-tree-chip").addEventListener("click", (e) => { if (e.target.closest("[data-ft-rm]")) { delete state.filters.folder_tree; applyTagFilter(); } });
 $("#filters-toggle").addEventListener("click", () => { $("#filters").hidden = !$("#filters").hidden; });
 $$("#filters [id^=f-]").forEach((el) => el.addEventListener("change", () => {
@@ -932,6 +936,11 @@ const isOpen = (n, depth) => state.q ? true : depth === 0 ? !treeClosed.has(stat
 let treeIndex = new Map();   // key → node, for clicks
 // tree by playlist: it shows only videos in playlists, so "all matching" (the whole library query) can't apply
 function playlistTree() { return state.view === "tree" && state.treeBy === "playlist"; }
+// the playlist tree shows a different set of videos than every other view: a selection doesn't carry across
+function switchView(change) {
+  const was = playlistTree(); change();
+  if (was !== playlistTree()) { state.selected.clear(); state.allMatching = false; state.allMatchingFilter = null; }
+}
 function playlistTreeIds() {
   const ids = new Set();
   for (const list of state.plItems.values()) list.forEach((v) => ids.add(v.id));

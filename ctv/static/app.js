@@ -535,13 +535,13 @@ document.addEventListener("error", e => {
   if (e.target instanceof HTMLImageElement && e.target.getAttribute("src") !== PLACEHOLDER) e.target.src = PLACEHOLDER;
 }, true);
 // animated preview on hover
-$("#library").addEventListener("mouseover", (e) => {
-  const img = e.target.closest(".media, tr.item, .tleaf")?.querySelector("img[data-preview]");
+document.addEventListener("mouseover", (e) => {
+  const img = e.target.closest?.(".media, tr.item, .tleaf, .cover")?.querySelector("img[data-preview]");
   if (reducedMotion.matches) return;
   if (img && img.dataset.preview && !img.dataset.still) { img.dataset.still = img.src; img.src = img.dataset.preview; }
 });
-$("#library").addEventListener("mouseout", (e) => {
-  const box = e.target.closest(".media, tr.item, .tleaf");
+document.addEventListener("mouseout", (e) => {
+  const box = e.target.closest?.(".media, tr.item, .tleaf, .cover");
   if (!box || box.contains(e.relatedTarget)) return;
   const img = box.querySelector("img[data-still]");
   if (img) { img.src = img.dataset.still; delete img.dataset.still; }

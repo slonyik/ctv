@@ -17,7 +17,7 @@ export function setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playO
       const label = resume ? end ? fmt.dur(end-pos) + " left" : "Resume " + fmt.dur(pos) : fmt.dur(end);
       return `<article>
         <button class="cover" data-${resume ? "resume" : "details"}="${v.id}" aria-label="${resume ? "Continue" : "Details"} ${esc(v.title)}">
-          <img loading="lazy" src="${esc(thumbUrl(v))}" alt="">
+          <img data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" loading="lazy" src="${esc(thumbUrl(v))}" alt="">
           <small>${label}</small>
           ${pos && end ? `<progress value="${pos}" max="${end}"></progress>` : ""}
         </button>
@@ -37,7 +37,7 @@ export function setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playO
     if (!v) return "";
     const end = v.play_end || v.duration, pos = v.my_resume_position;
     return `<article class="feature">
-      <button class="cover" data-details="${v.id}" aria-label="Video details"><img src="${esc(thumbUrl(v))}" alt=""></button>
+      <button class="cover" data-details="${v.id}" aria-label="Video details"><img data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" src="${esc(thumbUrl(v))}" alt=""></button>
       <div class="feature-copy">
         <button class="eyebrow link" data-all="resumable">Continue watching →</button>
         <h1>${esc(v.title)}</h1>

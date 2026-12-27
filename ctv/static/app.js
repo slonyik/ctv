@@ -988,6 +988,7 @@ const sideOpen = lsSet("ctv.treeSide");        // sidebar: open folder nodes ("f
 const sideClosed = lsSet("ctv.treeSections");  // sidebar: closed sections
 const treeOpen = lsSet("ctv.treeOpen");        // tree view: opened deeper branches ("folder:f/cook/x")
 const treeClosed = lsSet("ctv.treeClosed");    // tree view: closed top-level branches
+const searchClosed = new Set(); let searchFor = "";   // tree branches closed during the current search (not saved)
 let channelsAll = false;
 
 function setTreeSide(on) {
@@ -1113,7 +1114,12 @@ function subtreeItems(n, out = new Map()) {
   for (const c of n.children.values()) subtreeItems(c, out);
   return out;
 }
-const isOpen = (n, depth) => state.q ? true : depth === 0 ? !treeClosed.has(state.treeBy + ":" + n.key) : treeOpen.has(state.treeBy + ":" + n.key);
+// a search opens every branch; ones closed during it stay closed until the search text changes
+const isOpen = (n, depth) => {
+  const k = state.treeBy + ":" + n.key;
+  if (state.q) { if (searchFor !== state.q) { searchClosed.clear(); searchFor = state.q; } return !searchClosed.has(k); }
+  return depth === 0 ? !treeClosed.has(k) : treeOpen.has(k);
+};
 let treeIndex = new Map();   // key → node, for clicks
 // tree by playlist: it shows only videos in playlists, so "all matching" (the whole library query) can't apply
 function playlistTree() { return state.view === "tree" && state.treeBy === "playlist"; }
@@ -1216,15 +1222,21 @@ function treeNodeClick(e, el) {
     return;
   }
   const depth = Number(el.style.getPropertyValue("--d")), k = state.treeBy + ":" + n.key;
-  if (depth === 0) { treeClosed.has(k) ? treeClosed.delete(k) : treeClosed.add(k); lsSave("ctv.treeClosed", treeClosed); }
+  if (state.q) searchClosed.has(k) ? searchClosed.delete(k) : searchClosed.add(k);
+  else if (depth === 0) { treeClosed.has(k) ? treeClosed.delete(k) : treeClosed.add(k); lsSave("ctv.treeClosed", treeClosed); }
   else { treeOpen.has(k) ? treeOpen.delete(k) : treeOpen.add(k); lsSave("ctv.treeOpen", treeOpen); }
   renderLibrary();
 }
 $("#tree-open-all").addEventListener("click", () => {
+  if (state.q) { searchClosed.clear(); renderLibrary(); return; }
   const walk = (m) => { for (const n of m.values()) { treeOpen.add(state.treeBy + ":" + n.key); treeClosed.delete(state.treeBy + ":" + n.key); walk(n.children); } };
   walk(treeNodes()); lsSave("ctv.treeOpen", treeOpen); lsSave("ctv.treeClosed", treeClosed); renderLibrary();
 });
 $("#tree-close-all").addEventListener("click", () => {
+  if (state.q) {
+    const walk = (m) => { for (const n of m.values()) { searchClosed.add(state.treeBy + ":" + n.key); walk(n.children); } };
+    walk(treeNodes()); renderLibrary(); return;
+  }
   for (const k of [...treeOpen]) if (k.startsWith(state.treeBy + ":")) treeOpen.delete(k);
   for (const n of treeNodes().values()) treeClosed.add(state.treeBy + ":" + n.key);
   lsSave("ctv.treeOpen", treeOpen); lsSave("ctv.treeClosed", treeClosed); renderLibrary();

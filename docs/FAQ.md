@@ -132,8 +132,10 @@ Two ways:
 
 Open **Home**. **Continue watching** lists the videos you stopped part-way: tap one to resume it on the selected TV. The ×
 hides it until you play it again (your position is kept). Tap **+** next to a recent download to put it on **Watch
-Later**. Both lists are yours alone; guests see only the recent shared downloads. **View all** opens the same list in the
-Library.
+Later**. Both lists are yours alone; guests see only the recent shared downloads. **Watch Later** and **History** (videos
+you watched, newest first) also have their own pages in the sidebar (on a phone under **More**); Continue watching's
+**View all** opens the same list in the Library. Hover a thumbnail for **▶** (play on the TV), **🖥** (play in the browser)
+and **＋** (add to the queue); on a phone, tap the round ▶ in its corner.
 
 ## Use my phone as a remote, reorder the queue
 
@@ -149,7 +151,7 @@ theirs. **More** has the TVs, your account and the admin pages.
 - **Find them:** click a tag chip, use *Filters → Tags*, or type `#tag` in the search box.
 - **Smart playlist:** filter by tags, then *＋ Save as smart playlist…*. It always holds whatever has those tags, also
   videos tagged later, and plays like any playlist (timers too).
-- **Browse:** *🗂 Tree* in the toolbar lists folders, channels, tags and playlists; the 🌲 tree view groups the results.
+- **Browse:** *🗂 Tree* in the toolbar lists folders, channels, tags and playlists; the tree view (next to grid and list) groups the results; while searching, its branches can still be collapsed.
 
 ## Get new videos from a channel automatically
 

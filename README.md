@@ -124,7 +124,11 @@ Open **Home** for recent downloads, your playlists, **Continue watching** and **
 Use **Resume on TV** to continue the featured video. The × dismisses it until you play it again
 and keeps your position. The + beside a recent title saves it for later. The ⋯ menu opens
 playback options and details. **Watch Later**, **History** and **Subscriptions** are personal.
-Guests see recent shared downloads.
+Guests see recent shared downloads. As in the Library, a thumbnail animates on hover and shows
+**▶** (play on the TV; resume in *Keep watching*), **🖥** (play in the browser) and **＋** (add to the TV queue);
+on a phone the round ▶ in its corner plays it.
+
+The browser's **Back** button steps back through CTV's pages; with a video's details open, Back closes them first.
 
 On a phone, **More** opens personal lists, TVs, account and administrative controls. On desktop,
 the button beside CTV collapses the sidebar. CTV remembers this choice in your browser.
@@ -177,7 +181,8 @@ A group heading's count ends in `+` while the rest of that group is still to loa
   **tree view** (next to grid and list) shows the current results as a collapsible tree *by* folder, channel,
   tag or playlist: each branch shows its count and length, its checkbox selects everything in it, and ▶ / ＋ play
   or queue the branch in order (a playlist in its own order). It always holds the whole library (or everything the
-  search and filters match), fetched in parts.
+  search and filters match), fetched in parts. A search opens every branch so the matches show; you can still
+  collapse them (or use *Collapse all* / *Expand all*), and a new search opens them again.
 * **Watched state is per user:** play count, "last watched" and the resume position are kept for each signed-in user
   (the one who started playback on the TV; a queue keeps that person as it advances). ✓ on a card means you watched
   it, a progress bar shows where you stopped. Guests see the totals of everyone, which the retention limit also uses.

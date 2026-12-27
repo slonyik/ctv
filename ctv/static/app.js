@@ -1,5 +1,6 @@
 /* CTV web UI — vanilla JS, no build step. */
-"use strict";
+import { setupHome, captionTrack } from "./home.js";
+import { setupQueue } from "./queue.js";
 
 // ---------- helpers ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -116,13 +117,27 @@ function showTab(name) {
   if (ADMIN_TABS.includes(name) && state.role !== "admin" || name === "help" && state.role === "guest") name = "library";
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + name));
+  const remote = name === "remote";
+  if (!remote && document.body.classList.contains("remote")) $("#np-queue-list").hidden = true;
+  document.body.classList.toggle("remote", remote);
+  document.body.classList.remove("nav-open");
+  $("#nav-more").setAttribute("aria-expanded", "false");
+  $$("#mobile-nav button").forEach(b => b.classList.toggle("active", b.dataset.goto === name));
+  if (remote) {
+    $("#np-queue-list").hidden = false;
+    if (state.tvId) refreshPlayer(state.tvId);
+  }
+  renderPlayer();
+  if (name === "home") home.refresh();
+  if (name === "library" && (state.filters.later || state.filters.resumable)) loadLibrary();
   if (name === "tvs") loadTvs(true);
   if (name === "settings") { loadStorage(); loadSettings(); loadSystem(); loadUpdates(); loadUsers(); }
   if (name === "logs") { loadLogs(true); startLogPolling(); } else stopLogPolling();
   if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
 }
-$$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
-window.addEventListener("hashchange", () => { if (viewFromHash()) { showTab("library"); return; } const t = location.hash.slice(1); if (["library", "tvs", "settings", "help", "logs"].includes(t)) showTab(t); });
+$("#nav-more").onclick = e => e.target.setAttribute("aria-expanded", document.body.classList.toggle("nav-open"));
+$$(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+window.addEventListener("hashchange", () => { if (viewFromHash()) { showTab("library"); return; } const t = location.hash.slice(1); if (["home", "remote", "library", "tvs", "settings", "help", "logs"].includes(t)) showTab(t); });
 document.addEventListener("click", (e) => { const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); showTab(g.dataset.goto); } });
 
 // ---------- sending links ----------
@@ -155,6 +170,7 @@ foldable($("#tb-more"), $(".toolbar"), "more-open", "ctv.toolbarMore");
 // what the folded send options are set to, when it isn't the default
 function sendSummary() {
   const a = $("#send-action"), parts = [];
+  if (["play", "queue", "stream"].includes(a.value)) parts.push($("#send-tv").selectedOptions[0]?.textContent || "No TV yet");
   if (a.selectedIndex > 0) parts.push(a.selectedOptions[0].textContent.trim());
   if ($("#send-audio").checked) parts.push("🎵 sound only");
   if ($("#send-private").checked) parts.push("🔒 private");
@@ -219,6 +235,7 @@ function setSummary() {
     (moreLeft() ? ` · ${state.items.length} loaded` : "");
 }
 async function loadLibrary() {
+  if (!$("#tab-home").hidden) home.refresh();
   const seq = ++loadSeq;
   const tree = state.view === "tree";
   const p = new URLSearchParams({ sort: state.sort, order: state.order, ...filterObj(), ...streamsParam() });
@@ -281,7 +298,7 @@ function renderMore() {
   el.innerHTML = moreLoading ? '<span class="muted">Loading…</span>'
     : `<button id="lib-more-btn">Load more (${state.total - state.libOffset} left)</button>`;
 }
-const nearEnd = () => { const el = $("#lib-more"); return !el.hidden && el.getBoundingClientRect().top < innerHeight + 800; };
+const nearEnd = () => { const el = $("#lib-more"); return !$("#tab-library").hidden && !el.hidden && el.getBoundingClientRect().top < innerHeight + 800; };
 function checkMore() { renderMore(); if (!moreLoading && moreLeft() && nearEnd()) loadMore(); }
 new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) checkMore(); }, { rootMargin: "800px 0px" }).observe($("#lib-more"));
 $("#lib-more").addEventListener("click", (e) => { if (e.target.id === "lib-more-btn") loadMore(); });
@@ -1243,6 +1260,8 @@ function onJob(j) {
   if (j.state === "done" || j.state === "cancelled") setTimeout(() => { state.jobs.delete(j.video_id); renderJobs(); }, 1500);
   if (j.state === "failed" && prev?.state !== "failed") toast(`Failed: ${j.title}\n${j.error}`, "error", 8000);
   renderJobs();
+  renderDownload();
+  if (j.video_id === state.player[state.tvId]?.current) renderPlayer();
   // live-update the card overlay without re-rendering the whole library
   const card = $(`.card[data-id="${j.video_id}"] .state`);
   const v = state.items.find((x) => x.id === j.video_id);
@@ -1257,6 +1276,7 @@ async function loadTvs(withStatus = false) {
   persist();
   const opts = state.tvs.length ? state.tvs.map((t) => `<option value="${t.id}">📺 ${esc(t.name)}</option>`).join("") : '<option value="">No TV yet</option>';
   $$(".tv-select").forEach((s) => { s.innerHTML = opts; s.value = state.tvId ?? ""; });
+  sendSummary();
   renderTvList();
   if (withStatus) for (const t of state.tvs) refreshPlayer(t.id);
 }
@@ -1325,7 +1345,7 @@ $("#add-ip").addEventListener("submit", async (e) => {
   try { const t = await api("/api/tvs", { method: "POST", body: { ip: $("#add-ip-input").value.trim() } }); toast(`Added ${t.name}`, "ok"); $("#add-ip-input").value = ""; loadTvs(true); }
   catch (err) { toast(err.message, "error", 8000); }
 });
-$$(".tv-select").forEach((s) => s.addEventListener("change", () => { state.tvId = tvIdOrNull(s.value); $$(".tv-select").forEach((o) => (o.value = s.value)); persist(); refreshPlayer(state.tvId); }));
+$$(".tv-select").forEach((s) => s.addEventListener("change", () => { state.tvId = tvIdOrNull(s.value); $$(".tv-select").forEach((o) => (o.value = s.value)); persist(); sendSummary(); renderPlayer(); refreshPlayer(state.tvId); }));
 
 // ---------- now playing ----------
 async function refreshPlayer(tvId) {
@@ -1339,25 +1359,35 @@ function onPlayer(p) {
   state.player[p.tv_id] = { ...(state.player[p.tv_id] || {}), ...p };
   if (p.tv_id === state.tvId) renderPlayer();
   if ($("#tab-tvs").hidden === false) renderTvList();
-  if (prevCurrent !== p.current) renderLibrary();
+  if (prevCurrent !== p.current) { renderLibrary(); if (!$("#tab-home").hidden) home.refresh(); }
 }
 async function videoInfo(id) {
   if (!state.videoCache.has(id)) { try { state.videoCache.set(id, await api(`/api/videos/${id}`)); } catch { return null; } }
   return state.videoCache.get(id);
 }
+function renderDownload() {
+  const pending = [...state.jobs.values()].find(j => ACTIVE.includes(j.state) &&
+    ["play", "stream", "queue"].includes(j.action) && (j.tv_id || state.tvs[0]?.id) === state.tvId);
+  const p = state.player[state.tvId];
+  const text = pending && p?.current !== pending.video_id
+    ? [pending.title, pending.action === "queue" ? "For queue" : "Preparing playback",
+       pending.progress == null ? pending.state : Math.round(pending.progress) + "%"].join(" · ") : "";
+  $("#remote-download").textContent = text;
+}
 let playerSeq = 0;   // renderPlayer() waits for video details: an older call must not overwrite a newer one
 async function renderPlayer() {
+  renderDownload();
   const seq = ++playerSeq;
-  const p = state.player[state.tvId];
+  const p = state.player[state.tvId] || {};
   // UNKNOWN: some TVs report odd states while loading; Stop must stay reachable then
-  const active = p && p.current && ["PLAYING", "PAUSED", "TRANSITIONING", "UNKNOWN"].includes(p.state);
+  const active = p.current && (!p.state || ["PLAYING", "PAUSED", "TRANSITIONING", "UNKNOWN"].includes(p.state));
   const waiting = p && p.waiting;   // the TV couldn't start it while downloading: starts when the download is complete
   const timers = state.timers[state.tvId] || [];
-  const show = (!!p && (active || waiting || (p.queue && p.queue.length))) || timers.length > 0;
+  const show = document.body.classList.contains("remote") || (!!p && (active || waiting || (p.queue && p.queue.length))) || timers.length > 0;
   $("#np").hidden = !show;
   if (!show) return;
   $("#np-tnext").textContent = timers.length ? timerText(timers[0], true) + (timers.length > 1 ? ` +${timers.length - 1}` : "") : "";
-  if (!p) { $("#np-title").textContent = "Nothing playing"; $("#np-state").textContent = "timer set"; $("#np-thumb").src = PLACEHOLDER; $("#np-nextup").hidden = true; $("#np").dataset.vid = ""; return; }
+  if (!state.player[state.tvId] && timers.length) p.state = "timer set";
   const id = waiting || p.current;
   const v = id ? await videoInfo(id) : null;
   if (seq !== playerSeq) return;
@@ -1371,10 +1401,19 @@ async function renderPlayer() {
   $("#np-state").textContent = waiting ? "starts when the download is complete" :
     (p.state || "").toLowerCase() + (p.current_kind === "stream" ? " · streaming" : "");
   const dur = p.duration || (v && v.duration) || 0;
+  const job = state.jobs.get(id);
+  if (job && ACTIVE.includes(job.state)) $("#np-state").textContent += " · " + (job.progress == null ? job.state : Math.round(job.progress) + "% downloaded");
+  $("#np-seek").disabled = !active || !!waiting;
+  $("#np-play").disabled = !active;
+  $("#np-next").disabled = !p.queue?.length;
+  $("#np-stop").disabled = !active && !waiting;
+  if (!state.tvId) $("#np-state").textContent = "Add a TV to begin";
+  $$(".skip").forEach(b => b.disabled = !active || !!waiting);
   $("#np-dur").textContent = fmt.dur(dur);
   $("#np-pos").textContent = fmt.dur(p.position || 0);
   if (!seeking) { $("#np-seek").max = Math.max(1, Math.round(dur)); $("#np-seek").value = p.position || 0; }
   $("#np-play").textContent = p.state === "PLAYING" ? "⏸" : "▶";
+  $(".np-ctl .vol").hidden = p.volume == null;
   if (p.volume != null && document.activeElement !== $("#np-vol")) $("#np-vol").value = p.volume;
   $("#np-qcount").textContent = (p.queue || []).length;
   const tv = state.tvs.find((t) => t.id === state.tvId);
@@ -1384,11 +1423,7 @@ async function renderPlayer() {
   $("#np-screen").title = p.screen_off ? "Screen is off: turn it back on" : "Screen off: keep listening with a black screen";
   if (!$("#np-queue-list").hidden) renderQueue();
 }
-async function renderQueue() {
-  const p = state.player[state.tvId] || {};
-  const rows = await Promise.all((p.queue || []).map(async (id, i) => { const v = await videoInfo(id); return `<div class="qi"><span>${i + 1}. ${esc(v ? v.title : "🔒 Private video")}</span><button class="link" data-qplay="${id}">Play now</button><button class="link" data-qrm="${id}">Remove</button></div>`; }));
-  $("#np-queue-list").innerHTML = (rows.join("") || '<p class="muted">Queue is empty.</p>') + (rows.length ? '<button class="link" data-qbrowser>▶ Play queue in browser</button><button class="link" data-qclear>Clear queue</button>' : "");
-}
+const renderQueue = setupQueue({ $, state, videoInfo, fmt, esc, api, onPlayer, refreshPlayer, toast });
 async function powerOff(tvId) {
   const p = state.player[tvId], tv = state.tvs.find((t) => t.id === tvId);
   if (p && p.current && ["PLAYING", "PAUSED"].includes(p.state) && !confirm(`Stop playback and turn off ${tv ? tv.name : "the TV"}?`)) return;
@@ -1400,6 +1435,11 @@ async function ctl(action, value) {
   try { onPlayer(await api(`/api/player/${state.tvId}/${action}`, { method: "POST", body: value == null ? {} : { value } })); }
   catch (err) { toast(err.message, "error"); }
 }
+$$(".skip").forEach(b => b.onclick = () => {
+  const pos = state.player[state.tvId]?.position || 0;
+  const max = Number($("#np-seek").max);
+  ctl("seek", Math.max(0, Math.min(max > 1 ? max : Infinity, pos + Number(b.dataset.jump))));
+});
 $("#np-play").addEventListener("click", () => ctl(state.player[state.tvId]?.state === "PLAYING" ? "pause" : "resume"));
 $("#np-stop").addEventListener("click", () => ctl("stop"));
 $("#np-off").addEventListener("click", () => powerOff(state.tvId).catch((err) => toast(err.message, "error")));
@@ -1615,7 +1655,9 @@ function browserPlay(ids, skipped = 0) {
 async function bpGo(i) {
   if (i < 0 || i >= bp.ids.length) return;
   bp.i = i;
-  const id = bp.ids[i], v = await videoInfo(id), video = $("#bp-video");
+  const id = bp.ids[i], video = $("#bp-video");
+  const v = await api("/api/videos/" + id).catch(() => null);
+  if (bp.ids[bp.i] !== id || !$("#bp").open) return;
   $("#bp-error").hidden = true;
   $("#bp-title").textContent = v ? v.title : `#${id}`;
   $("#bp-count").textContent = `${i + 1} / ${bp.ids.length}`;
@@ -1623,6 +1665,7 @@ async function bpGo(i) {
   $("#bp-next").disabled = i === bp.ids.length - 1;
   video.poster = v ? thumbUrl(v) : "";
   bp.v = v; bp.endDone = false;
+  video.innerHTML = captionTrack(v);
   video.src = `/media/${id}${fileVer(v)}`;
   video.play().catch(() => {});   // autoplay may be blocked until the user presses play
   const titles = await Promise.all(bp.ids.map(videoInfo));
@@ -1701,19 +1744,23 @@ async function openDrawer(id) {
   const trimOpen = editTrim && state.trimOpen === id;
   const row = (k, val) => (val == null || val === "" || val === "–" ? "" : `<dt>${k}</dt><dd>${val}</dd>`);
   $("#drawer-body").innerHTML = `
-    <div class="hero">${done ? `<video controls preload="${editTrim ? "metadata" : "none"}" poster="${thumbUrl(v)}" src="/media/${v.id}${fileVer(v)}"></video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
+    <div class="hero">${done ? `<video controls preload="${editTrim ? "metadata" : "none"}" poster="${thumbUrl(v)}" src="/media/${v.id}${fileVer(v)}">${captionTrack(v)}</video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
     <h2>${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}</h2>
     <div class="acts main">
       ${v.status === "failed" || v.status === "cancelled" ?  (ch ? `<button data-d="retry" class="primary">${v.stream_only ? "Retry" : "Retry download"}</button>` : "") : `<button data-d="play" class="primary">▶ Play on TV${v.status === "linked" ? " (not saved)" : start && done ? ` (from ${fmt.dur(start)})` : resumeAt ? ` (resume ${fmt.dur(resumeAt)})` : ""}</button>`}
       ${ch && v.stream_only && v.status !== "failed" ? '<button data-d="keep" title="Download it into the library">⤓ Download to library</button>' : ""}
       ${resumeAt ? (start ? `<button data-d="continue" title="Resume where you stopped">⏯ Continue at ${fmt.dur(resumeAt)}</button>` : '<button data-d="start">⏮ From start</button>') : ""}
       ${!["failed", "cancelled"].includes(v.status) && canDark(state.tvs.find((t) => t.id === state.tvId)) && !v.audio_only ? '<button data-d="dark" title="Play it on the TV with the screen off: sound only">🌑 Screen off</button>' : ""}
+      ${state.me ? `<button data-d="later" data-saved="${v.later}">${v.later ? "✓ Saved for later" : "＋ Watch later"}</button>` : ""}
+      ${!["failed","cancelled"].includes(v.status) ? '<button data-d="next">Play next</button>' : ""}
       <button data-d="queue">＋ Queue</button>
       ${!["failed", "cancelled"].includes(v.status) ? '<button data-d="timer" title="Play it on the TV later, at a time you choose">⏰ Play later…</button>' : ""}
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
       ${ch && ACTIVE.includes(v.status) ? `<button data-d="cancel">${v.stream_only ? "Stop streaming" : "Cancel download"}</button>` : ""}
     </div>
     <div class="acts second">
+      ${done && ch && !v.external ? `<button data-d="captions">Subtitles${v.caption ? " · " + esc(v.caption.language) : "…"}</button>` : ""}
+      ${v.caption && ch ? '<button data-d="uncaption">Remove subtitles</button>' : ""}
       ${editTrim ? `<button data-d="edit" title="Choose start and end points, or cut the file">${trimOpen ? "✂ Close editor" : "✂ Edit"}</button>` : ""}
       ${v.url && !v.external ? `<a href="${esc(v.url)}" target="_blank" rel="noopener"><button>Original ↗</button></a>` : ""}
       ${moreMenu(`
@@ -1880,6 +1927,46 @@ $("#drawer-body").addEventListener("click", async (e) => {
       case "start": await playOnTv(id, "start"); break;
       case "continue": await playOnTv(id, "resume"); break;
       case "dark": await playOnTv(id, undefined, true); break;
+      case "later":
+        await home.later(id, b.dataset.saved === 'true');
+        if (state.filters.later) loadLibrary();
+        if (!$("#drawer").hidden && $("#drawer").dataset.id == id) openDrawer(id);
+        return;
+      case "next":
+        if (!state.tvId) throw new Error("Select a TV first");
+        onPlayer(await api(`/api/player/${state.tvId}/queue/next/${id}`, {method:"POST"}));
+        toast("Sent to the front of the queue"); break;
+      case "captions":
+      case "uncaption": {
+        const remove = b.dataset.d === "uncaption";
+        b.disabled = true;
+        try {
+          let lang = "";
+          if (!remove) {
+            b.textContent = "Checking tracks…";
+            const tracks = await api(`/api/videos/${id}/captions`);
+            if (!tracks.length) throw new Error("No subtitle tracks available");
+            if ($("#drawer").hidden || $("#drawer").dataset.id != id) return;
+            const picker = $("#caption-picker"), options = $("#caption-options");
+            options.replaceChildren(...tracks.map(t => new Option(
+              t.name + " (" + t.code + ")" + (t.automatic ? " · automatic" : ""), t.code)));
+            const preferred = v?.caption?.language || navigator.language.split("-")[0];
+            if (tracks.some(t => t.code === preferred)) options.value = preferred;
+            picker.returnValue = "";
+            picker.showModal();
+            await new Promise(resolve => picker.addEventListener("close", resolve, {once:true}));
+            if (picker.returnValue !== "save") return;
+            lang = options.value;
+            b.textContent = "Saving…";
+          }
+          await api(`/api/videos/${id}/captions?language=${encodeURIComponent(lang)}`, {method:remove ? "DELETE" : "PUT"});
+          if (!$("#drawer").hidden && $("#drawer").dataset.id == id) openDrawer(id);
+        } finally {
+          b.disabled = false;
+          if (!remove) b.textContent = "Subtitles…";
+        }
+        return;
+      }
       case "queue": await bulk("queue", [id]); break;
       case "keep": await keepVideo(id); openDrawer(id); return;
       case "edit": {
@@ -2006,7 +2093,7 @@ $("#cfg-export").addEventListener("click", () => { location.href = `/api/config/
 $("#cfg-import").addEventListener("click", () => { $("#cfg-file").value = ""; $("#cfg-file").click(); });
 let cfgData = null;
 const CFG_LABELS = { min_height: "Minimum quality", max_height: "Maximum quality", buffer_seconds: "Buffer (s)", preview_format: "Preview animation",
-  preview_seconds: "Preview length (s)", retention_gb: "Keep library under (GB)", min_free_gb: "Keep free (GB)", default_folder: "Default folder", resume_playback: "Resume videos",
+  preview_seconds: "Preview length (s)", completed_days: "Remove completed downloads after (days)", retention_gb: "Keep library under (GB)", min_free_gb: "Keep free (GB)", default_folder: "Default folder", resume_playback: "Resume videos",
   notify_on_tv: "\"Now playing\" message", auto_wake: "Turn TV on automatically", scan_folders: "Server folders", scan_interval_minutes: "Rescan every (min)", update_policy: "Automatic updates" };
 const cfgVal = (v) => esc(Array.isArray(v) ? (v.join(", ") || "(none)") : v === "" ? "(empty)" : String(v));
 async function cfgPreview() {
@@ -2441,6 +2528,11 @@ $("#user-add").addEventListener("submit", async (e) => {
 // ---------- live events ----------
 function connectEvents() {
   const es = new EventSource("/api/events");
+  let connected = false;
+  es.onopen = () => {
+    if (connected && state.tvId) refreshPlayer(state.tvId);
+    connected = true;
+  };
   es.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.type === "job") onJob(m);
@@ -2470,12 +2562,19 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------- boot ----------
+const home = setupHome({ $, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer, toast, refreshPlayer,
+  openLibrary(filters) {
+    state.filters = filters; state.allMatching = false;
+    state.q = ""; $("#q").value = ""; playlistSort(); syncToolbar(); persist(); showTab("library"); if (filters.playlist) loadLibrary();
+  }
+});
 (async function boot() {
   let st;
   try { st = await api("/api/auth/status"); } catch (err) { toast(err.message, "error"); return; }
   if (st.needs_setup) { showAuth("setup"); return; }
   if (!st.user && !st.guest_access) { showAuth("login"); return; }
   state.me = st.user;
+  if (!state.me) { delete state.filters.later; delete state.filters.resumable; }
   $("#show-streams").checked = showStreams();
   state.role = st.user ? (st.user.is_admin ? "admin" : "user") : "guest";
   document.body.dataset.role = state.role;
@@ -2495,5 +2594,5 @@ document.addEventListener("keydown", (e) => {
   if (state.tvId) refreshPlayer(state.tvId);
   if (state.role === "admin") loadUpdates();
   const tab = location.hash.slice(1);
-  showTab(!fromHash && ["library", "tvs", "settings", "help", "logs"].includes(tab) ? tab : "library");
+  showTab(!fromHash && ["home", "remote", "library", "tvs", "settings", "help", "logs"].includes(tab) ? tab : fromHash ? "library" : "home");
 })();

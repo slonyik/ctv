@@ -37,6 +37,8 @@ def validate_settings(values: dict) -> dict:
             out[k] = coerce_setting(k, v)
         except (TypeError, ValueError):
             raise ConfigError(f"{k}: invalid value {v!r}") from None
+    if out.get("completed_days", 0) < 0:
+        raise ConfigError("completed_days must be non-negative")
     if out.get("update_policy") not in (None, *UPDATE_POLICIES):
         raise ConfigError("update_policy must be manual, notify or auto_ytdlp")
     if out.get("preview_format") not in (None, "webp", "gif"):

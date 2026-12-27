@@ -31,7 +31,9 @@
     <div id="send-sum" class="send-sum muted" hidden></div>
   </form>
   <nav class="tabs">
-    <button data-tab="library" class="active">Library</button>
+    <button data-tab="home" class="active">Home</button>
+    <button data-tab="library">Library</button>
+    <button data-tab="remote">Remote</button>
     <button data-tab="tvs">TVs</button>
     <button data-tab="settings" class="admin-only">Settings</button>
     <button data-tab="help" class="member-only">Send from phone</button>
@@ -42,7 +44,25 @@
 
 <section id="jobs" class="jobs" hidden></section>
 
+<nav id="mobile-nav" aria-label="Main">
+  <button data-goto="home">Home</button><button data-goto="library">Library</button>
+  <button data-goto="remote">Remote</button><button id="nav-more" aria-expanded="false">More</button>
+</nav>
 <main>
+  <section id="tab-home" class="tab" hidden>
+    <div id="shelves"></div>
+    <details class="panel member-only" id="feeds">
+      <summary>Subscriptions</summary>
+      <p class="muted">Check the first 30 entries hourly. Automatic downloads add new entries to the shared library after the first check.</p>
+      <form class="row" id="follow">
+        <input type="url" required placeholder="Public channel or playlist URL" aria-label="Feed URL">
+        <label><input type="checkbox">Download new videos</label>
+        <button class="primary">Follow</button>
+      </form>
+      <div id="feed-list"></div>
+    </details>
+  </section>
+  <section id="tab-remote" class="tab" hidden></section>
   <!-- LIBRARY -->
   <section id="tab-library" class="tab">
     <div class="toolbar">
@@ -95,6 +115,8 @@
     </div>
 
     <div id="filters" class="filters" hidden>
+      <label class="member-only"><input type="checkbox" id="f-resumable">Continue watching</label>
+      <label class="member-only"><input type="checkbox" id="f-later">Watch Later</label>
       <label>Folder <select id="f-folder"><option value="">Any</option></select></label>
       <span id="folder-tree-chip" class="chip" hidden title="Set from the tree: this folder and its subfolders"></span>
       <label>Channel <select id="f-channel"><option value="">Any</option></select></label>
@@ -221,6 +243,11 @@
 
   <!-- SETTINGS -->
   <section id="tab-settings" class="tab" hidden>
+    <details id="diagnostics" class="panel">
+      <summary>Playback diagnostics</summary>
+      <button id="check-health">Refresh</button>
+      <div id="health-result"></div>
+    </details>
     <div id="storage" class="panel storage">
       <h2>Storage</h2>
       <div id="st-bar" class="st-bar"></div>
@@ -248,7 +275,9 @@
       <label>Default folder for new videos <input name="default_folder" placeholder="(library root)"></label>
       <label>Preview animation <select name="preview_format"><option value="webp">Animated WebP (small)</option><option value="gif">GIF</option></select></label>
       <label>Preview length <input name="preview_seconds" type="number" min="2" max="15"> seconds</label>
-      <label>Keep library under <input name="retention_gb" type="number" min="0" step="1"> GB <span class="muted">(0 = keep everything; oldest unpinned videos are removed first)</span></label>
+      <label>Remove completed downloads after <input name="completed_days" type="number" min="0" step="1" required> days</label>
+      <p class="muted">0 disables automatic removal by age. Only newly completed, shared TV downloads qualify. Pinned videos, Watch Later, unfinished views and TV queues are protected from this rule.</p>
+      <label>Keep library under <input name="retention_gb" type="number" min="0" step="1"> GB <span class="muted">(0 disables the size limit. Oldest unpinned videos are removed first)</span></label>
       <label>Keep at least <input name="min_free_gb" type="number" min="0" step="1"> GB free <span class="muted">(kept originals of cut videos are removed first, oldest first; videos never are)</span></label>
       <p id="disk" class="muted"></p>
       <h2>Server folders</h2>
@@ -424,9 +453,11 @@
 
 <!-- NOW PLAYING -->
 <footer id="np" class="np" hidden>
+  <div id="remote-head"><button data-goto="home">← Home</button><strong>TV remote</strong><button data-goto="tvs">TVs</button></div>
   <img id="np-thumb" alt="" title="Details">
   <div class="np-main">
     <div class="np-title"><span id="np-title" title="Details"></span> <span id="np-state" class="pill"></span></div>
+    <div id="remote-download" class="muted" aria-live="polite"></div>
     <div id="np-nextup" class="np-nextup muted" hidden></div>
     <div class="np-progress">
       <span id="np-pos">0:00</span>
@@ -435,7 +466,9 @@
     </div>
   </div>
   <div class="np-ctl">
+    <button class="skip" data-jump="-10" aria-label="Back ten seconds">−10 s</button>
     <button id="np-play" class="icon" title="Pause / resume">⏸</button>
+    <button class="skip" data-jump="10" aria-label="Forward ten seconds">+10 s</button>
     <button id="np-stop" class="icon" title="Stop">⏹</button>
     <button id="np-next" class="icon" title="Next in queue">⏭</button>
     <button id="np-off" class="icon" title="Stop and turn the TV off" hidden>⏻</button>
@@ -652,6 +685,15 @@
     <menu><button value="cancel">Cancel</button><button value="ok" class="primary">Move</button></menu>
   </form>
 </dialog>
-<script src="/static/app.js"></script>
+<dialog id="caption-picker">
+  <form method="dialog">
+    <h2>Subtitles</h2>
+    <p>Choose one track for everyone who can watch this video.</p>
+    <select aria-label="Subtitle language" id="caption-options"></select>
+    <p class="muted">TV support varies by model. Restart playback to send the new track.</p>
+    <div class="row"><button value="save" class="primary">Save track</button><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+<script type="module" src="/static/app.js"></script>
 </body>
 </html>

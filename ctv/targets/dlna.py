@@ -112,6 +112,11 @@ class DlnaTarget(Target):
                 override_upnp_class="object.item.videoItem",
                 override_dlna_features=FEATURES_SEEKABLE if req.seekable else FEATURES_STREAM,
             )
+            if req.caption_url:
+                from xml.sax.saxutils import escape
+                track = (f'<sec:CaptionInfoEx xmlns:sec="http://www.sec.co.kr/" sec:type="srt">'
+                         f'{escape(req.caption_url)}</sec:CaptionInfoEx>')
+                meta = meta.replace("</item>", track + "</item>")
             await dmr.async_set_transport_uri(req.url, req.title, meta)
             try:
                 await dmr.async_wait_for_can_play(10)

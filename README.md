@@ -20,6 +20,8 @@ git clone … ctv && cd ctv
 Open `http://<server-ip>:8000`, go to **TVs → Search the network** (or **Add by IP**), and paste a link.
 
 Development run: `.venv/bin/python -m ctv.main`. Tests: `.venv/bin/python -m pytest`.
+For the optional browser test, install the `browser` extra and run `.venv/bin/python -m playwright install chromium`.
+Set `CTV_TEST_CHROMIUM` to use an existing Chromium executable.
 
 ### Or with Docker
 ```sh
@@ -115,6 +117,39 @@ box in the web UI) to fetch only the sound: the TV gets a black picture plus the
 back on at Stop or when the queue ends (any remote button lights it too). Start timers have a *🌑 with the screen off*
 option. API: `POST /api/player/{tv}/screen_off` / `screen_on`, `…/play/{id}?screen_off=true`.
 To turn the TV on or off with one tap from a phone, use `http://server:8000/api/tv/on?token=TOKEN` and `/api/tv/off?token=TOKEN` (GET or POST; default TV, or `&tv_id=`). The *Send from phone* tab shows them with your token filled in. The full API is at `http://server:8000/docs`.
+
+## Home and Remote
+
+Open **Home** for recent downloads, your playlists, **Continue watching** and **Watch Later**.
+Tap a Continue watching thumbnail to resume on the selected TV. The × dismisses it until you play it again
+and keeps your position. The + beside a recent title saves it for later. Both lists are personal to your
+account. **View all** opens the corresponding Library filter. Guests see recent shared downloads.
+
+On a phone, the TV name appears under the link field. Use **Remote** for the selected TV's playback
+controls, ten-second jumps, volume and queue. **More** opens TVs, account and administrative controls.
+Open a video's details and choose **Play next** to put it first in the queue. An idle TV starts it immediately.
+Use ↑ and ↓ or drag entries to reorder them. The estimated queue time excludes the current video and
+uses known durations and trim points. If another phone changes the order first, CTV refreshes the queue.
+
+## Optional automation and subtitles
+
+* **Home → Subscriptions** follows public channels and playlists supported by yt-dlp. If a channel has
+  multiple tabs, use its Videos URL. CTV checks the first 30 entries on startup and roughly hourly.
+  Each account manages its own subscriptions. **Download new videos** adds newly discovered links to the
+  shared library after the first successful check. The initial list is available for manual downloads.
+  Changes beyond the first 30 entries can be missed. Unfollowing leaves existing downloads alone.
+* **Settings → Library → Remove completed downloads after** is off at 0 days. When enabled, the hourly
+  check permanently deletes eligible shared downloads and their kept originals. CTV records completion
+  when TV playback ends within the last 30 seconds and has reached at least 90% of a known end time.
+  Starting again resets the clock. Earlier viewing history and manual watched marks do not trigger deletion.
+  Private, scanned, pinned, playing, queued, waiting and currently edited files are excluded, as are videos
+  saved for later or with an unfinished account position. The separate library size limit still applies.
+* **Video details → Subtitles** lets the owner or admin choose one source track for a finished download.
+  Public sources may offer automatic captions. Browser players use WebVTT. Compatible DLNA TVs receive
+  an external SRT reference on the next play. Some models ignore external captions. Cutting or restoring
+  the video clears the track because the timing can change.
+* **Settings → Playback diagnostics** checks TV connectivity, disk space, installed components and the
+  ten most recent failed downloads. Select a failure to inspect the video and retry.
 
 ## Library
 Grid or list view · animated preview on hover · search across title/channel/description/keywords/tags (SQLite FTS5; `#tag` for a tag) ·

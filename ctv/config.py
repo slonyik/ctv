@@ -44,6 +44,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "buffer_seconds": 8,        # seconds of video buffered before the TV is told to play
     "preview_format": "webp",   # webp | gif
     "preview_seconds": 5,
+    "completed_days": 0,      # disabled by default
     "retention_gb": 0,          # 0 = keep everything
     "min_free_gb": 3,           # kept originals of cut videos are removed (oldest first) below this much free disk
     "default_folder": "",       # "" = media root

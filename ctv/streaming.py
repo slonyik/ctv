@@ -100,3 +100,14 @@ async def stream(request: Request, vid: int, ext: str, key: str = ""):
 
     return StreamingResponse(follow(), media_type=mime,
                              headers={**_dlna_headers(False), "Accept-Ranges": "none", "Cache-Control": "no-store"})
+
+
+@router.api_route("/captions/{vid}.{ext}", methods=["GET", "HEAD"])
+@router.api_route("/captions/p/{key}/{vid}.{ext}", methods=["GET", "HEAD"])
+async def captions(request: Request, vid: int, ext: str, key: str = ""):
+    await _check_access(request, vid, key)
+    row = request.app.state.svc.db.one("SELECT vtt,srt FROM captions WHERE video_id=?", [vid])
+    if not row or ext not in ("vtt", "srt"):
+        raise HTTPException(404, "Not available")
+    return Response(row[ext], media_type="text/vtt" if ext == "vtt" else "application/x-subrip",
+                    headers={"Cache-Control": "private, no-store"})

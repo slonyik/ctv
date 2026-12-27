@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import backup, logbuffer, streaming, system, tagging
+from . import automation, captions, backup, logbuffer, streaming, system, tagging
 from .api import core, library, logs, playlists, sitelogins, tags, tvs, updates, users
 from .config import Config, config
 from .db import DB
@@ -32,8 +32,18 @@ def _index_html() -> str:
     instead of running a cached old copy against the new page."""
     html = (STATIC / "index.html").read_text()
     for name in ("app.js", "app.css"):
-        html = html.replace(f"/static/{name}\"", f"/static/{name}?v={int((STATIC / name).stat().st_mtime)}\"")
+        version = max(p.stat().st_mtime_ns for p in STATIC.glob("*" + Path(name).suffix))
+        html = html.replace(f"/static/{name}\"", f"/static/{name}?v={version}\"")
     return html
+
+
+class _Revalidated(StaticFiles):
+    """The page's files: browsers check for a newer copy each time (a cheap 304 when unchanged). app.js carries a
+    ?v= version, but the modules it imports (home.js, queue.js) don't, so a cached old copy could run with a new one."""
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 @dataclass
@@ -68,6 +78,7 @@ def create_app(cfg: Config = config) -> FastAPI:
             for s in player.sessions.values()))
         timers = TimerManager(db, bus, player)
         app.state.svc = Services(cfg, db, bus, jobs, player, scanner, updater, timers)
+        maintenance = asyncio.create_task(automation.run(app.state.svc))
         timer_task = asyncio.create_task(timers.run_forever())
         scan_task = asyncio.create_task(scanner.run_forever())
         update_task = asyncio.create_task(updater.run_forever())
@@ -80,13 +91,15 @@ def create_app(cfg: Config = config) -> FastAPI:
         tags_task = asyncio.create_task(asyncio.to_thread(tagging.seed_once, db))   # once, after the upgrade   # e.g. the disk filled up while CTV was off
         log.info("CTV ready on http://%s:%s  data=%s", cfg.public_host or "<this-host>", cfg.port, cfg.data_dir)
         yield
-        for t in (scan_task, update_task, health_task, space_task, timer_task, tags_task):
+        for t in (maintenance, scan_task, update_task, health_task, space_task, timer_task, tags_task):
             t.cancel()
         for vid in list(jobs.jobs):
             jobs.cancel(vid)
         await player.close()
 
     app = FastAPI(title="CTV", lifespan=lifespan)
+    app.include_router(automation.router)
+    app.include_router(captions.router)
     app.include_router(core.router)
     app.include_router(library.router)
     app.include_router(playlists.router)
@@ -97,7 +110,7 @@ def create_app(cfg: Config = config) -> FastAPI:
     app.include_router(users.router)
     app.include_router(sitelogins.router)
     app.include_router(streaming.router)
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/static", _Revalidated(directory=STATIC), name="static")
     app.mount("/thumbs", StaticFiles(directory=cfg.thumbs_dir, check_dir=False), name="thumbs")
     app.mount("/previews", StaticFiles(directory=cfg.previews_dir, check_dir=False), name="previews")
 

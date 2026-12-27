@@ -69,6 +69,8 @@ class Filter:
     min_height: int | None = None
     pinned: bool | None = None
     external: bool | None = None       # True = files from server folders, False = downloaded by CTV
+    resumable: bool = False
+    later: bool = False
     watched: str | None = None         # true/false = played by the viewer (at least once / never); anyone/nobody = by anyone
     visibility: str | None = None      # private | shared
     owner: str | None = None           # me | none | <user id>  (none and ids: admins only)
@@ -91,7 +93,7 @@ class Filter:
         for k in ("min_height", "playlist"):
             if k in clean:
                 clean[k] = int(clean[k])
-        for k in ("pinned", "external"):
+        for k in ("pinned", "external", "resumable", "later"):
             if k in clean and not isinstance(clean[k], bool):
                 clean[k] = str(clean[k]).lower() in ("1", "true", "yes")
         for k in ("tags", "tags_any", "tags_not"):
@@ -223,6 +225,16 @@ def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None
         where.append("@plays > 0" if w == "true" else "@plays = 0")
     elif w in ("anyone", "nobody"):
         where.append("v.play_count > 0" if w == "anyone" else "v.play_count = 0")
+    if f.resumable:
+        if user is None:
+            where.append("0")
+        else:
+            where.extend(["v.status='done'", "uv.dismissed=0",
+                          "uv.resume_position > MAX(30, COALESCE(v.play_start,0)+1)",
+                          "(COALESCE(v.play_end,v.duration,0)=0 OR uv.resume_position < COALESCE(v.play_end,v.duration)-30)"])
+    if f.later:
+        where.append("v.id IN (SELECT video_id FROM watch_later WHERE user_id=?)")
+        args.append(user["id"] if user else None)
     if f.external is not None:
         where.append(f"v.external = {1 if f.external else 0}")
     if f.visibility in ("private", "shared"):

@@ -324,6 +324,31 @@ SCHEMA = [
     END;
     INSERT INTO videos_fts(videos_fts) VALUES ('rebuild');
     """,
+    """
+    CREATE TABLE watch_later (
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        video_id INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        UNIQUE(user_id, video_id)
+    );
+    ALTER TABLE user_videos ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE videos ADD COLUMN completed_at TEXT;
+    CREATE TABLE captions (
+        video_id INTEGER PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+        language TEXT NOT NULL, vtt TEXT NOT NULL, srt TEXT NOT NULL
+    );
+    CREATE TABLE subscriptions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        url TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', auto INTEGER NOT NULL,
+        checked TEXT, error TEXT, entries TEXT NOT NULL DEFAULT '[]',
+        UNIQUE(user_id, url)
+    );
+    CREATE TABLE subscription_seen (
+        subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+        url TEXT NOT NULL, PRIMARY KEY(subscription_id, url)
+    );
+    """,
 ]
 
 

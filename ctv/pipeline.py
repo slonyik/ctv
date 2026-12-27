@@ -85,7 +85,7 @@ class Job:
             pct = min(100.0, round(self.out_time / self.duration * 100, 1))
         if self.state == "finalizing" or self.state == "done":
             pct = 100.0
-        return {"video_id": self.video_id, "title": self.title or self.url, "action": self.action,
+        return {"video_id": self.video_id, "title": self.title or self.url, "action": self.action, "tv_id": self.tv_id,
                 "state": self.state, "progress": pct, "bytes": self.bytes,
                 "speed": round(self.speed, 1), "out_time": round(self.out_time, 1), "duration": self.duration,
                 "error": self.error, "container": self.container, "private": self.private, "owner_id": self.owner_id}
@@ -866,6 +866,8 @@ class JobManager:
 
     async def _refresh_file(self, vid: int, path: Path) -> dict:
         """After the file changed: probe it again and redo thumbnail and preview."""
+        self.db.run("DELETE FROM captions WHERE video_id=?", [vid])
+        self.db.update("videos", vid, {"completed_at": None})
         row = self.db.video(vid)
         info = await media.probe(path)
         settings = self.db.settings()

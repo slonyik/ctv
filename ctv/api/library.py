@@ -46,6 +46,9 @@ def _visible(request: Request, vid: int) -> dict:
 async def get_video(request: Request, vid: int):
     s = svc(request)
     v = _visible(request, vid)
+    v["later"] = bool(current_user(request) and s.db.one(
+        "SELECT 1 FROM watch_later WHERE user_id=? AND video_id=?", [current_user(request)["id"], vid]))
+    v["caption"] = s.db.one("SELECT language FROM captions WHERE video_id=?", [vid])
     v["plays"] = s.db.all("SELECT p.*, t.name AS tv_name, u.username AS user FROM plays p LEFT JOIN tvs t ON t.id=p.tv_id "
                           "LEFT JOIN users u ON u.id=p.user_id WHERE video_id=? ORDER BY p.id DESC LIMIT 50", [vid])
     user = current_user(request)
@@ -354,3 +357,21 @@ async def export_one(request: Request, vid: int):
     v = _visible(request, vid)
     v["labels"] = [t["name"] for t in tagging.labels(svc(request).db, [vid])[vid]]
     return json.loads(json.dumps(v, default=str))
+
+
+@router.put("/videos/{vid}/later", dependencies=[MEMBER])
+@router.delete("/videos/{vid}/later", dependencies=[MEMBER])
+async def watch_later(request: Request, vid: int):
+    _visible(request, vid)
+    sql = ("INSERT OR IGNORE INTO watch_later(user_id,video_id) VALUES(?,?)" if request.method == "PUT"
+           else "DELETE FROM watch_later WHERE user_id=? AND video_id=?")
+    svc(request).db.run(sql, [current_user(request)["id"], vid])
+    return {"later": request.method == "PUT"}
+
+
+@router.post("/videos/{vid}/dismiss", dependencies=[MEMBER])
+async def dismiss(request: Request, vid: int):
+    _visible(request, vid)
+    svc(request).db.run("UPDATE user_videos SET dismissed=1 WHERE user_id=? AND video_id=?",
+                        [current_user(request)["id"], vid])
+    return {"ok": True}

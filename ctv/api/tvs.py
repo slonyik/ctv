@@ -359,3 +359,37 @@ async def tv_on(request: Request, tv_id: int | None = None):
 @router.api_route("/tv/off", methods=["GET", "POST"], dependencies=[VIEWER])
 async def tv_off(request: Request, tv_id: int | None = None):
     return await _power(request, "power_off", tv_id)
+
+
+class QueueOrder(BaseModel):
+    expected: list[int]
+    order: list[int]
+
+
+@router.put("/player/{tv_id}/queue/order", dependencies=[VIEWER])
+async def queue_order(request: Request, tv_id: int, body: QueueOrder):
+    player = svc(request).player
+    session = player.session(tv_id)
+    if body.expected != session.queue:
+        raise HTTPException(409, "Queue changed. Refreshing the order.")
+    if sorted(body.order) != sorted(session.queue):
+        raise HTTPException(400, "Only existing queue entries may be moved")
+    session.queue[:] = body.order
+    player._publish(session)
+    return session.to_dict()
+
+
+@router.post("/player/{tv_id}/queue/next/{vid}", dependencies=[VIEWER])
+async def queue_next(request: Request, tv_id: int, vid: int):
+    s, user = svc(request), current_user(request)
+    video = s.db.video(vid)
+    if not video or not access.can_see(user, video):
+        raise HTTPException(404, "No such video")
+    if video["status"] in ("failed", "cancelled"):
+        raise HTTPException(409, "Retry the download first")
+    try:
+        s.player.tv(tv_id)
+        await s.player.enqueue(tv_id, [vid], user_id=user["id"] if user else None, first=True)
+    except (TargetError, ValueError) as e:
+        raise HTTPException(409, str(e))
+    return s.player.session(tv_id).to_dict()

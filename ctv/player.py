@@ -24,6 +24,7 @@ SEEK_TIMEOUT = 15.0
 WAKE_TIMEOUT = 60      # seconds to keep retrying playback while a TV turns on
 WAKE_RETRY = 3
 IDLE_STOP_SECONDS = 600
+NEVER_STARTED_SECONDS = 20   # the TV took the video but sits in STOPPED this long without playing it: it failed
 
 
 KEEP = object()   # play_video/enqueue: keep the session's current viewer
@@ -52,6 +53,7 @@ class Session:
     muted_by_us: bool = False               # muted so the beginning isn't heard before the jump
     seek_gen: int = 0                       # which play the running jump belongs to
     seen_playing: bool = False      # ignore STOPPED until the new item actually started
+    accepted_at: float = 0.0        # when the TV took the current video (loop time)
     manual_stop: bool = False
     waiting: int | None = None      # couldn't start while downloading: plays when the download is complete
     screen_off: bool = False        # keep the TV's screen off (sound only) while it plays, queue included
@@ -197,6 +199,8 @@ class PlayerManager:
             ext = video["path"].rsplit(".", 1)[-1].lower()
             req = PlayRequest(url=f"{base}/media{key}/{vid}.{ext}", title=video["title"], mime=MIME.get(ext, "video/mp4"),
                               seekable=True, duration=video["duration"])
+            if self.db.one("SELECT 1 FROM captions WHERE video_id=?", [vid]):
+                req.caption_url = f"{base}/captions{key}/{vid}.srt"
             kind = "file"
         elif job and job.cache_path and not job.failed:
             # complete (played without saving): /stream serves the cache file with seeking
@@ -275,8 +279,9 @@ class PlayerManager:
             self._publish(s)
             raise
         s.current, s.current_kind, s.current_url, s.idle_since = vid, kind, req.url, None
+        s.accepted_at = asyncio.get_running_loop().time()
         s.play_id = self.db.insert("plays", {"video_id": vid, "tv_id": tv_id, "started_at": now(), "user_id": s.user_id})
-        self.db.run("UPDATE videos SET play_count=play_count+1, last_played_at=? WHERE id=?", [now(), vid])
+        self.db.run("UPDATE videos SET completed_at=NULL, play_count=play_count+1, last_played_at=? WHERE id=?", [now(), vid])
         if s.user_id is not None:
             watch.started(self.db, s.user_id, vid)
         self.bus.publish("video_updated", {"video_id": vid})
@@ -410,16 +415,20 @@ class PlayerManager:
         await self.target(s.tv_id).set_muted(False)
 
     async def enqueue(self, tv_id: int, ids: list[int], play_now: bool = False, replace: bool = False,
-                      user_id: int | None | object = KEEP, screen_off: bool | None = None) -> None:
+                      user_id: int | None | object = KEEP, screen_off: bool | None = None, first: bool = False) -> None:
         s = self.session(tv_id)
         if screen_off and "screen" in self.target(tv_id).capabilities:
             s.screen_off = True
-        idle = (s.current is None or s.status.get("state") in (None, STOPPED)) and s.waiting is None
+        # Old or missing status while a new play starts must never interrupt it.
+        idle = (s.current is None or s.manual_stop) and s.waiting is None
         if user_id is not KEEP and (replace or play_now or idle):
             s.user_id = user_id   # adding to someone else's running queue does not take it over
         if replace:
             s.queue.clear()
-        s.queue.extend(i for i in ids if i not in s.queue)
+        if first:
+            s.queue[:] = list(dict.fromkeys([*ids, *s.queue]))
+        else:
+            s.queue.extend(i for i in ids if i not in s.queue)
         if (play_now or idle) and s.queue:
             await self.play_next(tv_id)
         else:
@@ -529,6 +538,8 @@ class PlayerManager:
                 if fails >= 5:
                     log.warning("TV %s stopped answering status requests: considered offline", s.tv_id)
                     s.status = {"state": "OFFLINE", "online": False}
+                    if s.current is not None and not s.seen_playing and s.play_id and not s.manual_stop:
+                        self._never_started(s)
                     self._publish(s)
                     return
                 continue
@@ -544,6 +555,9 @@ class PlayerManager:
                         self._watch_end_point(s, st.get("position"))
                 ended = (s.current is not None and s.seen_playing and state == STOPPED
                          and prev in (PLAYING, PAUSED, TRANSITIONING) and not s.manual_stop)
+                if (state == STOPPED and s.current is not None and not s.seen_playing and s.play_id
+                        and not s.manual_stop and loop.time() - s.accepted_at > NEVER_STARTED_SECONDS):
+                    self._never_started(s)
                 if state == STOPPED and s.manual_stop and s.play_id:
                     self._close_play(s)          # stopped from our UI: keep resume position, close history row
                     self._left(s.current, but=s)
@@ -573,6 +587,20 @@ class PlayerManager:
             except Exception:   # a bug (or a row deleted under us) must not end the monitoring of this TV
                 log.exception("TV %s: status handling failed", s.tv_id)
                 prev = state
+
+    def _never_started(self, s: Session) -> None:
+        """The TV took the video but never played it (a format it can't play, a broken file): it no longer counts
+        as current, so the next Play or Queue starts at once and the video isn't held as in use."""
+        vid = s.current
+        log.warning("TV %s took video %s but never started it: no longer current", s.tv_id, vid)
+        self._close_play(s)
+        s.current, s.current_url = None, ""
+        self._left(vid)
+        v = self.db.video(vid) if vid is not None else None
+        if v is not None:
+            self.bus.publish("toast", {"level": "error", "message": f"The TV did not start '{v['title']}'"},
+                             only_for=self.audience([vid]))
+        self._publish(s)
 
     def _watch_end_point(self, s: Session, pos: float | None) -> None:
         """Close to the video's end point: stop the TV right on time (the poll alone is every POLL_SECONDS)."""
@@ -621,6 +649,8 @@ class PlayerManager:
         end = bounds(v)[1]
         pos = watch.position(self.db, s.user_id, s.current) if s.user_id is not None else v.get("resume_position") or 0
         reached_end = not end or pos >= end - 30
+        if reached_end and end and pos >= max(end * 0.9, end - 30):
+            self.db.update("videos", s.current, {"completed_at": now()})
         if reached_end:
             self.db.update("videos", s.current, {"resume_position": 0})
             if s.user_id is not None:
@@ -658,7 +688,9 @@ class PlayerManager:
 
     def _busy(self, vid: int) -> bool:
         """Playing, queued or waited for on some TV: the library size limit doesn't remove it."""
-        return self._in_use(vid) or any(s.waiting == vid or vid in s.queue for s in self.sessions.values())
+        return self._in_use(vid) or any(
+            s.waiting == vid or vid in s.queue or (s.current == vid and not s.manual_stop and not s.seen_playing)
+            for s in self.sessions.values())
 
     def forget_video(self, vid: int) -> None:
         """The video was deleted: no TV queue or waiting play keeps its id. A TV playing it plays on (it may have

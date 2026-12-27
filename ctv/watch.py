@@ -14,7 +14,7 @@ _UPSERT = ("INSERT INTO user_videos (user_id, video_id, play_count, last_played_
 def started(db: DB, user_id: int, vid: int) -> None:
     """A play started."""
     t = now()
-    db.run(_UPSERT + "play_count = play_count + 1, last_played_at = excluded.last_played_at", [user_id, vid, 1, t, 0])
+    db.run(_UPSERT + "dismissed = 0, play_count = play_count + 1, last_played_at = excluded.last_played_at", [user_id, vid, 1, t, 0])
 
 
 def position(db: DB, user_id: int, vid: int) -> float:

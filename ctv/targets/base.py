@@ -18,6 +18,7 @@ class PlayRequest:
     duration: float | None = None
     thumb_url: str | None = None
     start_at: float = 0.0     # seconds: start here (resume / start point) if the TV accepts a seek before play
+    caption_url: str | None = None
 
 
 # Status states normalised across targets.

@@ -1,5 +1,6 @@
+import { icon } from "./ui.js";
 // Only submit permutations of the displayed snapshot. Another phone or auto-advance may win.
-export function setupQueue({ $, state, videoInfo, fmt, esc, api, onPlayer, refreshPlayer, toast }) {
+export function setupQueue({ $, state, thumbUrl, videoInfo, fmt, esc, api, onPlayer, refreshPlayer, toast }) {
   const box = $("#np-queue-list");
   let snapshot = [], tvId, generation = 0, drag;
   async function move(from, to) {
@@ -43,14 +44,15 @@ export function setupQueue({ $, state, videoInfo, fmt, esc, api, onPlayer, refre
       const length = (v?.play_end || v?.duration || 0) - (v?.play_start || 0);
       if (length > 0) seconds += length; else unknown = true;
       return `<div class="qi" draggable="true" data-index="${i}">
-        <span>${i+1}. ${esc(v?.title || "🔒 Private video")}</span>
-        <button data-move="-1" aria-label="Move item ${i+1} up" ${i ? "" : "disabled"}>↑</button>
-        <button data-move="1" aria-label="Move item ${i+1} down" ${i+1 < ids.length ? "" : "disabled"}>↓</button>
+        <div class="queue-info"><img draggable="false" loading="lazy" src="${esc(thumbUrl(v || {}))}" alt="">
+          <div><div class="queue-title">${i+1}. ${esc(v?.title || "Private video")}</div><div class="muted">${fmt.dur(length)}</div></div></div>
+        <button data-move="-1" aria-label="Move item ${i+1} up" ${i ? "" : "disabled"}>${icon("up")}</button>
+        <button data-move="1" aria-label="Move item ${i+1} down" ${i+1 < ids.length ? "" : "disabled"}>${icon("down")}</button>
         <button class="link" data-qplay="${ids[i]}">Play now</button>
         <button class="link" data-qrm="${ids[i]}">Remove</button></div>`;
     });
     const html = rows.length ? `<p class="muted">Up next · ${seconds ? fmt.dur(seconds) + (unknown ? " + more" : " estimated") : "Length unknown"}</p>
-      ${rows.join("")}<button class="link" data-qbrowser>▶ Play queue in browser</button><button class="link" data-qclear>Clear queue</button>`
+      ${rows.join("")}<button class="link" data-qbrowser>Play queue in browser</button><button class="danger" data-qclear>Clear queue</button>`
       : '<p class="muted">Queue is empty.</p>';
     if (tvId === target && box.rendered === html) return;
     drag = null;

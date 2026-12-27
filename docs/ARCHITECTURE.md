@@ -81,7 +81,7 @@ How it fits together:
 ```mermaid
 flowchart TB
     subgraph UI["ctv/static (no build step)"]
-        HTML["index.html · app.css<br/>app.js + modules home.js · queue.js"]
+        HTML["index.html · app.css<br/>app.js + modules home.js · queue.js · ui.js"]
     end
 
     subgraph HTTP["HTTP layer"]
@@ -155,7 +155,7 @@ flowchart TB
 | `configio.py` | Export and import of settings, TVs and folder names (all or nothing, with a dry run). |
 | `events.py`, `logbuffer.py` | Live UI updates (SSE), and the log shown in the Logs tab. |
 | `system.py` | Runtime info and the full restart (the process replaces itself). |
-| `static/` | The web UI without a build step: `app.js` (an ES module) imports `home.js` (Home tab) and `queue.js` (the Remote's queue). |
+| `static/` | The web UI without a build step: `app.js` (an ES module) imports `home.js` (Home, Watch Later, History, Subscriptions), `queue.js` (the Remote's queue) and `ui.js` (sidebar navigation, Settings sections, icons, the confirm dialog and the ⋯ card menu). |
 
 ## 4. Main flows
 

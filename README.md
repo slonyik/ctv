@@ -39,11 +39,11 @@ docker compose up -d --build     # http://<server-ip>:8000 · logs: docker compo
 * Turn on DLNA playback: *Settings → General → Devices → TV Management → "LG Connect Apps"*
   (older webOS: *Network → LG Connect Apps*). Without it the TV appears with "DLNA not enabled".
 * Optional: on the TVs page click **Pair** and accept the prompt on the TV. Pairing turns on: auto-detecting 4K panels,
-  a "▶ Now playing" banner, volume through webOS, **Turn off** (TVs page, or ⏻ in the now-playing bar; stops playback first and keeps the resume position), and **Turn on** (also enable *Settings → General → Devices →
+  a "▶ Now playing" banner, volume through webOS, **Turn off** (TVs page, or the power button in Remote; stops playback first and keeps the resume position), and **Turn on** (also enable *Settings → General → Devices →
   "Turn on via Wi-Fi/Mobile"* for wake-on-LAN).
 * **Automatic turn-on:** when playback starts and the TV is off, CTV turns it on first and starts the video once the TV
   is up (about 10–30 s). A paired LG reports whether it is off; other TVs are woken after a failed play attempt. Needs the
-  TV's MAC address (found by *Search the network* while the TV is on). Switch it off in *Settings → Turn the TV on automatically*.
+  TV's MAC address (found by *Search the network* while the TV is on). Switch it off in *Settings → Playback → Turn the TV on automatically*.
 
 ## How it works
 
@@ -82,12 +82,12 @@ The first visit asks you to create the **admin** account. The admin adds the oth
 * **Owners:** a video belongs to the user who sent it. Only they and admins can change or delete it; everyone can
   play it. Videos from before sign-in existed, and scanned server folders, have no owner (admin-only); an admin can
   assign one in the video's details, or to many at once (filter *Owner → no owner*, select all, *Owner…*).
-* **🔒 Private videos** (tick 🔒 when sending, or *Make private* in the details) are visible only to their owner and
+* **🔒 Private videos** (select **Private** when sending, or *Make private* in the details) are visible only to their owner and
   admins. They live in `data/media/.private/<user id>/` and count toward the owner's **private space** (1 GB by
-  default: *Settings → Access*, per user in *Settings → Users*). When it is full, new private downloads are refused;
+  default: *Settings → Advanced → Access*, per user in *Settings → Users*). When it is full, new private downloads are refused;
   nothing is deleted automatically, and the library size limit never removes private videos. *Share with everyone*
   moves the video back into the library and frees the space. Shortcuts send `private=1`.
-* **Guest mode** (*Settings → Access*, off by default) lets people who are not signed in browse and play.
+* **Guest mode** (*Settings → Advanced → Access*, off by default) lets people who are not signed in browse and play.
 * Shortcuts and scripts sign in with the user's **API token** (*Send from phone* tab): `Authorization: Bearer <token>`,
   `X-CTV-Token: <token>`, `?token=<token>` or a `token` form field. Making a new token disables the old one.
   Tokens are hidden in the log.
@@ -108,12 +108,12 @@ The first visit asks you to create the **admin** account. The admin adds the oth
 | iPhone | Shortcuts → *Get contents of URL*, POST form `url=` (Share Sheet input) and `token=` |
 | Shell | `curl -H 'Authorization: Bearer TOKEN' -d url='https://youtu.be/…' -d action=play http://server:8000/api/submit/form` |
 
-`action` is `play` (default), `stream` (play without saving), `queue` or `download`. Add `audio_only=true` (the 🎵
+`action` is `play` (default), `stream` (play without saving), `queue` or `download`. Add `audio_only=true` (the **Audio only**
 box in the web UI) to fetch only the sound: the TV gets a black picture plus the audio (much less data and disk).
 
 **Sound with a black screen**: 🎵 links are audio-only videos (a 🎵 badge; their thumbnail is the site's). On an LG
-(paired), **🌑** in the now-playing bar turns the screen off while the video plays and back on again;
-*🌑 Screen off* in the video details plays it with the screen off. It stays off for the rest of the queue and comes
+(paired), the moon button in **Remote** turns the screen off while the video plays and back on again;
+*More playback options → Screen off* in the video details plays it with the screen off. It stays off for the rest of the queue and comes
 back on at Stop or when the queue ends (any remote button lights it too). Start timers have a *🌑 with the screen off*
 option. API: `POST /api/player/{tv}/screen_off` / `screen_on`, `…/play/{id}?screen_off=true`.
 To turn the TV on or off with one tap from a phone, use `http://server:8000/api/tv/on?token=TOKEN` and `/api/tv/off?token=TOKEN` (GET or POST; default TV, or `&tv_id=`). The *Send from phone* tab shows them with your token filled in. The full API is at `http://server:8000/docs`.
@@ -121,19 +121,25 @@ To turn the TV on or off with one tap from a phone, use `http://server:8000/api/
 ## Home and Remote
 
 Open **Home** for recent downloads, your playlists, **Continue watching** and **Watch Later**.
-Tap a Continue watching thumbnail to resume on the selected TV. The × dismisses it until you play it again
-and keeps your position. The + beside a recent title saves it for later. Both lists are personal to your
-account. **View all** opens the corresponding Library filter. Guests see recent shared downloads.
+Use **Resume on TV** to continue the featured video. The × dismisses it until you play it again
+and keeps your position. The + beside a recent title saves it for later. The ⋯ menu opens
+playback options and details. **Watch Later**, **History** and **Subscriptions** are personal.
+Guests see recent shared downloads.
 
-On a phone, the TV name appears under the link field. Use **Remote** for the selected TV's playback
-controls, ten-second jumps, volume and queue. **More** opens TVs, account and administrative controls.
-Open a video's details and choose **Play next** to put it first in the queue. An idle TV starts it immediately.
+On a phone, **More** opens personal lists, TVs, account and administrative controls. On desktop,
+the button beside CTV collapses the sidebar. CTV remembers this choice in your browser.
+To change the TV, audio, privacy or what happens when you send a link, open **Send options**
+beside the link field. On a phone the selected TV appears below the field.
+
+Tap the compact player's title or open **Remote** for playback controls, ten-second jumps,
+volume and the queue. Available controls depend on the TV. To put a video first in the queue,
+open its details and choose **More playback options → Play next**. An idle TV starts it immediately.
 Use ↑ and ↓ or drag entries to reorder them. The estimated queue time excludes the current video and
 uses known durations and trim points. If another phone changes the order first, CTV refreshes the queue.
 
 ## Optional automation and subtitles
 
-* **Home → Subscriptions** follows public channels and playlists supported by yt-dlp. If a channel has
+* **Subscriptions** follows public channels and playlists supported by yt-dlp. If a channel has
   multiple tabs, use its Videos URL. CTV checks the first 30 entries on startup and roughly hourly.
   Each account manages its own subscriptions. **Download new videos** adds newly discovered links to the
   shared library after the first successful check. The initial list is available for manual downloads.
@@ -150,7 +156,7 @@ uses known durations and trim points. If another phone changes the order first, 
   Public sources may offer automatic captions. Browser players use WebVTT. Compatible DLNA TVs receive
   an external SRT reference on the next play. Some models ignore external captions. Cutting or restoring
   the video clears the track because the timing can change.
-* **Settings → Playback diagnostics** checks TV connectivity, disk space, installed components and the
+* **Settings → Playback → Playback diagnostics** checks TV connectivity, disk space, installed components and the
   ten most recent failed downloads. Select a failure to inspect the video and retry.
 
 ## Library
@@ -168,13 +174,13 @@ A group heading's count ends in `+` while the rest of that group is still to loa
 * **Tree:** *🗂 Tree* (toolbar) opens a sidebar with the library's **folders** (nested, counts include subfolders),
   **channels**, **tags** and **playlists** (⚡ = smart); click one to show it in the grid or list (a folder shows
   its subfolders too; Ctrl-click a tag to add it to the tag filter). On phones it slides in from the left. The
-  **🌲 tree view** (next to grid and list) shows the current results as a collapsible tree *by* folder, channel,
+  **tree view** (next to grid and list) shows the current results as a collapsible tree *by* folder, channel,
   tag or playlist: each branch shows its count and length, its checkbox selects everything in it, and ▶ / ＋ play
   or queue the branch in order (a playlist in its own order). It always holds the whole library (or everything the
   search and filters match), fetched in parts.
 * **Watched state is per user:** play count, "last watched" and the resume position are kept for each signed-in user
   (the one who started playback on the TV; a queue keeps that person as it advances). ✓ on a card means you watched
-  it, a red bar shows where you stopped. Guests see the totals of everyone, which the retention limit also uses.
+  it, a progress bar shows where you stopped. Guests see the totals of everyone, which the retention limit also uses.
 * **Start and end points** (✂): in a video's details, drag the two handles on the bar under the preview (or type the
   times, or take the preview player's position with *use current*) and *Save*. The video then starts at the start point
   and stops at the end point, on the TV and in the browser player, for everyone. Reaching the end point counts as
@@ -190,8 +196,8 @@ A group heading's count ends in `+` while the rest of that group is still to loa
   Kept originals are removed oldest first, before anything else, when free disk space drops below *Keep at least N GB
   free* (Settings → Library, default 3), or when the library limit or the owner's private space is exceeded. Only
   downloaded videos can be cut (not files from server folders), and not while a TV is playing them.
-* **Saved views** (★ Views, left of the search box): save the current search, filters, sort and grouping under a name.
-  They are personal. *Copy link* gives a `/#view=<id>` URL that opens the view, e.g. as a phone home-screen shortcut.
+* **Saved views** lets you name and reuse the current search, filters, sort order and grouping.
+  Views are personal. *Copy link* gives a `/#view=<id>` URL that opens the view, e.g. as a phone home-screen shortcut.
 * **Playlists:** named, ordered lists, separate from folders (a video can be in many). *Add to playlist…* in the
   selection bar; pick it under *Filters → Playlist* to see it in its order, arrange it with ↑ ↓ ✕, and *Play all*
   to play it on the TV. Everyone signed in sees every playlist; only its creator and admins change it. A private
@@ -222,10 +228,10 @@ web page, with previous/next and automatic advance; the TV and its queue are not
 and the browser must support the codec (4K VP9-in-MKV files may not play in every browser).
 **⏰ Timers** start or stop TV playback later, once or repeating (*at* a time *every day*, *Mon–Fri*, *Sat–Sun* or
 on chosen days, in the browser's time zone; a repeating timer moves to its next day after firing). *Save…* keeps a timer
-under a name; *Saved timers* in the dialog sets it again with one click. Details: *⏰ Play later…* (video detail panel, selection bar, the playlist
+under a name; *Saved timers* in the dialog sets it again with one click. Details: *Play later…* (video details → *More playback options*; *⏰ Play later…* in the selection bar and the playlist
 bar) starts the videos in N minutes or at a date and time, replacing the TV queue. A playlist timer plays the playlist as it
 is when the timer fires (in its order; deleting the playlist removes its timers);
-the ⏰ button in the now-playing bar sets a stop timer (in N minutes, at a time, when the video ends or when the queue
+the **Timers** button in **Remote** sets a stop timer (in N minutes, at a time, when the video ends or when the queue
 ends; optionally also turning the TV off) or starts what is queued. A start timer turns the TV on if it is off. Timers
 survive a restart; one whose time passed while CTV was off for more than 10 minutes is dropped (a repeating one skips
 to its next day). Stopping playback by
@@ -234,7 +240,7 @@ hand cancels a "when it ends" timer. API: `GET/POST /api/timers`, `DELETE /api/t
 
 ## Sites that need a sign-in
 Some videos only download when you're signed in: age-restricted or members-only ones, YouTube's "confirm you're not a
-bot", or sites behind a login. In **👤 (your account) → Site sign-ins**, add the site's domains and either **cookies**
+bot", or sites behind a login. In **your account (the button with your name) → Site sign-ins**, add the site's domains and either **cookies**
 (paste or load a cookies.txt, or paste the browser's `Cookie:` header line) or a **username and password**. Downloads
 of links you send to those sites (subdomains included) use your sign-in: yt-dlp gets the cookies file and the
 username/password; direct media links get `Cookie` / `Authorization` headers. *Test with a link* checks that it still
@@ -246,7 +252,7 @@ get the matching sign-in through `Source.resolve(…, auth=)` (see `ctv/sitelogi
 /api/site-logins`, `PATCH/DELETE /api/site-logins/{id}`, `POST /api/site-logins/{id}/test?url=`.
 
 ## Videos already on the server
-*Settings → Server folders*: list one or more folders, and every video in them (mp4, mkv, webm, mov, avi, ts, …,
+*Settings → Library → Server folders*: list one or more folders, and every video in them (mp4, mkv, webm, mov, avi, ts, …,
 including subfolders) joins the library with metadata, a screenshot and a preview. Files are **indexed in place**:
 CTV never changes, moves or deletes them. "Delete" only removes the library entry, and "Move" only changes the library
 folder label. A rescan runs at startup, every 15 minutes (configurable) and from **Scan now**. It adds new files,
@@ -283,7 +289,7 @@ Environment variables (set in `/etc/systemd/system/ctv.service`):
   `ctv/sources/__init__.py:SOURCES`. yt-dlp already handles most sites.
 
 ## Full restart
-*Settings → Danger zone → Full restart…* restarts the whole CTV server. It cancels downloads in progress (retry them
+*Settings → Advanced → Danger zone → Full restart…* restarts the whole CTV server. It cancels downloads in progress (retry them
 afterwards), may interrupt playback, and requires typing `RESTART`.
 It works the same everywhere: CTV shuts down gracefully and then replaces its own process (same PID). The Docker
 container and the systemd service therefore stay up, and a manual run restarts in its terminal. If the new process fails to
@@ -330,7 +336,7 @@ last restart appear above a "current run" marker. That includes the boot guard's
 The process also logs to stdout, so `docker compose logs` and `journalctl -u ctv` still work.
 
 ## Full backup and restore
-*Settings → Backup & restore → Download full backup* saves the whole database (`ctv-backup-<date>.db`): videos and their
+*Settings → Backup → Download full backup* saves the whole database (`ctv-backup-<date>.db`): videos and their
 details, users and passwords, private videos, per-user watched state, playlists, saved views, play history, settings and
 TVs. It is a consistent snapshot taken while CTV runs. The video files, thumbnails and previews are **not** included:
 back up `data/media` (and `data/thumbs`, `data/previews`) separately if you need them. The file holds password hashes,
@@ -345,7 +351,7 @@ are listed but can't play. You may need to sign in again with the passwords from
 API (admins): `GET /api/backup/download`, `POST /api/backup/restore[?dry_run=true]` (multipart: `file`, `confirm=RESTORE`).
 
 ## Backup and restore of the configuration
-*Settings → Backup & restore configuration* saves the settings, the TVs (with LG pairing keys unless you untick the box)
+*Settings → Backup → Export configuration* saves the settings, the TVs (with LG pairing keys unless you untick the box)
 and the library folder names to `ctv-config-<date>.json`. **Import configuration…** shows what would change before
 anything is applied, and applies all of it or nothing. TVs are matched by their UPnP UDN, then by IP; a matched TV is
 updated and keeps its pairing key unless the file brings one. Saved TVs missing from the file are only removed if you

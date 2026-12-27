@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1115">
+<meta name="theme-color" content="#101116">
 <title>CTV</title>
 <link rel="manifest" href="/static/manifest.json">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
@@ -11,36 +11,42 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand" title="Send a link → watch it on the TV">▶ CTV</div>
   <form id="send" class="send member-only" autocomplete="off">
-    <input id="send-url" type="url" placeholder="Paste a video link (YouTube, …) and press Enter" required>
-    <button type="button" id="send-more" class="icon" title="Options: what to do, which TV, sound only, private" aria-expanded="false">⚙</button>
+    <input id="send-url" type="url" placeholder="Paste a video link" aria-label="Video link" required>
+    <button type="button" id="send-more" aria-label="Send options" class="icon" title="Options: what to do, which TV, sound only, private" aria-expanded="false">⚙</button>
     <div id="send-opts" class="send-opts">
     <select id="send-action" title="What to do">
-      <option value="play">▶ Play now</option>
-      <option value="stream">▶ Play without saving</option>
-      <option value="queue">＋ Queue</option>
-      <option value="download">⤓ Download only</option>
-      <option value="browser">▶ Play in browser</option>
+      <option value="play">Play now</option>
+      <option value="stream">Play without saving</option>
+      <option value="queue">Queue</option>
+      <option value="download">Download only</option>
+      <option value="browser">Play in browser</option>
     </select>
-    <select id="send-tv" class="tv-select" title="TV"></select>
-    <label class="check private-toggle" title="Sound only: download just the audio, the TV shows a black screen (less data and disk)"><input id="send-audio" type="checkbox"> 🎵</label>
-    <label class="check private-toggle" id="send-private-label" title="Keep it private: only you (and admins) can see it. It uses your private space."><input id="send-private" type="checkbox"> 🔒</label>
+    <label class="check private-toggle" title="Sound only: download just the audio, the TV shows a black screen (less data and disk)"><input id="send-audio" type="checkbox"> Audio only</label>
+    <label class="check private-toggle" id="send-private-label" title="Keep it private: only you (and admins) can see it. It uses your private space."><input id="send-private" type="checkbox"> Private</label>
     </div>
+    <select id="send-tv" class="tv-select" aria-label="Send to TV"></select>
     <button type="submit" class="primary">Send</button>
     <div id="send-sum" class="send-sum muted" hidden></div>
   </form>
-  <nav class="tabs">
+</header>
+  <nav class="tabs" aria-label="Navigation">
+    <div class="rail-head"><div class="brand"><img src="/static/icon.svg" alt="">CTV</div>
+      <button id="collapse" title="Collapse sidebar"></button></div>
     <button data-tab="home" class="active">Home</button>
     <button data-tab="library">Library</button>
     <button data-tab="remote">Remote</button>
+    <hr class="member-only">
+    <button data-tab="later" class="member-only">Watch Later</button>
+    <button data-tab="history" class="member-only">History</button>
+    <button data-tab="subscriptions" class="member-only">Subscriptions</button>
+    <hr>
     <button data-tab="tvs">TVs</button>
     <button data-tab="settings" class="admin-only">Settings</button>
     <button data-tab="help" class="member-only">Send from phone</button>
     <button data-tab="logs" class="admin-only">Logs</button>
     <button id="me-btn" class="me" title="Your account"></button>
   </nav>
-</header>
 
 <section id="jobs" class="jobs" hidden></section>
 
@@ -51,8 +57,13 @@
 <main>
   <section id="tab-home" class="tab" hidden>
     <div id="shelves"></div>
-    <details class="panel member-only" id="feeds">
-      <summary>Subscriptions</summary>
+    </section>
+  <section id="tab-later" class="tab" hidden><h1>Watch Later</h1><div class="collection"></div></section>
+  <section id="tab-history" class="tab" hidden><h1>History</h1><div class="collection"></div></section>
+  <section id="tab-subscriptions" class="tab" hidden>
+    <h1>Subscriptions</h1>
+    <div class="panel member-only" id="feeds">
+
       <p class="muted">Check the first 30 entries hourly. Automatic downloads add new entries to the shared library after the first check.</p>
       <form class="row" id="follow">
         <input type="url" required placeholder="Public channel or playlist URL" aria-label="Feed URL">
@@ -60,14 +71,15 @@
         <button class="primary">Follow</button>
       </form>
       <div id="feed-list"></div>
-    </details>
+    </div>
   </section>
   <section id="tab-remote" class="tab" hidden></section>
   <!-- LIBRARY -->
-  <section id="tab-library" class="tab">
+  <section id="tab-library" class="tab" hidden>
+    <h1>Library</h1>
     <div class="toolbar">
       <select id="view-pick" class="member-only" title="Saved views: a search with its filters, sort and grouping"></select>
-      <input id="q" type="search" placeholder="Search title, channel, tags… (#tag for a tag)">
+      <input id="q" type="search" aria-label="Search library" placeholder="Search videos or #tags">
       <button id="tb-more" title="Sort, group, filters and view" aria-expanded="false">Sort &amp; filter <span id="tb-more-count" class="pill" hidden></span></button>
       <div class="tb-more">
       <label>Sort
@@ -105,7 +117,7 @@
         </select>
       </label>
       <button id="tree-toggle" title="Show or hide the folder, channel, tag and playlist tree" aria-pressed="false">🗂 Tree</button>
-      <button id="filters-toggle">Filters <span id="filter-count" class="pill" hidden></span></button>
+      <button id="filters-toggle" aria-controls="filters" aria-expanded="false">Filters <span id="filter-count" class="pill" hidden></span></button>
       <div class="seg" role="group" aria-label="View">
         <button id="view-grid" class="active" title="Grid view">▦</button>
         <button id="view-list" title="List view">☰</button>
@@ -172,7 +184,8 @@
         <button id="tf-smart" class="link member-only" hidden title="A playlist that always lists the videos with these tags">＋ Save as smart playlist…</button>
         <button id="tags-manage" class="link member-only" title="Rename, merge or delete tags; rules that tag videos automatically">Manage tags…</button>
       </div>
-      <button id="filters-clear" class="link">Clear filters</button>
+      <div class="row"><button id="filters-clear" class="link">Clear filters</button>
+        <button id="filters-done" class="primary">Show results</button></div>
     </div>
     <datalist id="tag-list"></datalist>
 
@@ -211,6 +224,7 @@
       </div>
     </div>
 
+    <div id="no-results" class="empty" hidden>No videos match this search. Try another title or change your filters.</div>
     <div id="library" class="grid"></div>
     <div id="lib-more" class="lib-more" hidden></div>
     <div id="empty" class="empty" hidden>
@@ -243,12 +257,24 @@
 
   <!-- SETTINGS -->
   <section id="tab-settings" class="tab" hidden>
-    <details id="diagnostics" class="panel">
+    <h1>Settings</h1>
+    <nav id="sections" aria-label="Settings sections">
+      <button data-section="Playback">Playback</button>
+      <button data-section="Library">Library</button>
+      <button data-section="Storage">Storage</button>
+      <button data-section="TVs">TVs</button>
+      <button data-section="Users">Users</button>
+      <button data-section="Updates">Updates</button>
+      <button data-section="Backup">Backup</button>
+      <button data-section="Advanced">Advanced</button>
+    </nav>
+    <div data-panel="TVs" id="settings-tvs"></div>
+    <details data-panel="Playback" id="diagnostics" class="panel">
       <summary>Playback diagnostics</summary>
       <button id="check-health">Refresh</button>
       <div id="health-result"></div>
     </details>
-    <div id="storage" class="panel storage">
+    <div id="storage" data-panel="Storage" class="panel storage">
       <h2>Storage</h2>
       <div id="st-bar" class="st-bar"></div>
       <div id="st-legend" class="muted"></div>
@@ -262,7 +288,8 @@
         <div><h3>By owner</h3><table id="st-owner"></table></div>
       </div>
     </div>
-    <form id="settings" class="panel settings">
+    <form id="settings" data-panel="Playback Library Advanced" class="panel settings">
+      <div data-panel="Playback">
       <h2>Playback quality</h2>
       <label>Minimum quality <select name="min_height"></select></label>
       <label>Maximum quality <select name="max_height"></select></label>
@@ -271,6 +298,8 @@
       <label class="check"><input name="resume_playback" type="checkbox"> Resume videos where they were left off</label>
       <label class="check"><input name="notify_on_tv" type="checkbox"> Show "Now playing" message on LG TVs</label>
       <label class="check" title="Paired LG TVs report when they are off; other TVs are turned on after a failed attempt. Needs the TV's MAC address and, on LG, &quot;Turn on via Wi-Fi&quot;."><input name="auto_wake" type="checkbox"> Turn the TV on automatically when playback starts</label>
+      </div>
+      <div data-panel="Library">
       <h2>Library</h2>
       <label>Default folder for new videos <input name="default_folder" placeholder="(library root)"></label>
       <label>Preview animation <select name="preview_format"><option value="webp">Animated WebP (small)</option><option value="gif">GIF</option></select></label>
@@ -287,15 +316,18 @@
       <label>Rescan automatically every <input name="scan_interval_minutes" type="number" min="0" max="1440"> minutes <span class="muted">(0 = only when you press Scan now)</span></label>
       <div class="row"><button type="button" id="scan-now">Scan now</button><span id="scan-status" class="muted"></span></div>
       <div id="scan-roots" class="muted"></div>
+      </div>
+      <div data-panel="Advanced">
       <h2>Access</h2>
       <label class="check"><input name="guest_access" type="checkbox"> Guest mode: people who are not signed in can browse the library and play videos on the TV</label>
       <p class="muted">Guests cannot send links, change or delete anything. Without guest mode, everyone has to sign in.</p>
       <label>Private space per user <input name="private_quota_gb" type="number" min="0" max="10000"> GB
         <span class="muted">(for videos marked 🔒 private; change it for one user under Users)</span></label>
+      </div>
       <div class="row"><button class="primary" type="submit">Save</button><span id="settings-saved" class="muted" hidden>Saved ✓</span></div>
     </form>
 
-    <div class="panel" id="users-panel">
+    <div class="panel" id="users-panel" data-panel="Users">
       <h2>Users</h2>
       <p class="muted">Users can do everything except what is on this page and the Logs page, which only admins see.
         Each video can be changed only by the person who added it, or an admin. 🔒 Private videos are visible only to their owner and admins.</p>
@@ -310,7 +342,7 @@
         (Docker: <code>docker compose exec ctv python -m ctv.usercli passwd NAME</code>).</p>
     </div>
 
-    <div class="panel" id="updates-panel">
+    <div class="panel" id="updates-panel" data-panel="Updates">
       <h2>Updates</h2>
       <div id="upd-restart" class="upd-banner" hidden>
         <span id="upd-restart-text">New versions are installed and self-tested. Restart CTV to start using them.</span>
@@ -340,7 +372,7 @@
       <details><summary>History</summary><div id="upd-history" class="upd-history"></div></details>
     </div>
 
-    <div class="panel" id="config-panel">
+    <div class="panel" id="config-panel" data-panel="Backup">
       <h2>Backup &amp; restore</h2>
       <h3>Full backup</h3>
       <p class="muted">The whole database: videos and their details, users and passwords, private videos, watched state,
@@ -366,7 +398,7 @@
       </div>
     </div>
 
-    <div class="panel danger-zone">
+    <div class="panel danger-zone" data-panel="Advanced">
       <h2>⚠ Danger zone</h2>
       <p id="sys-info" class="muted"></p>
       <div class="danger-row">
@@ -454,14 +486,14 @@
 <!-- NOW PLAYING -->
 <footer id="np" class="np" hidden>
   <div id="remote-head"><button data-goto="home">← Home</button><strong>TV remote</strong><button data-goto="tvs">TVs</button></div>
-  <img id="np-thumb" alt="" title="Details">
+  <img id="np-thumb" alt="" title="Open remote">
   <div class="np-main">
-    <div class="np-title"><span id="np-title" title="Details"></span> <span id="np-state" class="pill"></span></div>
+    <div class="np-title"><button id="np-title" title="Open remote"></button> <span id="np-state" class="pill"></span></div>
     <div id="remote-download" class="muted" aria-live="polite"></div>
     <div id="np-nextup" class="np-nextup muted" hidden></div>
     <div class="np-progress">
       <span id="np-pos">0:00</span>
-      <input id="np-seek" type="range" min="0" max="100" value="0" step="1">
+      <input id="np-seek" aria-label="Playback position" type="range" min="0" max="100" value="0" step="1">
       <span id="np-dur">0:00</span>
     </div>
   </div>
@@ -473,11 +505,11 @@
     <button id="np-next" class="icon" title="Next in queue">⏭</button>
     <button id="np-off" class="icon" title="Stop and turn the TV off" hidden>⏻</button>
     <button id="np-screen" class="icon" title="Screen off: keep listening with a black screen" hidden>🌑</button>
-    <label class="vol" title="Volume">🔊 <input id="np-vol" type="range" min="0" max="100"></label>
-    <button id="np-timer" class="link" title="Timers: start or stop playback later">⏰ <span id="np-tnext"></span></button>
-    <button id="np-queue" class="link" title="Show queue">Queue <span id="np-qcount" class="pill">0</span></button>
+    <label class="vol" title="Volume">🔊 <input id="np-vol" aria-label="Volume" type="range" min="0" max="100"></label>
+    <button id="np-timer" class="link" title="Timers: start or stop playback later">Timers <span id="np-tnext"></span></button>
+    <button id="np-queue" aria-controls="np-queue-list" class="link" title="Show queue">Queue <span id="np-qcount" class="pill">0</span></button>
     <select id="np-tv" class="tv-select" title="TV being controlled"></select>
-    <button id="np-expand" class="icon" title="More controls" aria-expanded="false">⌃</button>
+    <button id="np-expand" class="icon" title="Open remote">⌃</button>
   </div>
   <div id="np-queue-list" class="np-queue" hidden></div>
 </footer>
@@ -692,6 +724,23 @@
     <select aria-label="Subtitle language" id="caption-options"></select>
     <p class="muted">TV support varies by model. Restart playback to send the new track.</p>
     <div class="row"><button value="save" class="primary">Save track</button><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="video-actions" aria-labelledby="action-title">
+  <form method="dialog">
+    <h2 id="action-title"></h2>
+    <button value="play" class="primary">Play on TV</button>
+    <button value="queue">Add to queue</button>
+    <button value="browser">Play in browser</button>
+    <button value="later" class="member-only">Watch Later</button>
+    <button value="details">Video details</button>
+    <button value="cancel" class="link">Cancel</button>
+  </form>
+</dialog>
+<dialog id="confirm-action" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <h2 id="confirm-title"></h2><p></p>
+    <menu><button value="cancel" autofocus>Cancel</button><button value="ok" class="danger-btn"></button></menu>
   </form>
 </dialog>
 <script type="module" src="/static/app.js"></script>

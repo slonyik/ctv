@@ -1,3 +1,5 @@
+import { icon, cardMenu, placeholders } from "./ui.js";
+
 export function captionTrack(v) {
   // The server accepts only language codes.
   const lang = v?.caption?.language;
@@ -5,32 +7,70 @@ export function captionTrack(v) {
     ? `<track kind="subtitles" label="${lang}" srclang="${lang}" src="/captions/${v.id}.vtt" default>` : "";
 }
 
-export function setupHome({ $, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer, toast, openLibrary, refreshPlayer }) {
+export function setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer, toast, openLibrary, refreshPlayer }) {
   const shelves = $("#shelves");
   let generation = 0;
-  function shelf(title, videos, action) {
-    if (!videos.length) return "";
-    const cards = videos.map(v => {
+  function cards(videos, action) {
+    return videos.map(v => {
       const pos = v.my_resume_position, end = v.play_end || v.duration;
       const resume = action === "resume";
       const label = resume ? end ? fmt.dur(end-pos) + " left" : "Resume " + fmt.dur(pos) : fmt.dur(end);
       return `<article>
         <button class="cover" data-${resume ? "resume" : "details"}="${v.id}" aria-label="${resume ? "Continue" : "Details"} ${esc(v.title)}">
           <img loading="lazy" src="${esc(thumbUrl(v))}" alt="">
-          <small>${resume ? "▶ " : ""}${label}</small>
-          ${resume && end ? `<progress value="${pos}" max="${end}"></progress>` : ""}
+          <small>${label}</small>
+          ${pos && end ? `<progress value="${pos}" max="${end}"></progress>` : ""}
         </button>
         <div class="shelf-text"><button class="shelf-title" data-details="${v.id}">${esc(v.title)}</button>
-          ${state.me ? `<button class="link" data-${action}btn="${v.id}" aria-label="${resume ? "Dismiss" : action === "remove" ? "Remove from Watch Later" : "Watch later"}">${action === "add" ? "＋" : "✕"}</button>` : ""}
+          ${state.me && action ? `<button class="link" data-${action}btn="${v.id}" aria-label="${resume ? "Dismiss" : action === "remove" ? "Remove from Watch Later" : "Watch later"}">${icon(action === "add" ? "plus" : "close")}</button>` : ""}
+          ${cardMenu(v.id)}
         </div><div class="muted">${esc(v.channel || v.submitted_by)}</div></article>`;
-    });
-    const filter = action === "resume" ? "resumable" : action === "remove" ? "later" : "";
-    const more = filter ? `<button class="link" data-all="${filter}">View all</button>` : "";
-    return `<h2>${title} ${more}</h2><div class="shelf">${cards.join("")}</div>`;
+    }).join("");
   }
+  function shelf(title, videos, action) {
+    if (!videos.length) return "";
+    const more = action === "resume" ? 'data-all="resumable"' : `data-goto="${action === "remove" ? "later" : "library"}"`;
+    return `<h2>${title}<button class="link" ${more}>View all →</button></h2>
+      <div class="shelf">${cards(videos, action)}</div>`;
+  }
+  function featured([v, ...rest]) {
+    if (!v) return "";
+    const end = v.play_end || v.duration, pos = v.my_resume_position;
+    return `<article class="feature">
+      <button class="cover" data-details="${v.id}" aria-label="Video details"><img src="${esc(thumbUrl(v))}" alt=""></button>
+      <div class="feature-copy">
+        <button class="eyebrow link" data-all="resumable">Continue watching →</button>
+        <h1>${esc(v.title)}</h1>
+        <div class="muted">${[esc(v.channel), end ? fmt.dur(end-pos) + " left" : fmt.dur(pos)].filter(Boolean).join(" · ")}</div>
+        ${end ? `<progress value="${pos}" max="${end}"></progress>` : ""}
+        <div class="row"><button class="primary" data-resume="${v.id}">${icon("play")} Resume on TV</button>
+        ${cardMenu(v.id)}<button class="link" data-resumebtn="${v.id}" title="Dismiss">${icon("close")}</button></div>
+      </div></article>` + shelf("Keep watching", rest, "resume");
+  }
+
+  let limit = 48;
+  async function collection(name, more = false) {
+    const box = $("#tab-" + name + " .collection");
+    if (!more) limit = 48;
+    const seq = ++generation;
+    if (!box.childElementCount) box.innerHTML = placeholders;
+    const query = name === "later" ? "later=true" : "watched=true&sort=watched&order=desc";
+    try {
+      const {items, total} = await fetchPages(new URLSearchParams(query), limit);
+      if (seq !== generation) return;
+      box.innerHTML = items.length ? `<div class="shelf">${cards(items, name === "later" ? "remove" : "")}</div>` +
+        (items.length < total ? '<button data-next>Show more</button>' : "") :
+        `<div class="empty">${name === "later" ? "Save videos here with Watch Later." : "Videos you watch will appear here."}</div>`;
+    } catch (e) { if (seq === generation) box.textContent = e.message; }
+  }
+
   async function refresh() {
+    for (const name of ["later", "history"]) {
+      if (!$("#tab-" + name).hidden) return collection(name, true);
+    }
     if ($("#tab-home").hidden) return;
     const seq = ++generation;
+    if (!shelves.childElementCount) shelves.innerHTML = placeholders;
     try {
       const [recent, resume, saved, lists] = await Promise.all([
         api("/api/videos?status=done&limit=16"),
@@ -40,25 +80,27 @@ export function setupHome({ $, api, state, fmt, esc, thumbUrl, playOnTv, openDra
       ]);
       if (seq !== generation) return;
       const mine = (lists || []).filter(p => p.owner_id === state.me.id);
-      const offsets = new Map([...shelves.querySelectorAll(".shelf")].map(s => [s.previousElementSibling.textContent, s.scrollLeft]));
-      shelves.innerHTML = shelf("Continue watching", resume?.items || [], "resume") +
-        (recent.items.length ? shelf("Recently added", recent.items, "add") :
+      shelves.innerHTML = featured(resume?.items || []) +
+        (recent.items.length ? shelf("Recently added", recent.items.slice(0, 8), "add") :
           '<div class="panel"><h2>Start your library</h2><p>Send a video link above or browse the library.</p><button data-goto="library">Open library</button></div>') +
-        shelf("Watch Later", saved?.items || [], "remove") +
+        shelf("Watch Later", saved?.items?.slice(0, 4) || [], "remove") +
         (mine.length ? '<h2>Your playlists</h2><div class="shelf">' + mine.map(p =>
           `<button data-list="${p.id}">${esc(p.name)} · ${p.n}</button>`).join("") + "</div>" : "");
-      for (const s of shelves.querySelectorAll(".shelf")) s.scrollLeft = offsets.get(s.previousElementSibling.textContent) || 0;
-    } catch (e) { toast(e.message, "error"); }
+    } catch (e) { if (seq === generation) shelves.textContent = e.message; }
   }
   async function later(id, remove) {
     await api("/api/videos/" + id + "/later", { method: remove ? "DELETE" : "PUT" });
     toast(remove ? "Removed from Watch Later" : "Saved for later");
     await refresh();
   }
-  shelves.onclick = async e => {
+  for (const box of [shelves, $("#tab-later"), $("#tab-history")]) box.onclick = async e => {
     const d = e.target.closest("button")?.dataset;
     if (!d) return;
     try {
+      if (d.next !== undefined) {
+        limit += 48;
+        return collection(box.id.slice(4), true);
+      }
       if (d.resume) playOnTv(+d.resume, "resume");
       if (d.details) openDrawer(+d.details);
       if (d.list) openLibrary({ playlist: +d.list });
@@ -78,10 +120,10 @@ export function setupHome({ $, api, state, fmt, esc, thumbUrl, playOnTv, openDra
         <summary>${esc(r.title || r.url)} · ${r.auto ? "Auto-download" : "Following"}</summary>
         <button data-unfollow="${r.id}">Unfollow</button>
         <p class="muted">${esc(r.error || (r.checked ? "Checked " + fmt.ago(r.checked) : "Checking…"))}</p>
-        ${r.entries.map(item => `<p><button data-save="${esc(item.url)}">Download</button> ${esc(item.title)}</p>`).join("")}</details>`).join("");
+        ${r.entries.map(item => `<p><button data-save="${esc(item.url)}">Download</button> ${esc(item.title)}</p>`).join("")}</details>`).join("") || '<p class="muted">No subscriptions yet.</p>';
     } catch (e) { toast(e.message, "error"); }
   }
-  $("#feeds").ontoggle = e => { if (e.target.open) feeds(); };
+
   $("#follow").onsubmit = async e => {
     e.preventDefault();
     const [url, auto, button] = e.target.elements;
@@ -122,5 +164,5 @@ export function setupHome({ $, api, state, fmt, esc, thumbUrl, playOnTv, openDra
   $("#health-result").onclick = e => { if (e.target.dataset.failure) openDrawer(+e.target.dataset.failure); };
   $("#diagnostics").ontoggle = e => { if (e.target.open) check(); };
   $("#check-health").onclick = check;
-  return { refresh, later };
+  return { refresh, later, feeds, collection };
 }

@@ -1,3 +1,4 @@
+import { setupNavigation, setupSettings, confirmAction, cardMenu, icon, placeholders } from "./ui.js";
 /* CTV web UI — vanilla JS, no build step. */
 import { setupHome, captionTrack } from "./home.js";
 import { setupQueue } from "./queue.js";
@@ -63,7 +64,8 @@ function toast(message, level = "info", ms = 4500) {
   setTimeout(() => el.remove(), ms);
 }
 
-const PLACEHOLDER = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><rect width="160" height="90" fill="#111"/><path d="M68 30v30l26-15z" fill="#333"/></svg>');
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const PLACEHOLDER = "/static/placeholder.svg";
 // ?v= changes when the file does (a cut or its undo), so the browser doesn't show the old picture or video
 const fileVer = (v) => `?v=${(v && v.filesize) || 0}`;
 const thumbUrl = (v) => (v.thumb ? `/thumbs/${v.thumb}${fileVer(v)}` : PLACEHOLDER);
@@ -105,39 +107,72 @@ const state = {
   facets: null,              // last /api/facets answer (the tree sidebar is drawn from it)
   plItems: new Map(),        // tree view by playlist: playlist id → its videos (loaded when opened)
 };
-const persist = () => {
+const persist = (changedView = true) => {
   localStorage.setItem("ctv.view", JSON.stringify({
     view: state.view, treeBy: state.treeBy, sort: state.sort, order: state.order, group: state.group, filters: state.filters, tvId: state.tvId }));
-  if (state.viewId != null) { state.viewId = null; renderViewPick(); }   // changed: no longer exactly the saved view
+  if (changedView && state.viewId != null) { state.viewId = null; renderViewPick(); }   // changed: no longer exactly the saved view
 };
 
 // ---------- tabs ----------
+setupNavigation($, $$);
+setupSettings($, $$);
+const memberTabs = ["help", "later", "history", "subscriptions"];
+const validTab = name => $$(".tabs [data-tab]").some(b => b.dataset.tab === name);
 const ADMIN_TABS = ["settings", "logs"];
 function showTab(name) {
-  if (ADMIN_TABS.includes(name) && state.role !== "admin" || name === "help" && state.role === "guest") name = "library";
-  $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  if (ADMIN_TABS.includes(name) && state.role !== "admin" || memberTabs.includes(name) && !state.me) name = "library";
+  if (!$("#drawer").hidden) closeDrawer();
+  for (const b of $$(".tabs [data-tab], #mobile-nav [data-goto]")) {
+    const active = (b.dataset.tab || b.dataset.goto) === name;
+    b.classList.toggle("active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  }
+  window.scrollTo(0, 0);
   $$(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + name));
   const remote = name === "remote";
+  $("#np-title").title = $("#np-thumb").title = remote ? "Video details" : "Open remote";
   if (!remote && document.body.classList.contains("remote")) $("#np-queue-list").hidden = true;
   document.body.classList.toggle("remote", remote);
   document.body.classList.remove("nav-open");
   $("#nav-more").setAttribute("aria-expanded", "false");
-  $$("#mobile-nav button").forEach(b => b.classList.toggle("active", b.dataset.goto === name));
+  if (name === "subscriptions") home.feeds();
+  if (name === "history" || name === "later") home.collection(name);
+  if (name === "settings" || name === "tvs") {
+    const dest = name === "settings" ? $("#settings-tvs") : $("#tab-tvs");
+    const src = name === "settings" ? $("#tab-tvs") : $("#settings-tvs");
+    dest.append(...src.children);
+  }
   if (remote) {
+    $("#np-queue").setAttribute("aria-expanded", "true");
     $("#np-queue-list").hidden = false;
     if (state.tvId) refreshPlayer(state.tvId);
   }
   renderPlayer();
   if (name === "home") home.refresh();
-  if (name === "library" && (state.filters.later || state.filters.resumable)) loadLibrary();
+  if (name === "library" && (state.filters.later || state.filters.resumable || state.filters.watched)) loadLibrary();
   if (name === "tvs") loadTvs(true);
   if (name === "settings") { loadStorage(); loadSettings(); loadSystem(); loadUpdates(); loadUsers(); }
   if (name === "logs") { loadLogs(true); startLogPolling(); } else stopLogPolling();
+  if (remote) $("#remote-head button").focus({preventScroll: true});
+  else if (!document.activeElement?.offsetWidth) {
+    const panel = $("#tab-" + name);
+    panel.tabIndex = -1;
+    panel.focus({preventScroll: true});
+  }
   if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
 }
-$("#nav-more").onclick = e => e.target.setAttribute("aria-expanded", document.body.classList.toggle("nav-open"));
+$("#nav-more").onclick = e => {
+  const open = document.body.classList.toggle("nav-open");
+  e.currentTarget.setAttribute("aria-expanded", String(open));
+  if (open) $$(".tabs button").find(b => b.offsetWidth)?.focus({preventScroll:true});
+};
+document.addEventListener("click", e => {
+  if (document.body.classList.contains("nav-open") && !e.target.closest(".tabs, #nav-more")) $("#nav-more").click();
+});
+$('[data-section="TVs"]').addEventListener("click", () => loadTvs(true));
 $$(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
-window.addEventListener("hashchange", () => { if (viewFromHash()) { showTab("library"); return; } const t = location.hash.slice(1); if (["home", "remote", "library", "tvs", "settings", "help", "logs"].includes(t)) showTab(t); });
+window.addEventListener("hashchange", () => { if (viewFromHash()) { showTab("library"); return; } const t = location.hash.slice(1); if (validTab(t)) showTab(t); });
 document.addEventListener("click", (e) => { const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); showTab(g.dataset.goto); } });
 
 // ---------- sending links ----------
@@ -170,7 +205,9 @@ foldable($("#tb-more"), $(".toolbar"), "more-open", "ctv.toolbarMore");
 // what the folded send options are set to, when it isn't the default
 function sendSummary() {
   const a = $("#send-action"), parts = [];
-  if (["play", "queue", "stream"].includes(a.value)) parts.push($("#send-tv").selectedOptions[0]?.textContent || "No TV yet");
+  $("#send").classList.toggle("default-send", !a.selectedIndex && !$("#send-audio").checked && !$("#send-private").checked);
+  $("#send-tv").hidden = !["play", "queue", "stream"].includes(a.value);
+  if (!$("#send-tv").hidden) parts.push("TV · " + ($("#send-tv").selectedOptions[0]?.textContent || "No TV yet"));
   if (a.selectedIndex > 0) parts.push(a.selectedOptions[0].textContent.trim());
   if ($("#send-audio").checked) parts.push("🎵 sound only");
   if ($("#send-private").checked) parts.push("🔒 private");
@@ -231,11 +268,12 @@ async function fetchPages(params, want) {
 }
 const moreLeft = () => state.view !== "tree" && state.libOffset < state.total;
 function setSummary() {
+  $("#filters-done").textContent = `Show results (${state.total})`;
   $("#summary-text").textContent = `${state.total} video${state.total === 1 ? "" : "s"} · ${fmt.size(state.totalBytes)} · ${fmt.dur(state.totalSeconds)}` +
     (moreLeft() ? ` · ${state.items.length} loaded` : "");
 }
 async function loadLibrary() {
-  if (!$("#tab-home").hidden) home.refresh();
+  home.refresh();
   const seq = ++loadSeq;
   const tree = state.view === "tree";
   const p = new URLSearchParams({ sort: state.sort, order: state.order, ...filterObj(), ...streamsParam() });
@@ -332,14 +370,14 @@ function cardHtml(v, playingId) {
   const res = fmt.res(v);
   const meta = [v.channel, fmt.size(v.filesize), fmt.ago(v.created_at)].filter((x) => x && x !== "–").join(" · ");
   return `<div class="card${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}${v.status === "linked" ? " linked" : ""}" data-id="${v.id}">
-    <div class="media"><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt="">
+    <div class="media"><img loading="lazy" src="${esc(thumbUrl(v))}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt="">
       <input type="checkbox" class="sel-box" ${sel ? "checked" : ""} title="Select">
       ${v.pinned ? '<span class="pin" title="Pinned">★</span>' : ""}
       <div class="badges">${audioBadge(v)}${streamBadge(v)}${lockBadge(v)}${trimBadge(v)}${v.my_play_count ? `<span class="badge" title="${state.me ? "You watched it" : "Watched"}">✓</span>` : ""}${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
       ${v.my_resume_position > 30 && v.duration ? `<div class="resume" title="Stopped at ${fmt.dur(v.my_resume_position)}"><i style="width:${Math.min(100, v.my_resume_position / v.duration * 100).toFixed(1)}%"></i></div>` : ""}
       ${cardState(v)}
     </div>
-    <div class="info"><div class="title" title="${esc(v.title)}">${plCtl()}${esc(v.title)}</div><div class="meta">${esc(meta)}${v.submitted_by ? " · " + esc(v.submitted_by) : ""}</div>${labelChips(v)}</div>
+    <div class="info">${cardMenu(v.id)}${plCtl()}<button class="title" title="${esc(v.title)}">${esc(v.title)}</button><div class="meta">${esc(meta)}${v.submitted_by ? " · " + esc(v.submitted_by) : ""}</div>${labelChips(v)}</div>
   </div>`;
 }
 
@@ -360,8 +398,8 @@ function rowHtml(v, playingId) {
     v.status === "linked" ? ' <span class="pill" title="Played without saving: no file in the library">not saved</span>' : "";
   return `<tr class="item${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}" data-id="${v.id}">
     <td><input type="checkbox" class="sel-box" ${sel ? "checked" : ""}></td>
-    <td><img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt=""></td>
-    <td class="tt">${plCtl()}${v.private ? "🔒 " : ""}${trimmed(v) ? `<span title="${trimText(v)}">✂</span> ` : ""}${v.pinned ? "★ " : ""}${esc(v.title)}${status}${labelChips(v, 4)}</td>
+    <td><img loading="lazy" src="${esc(thumbUrl(v))}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt=""></td>
+    <td class="tt">${plCtl()}${v.private ? "🔒 " : ""}${trimmed(v) ? `<span title="${trimText(v)}">✂</span> ` : ""}${v.pinned ? "★ " : ""}<button class="item-title">${esc(v.title)}</button>${status}${labelChips(v, 4)}</td>
     <td class="hide-sm">${esc(v.channel)}</td>
     <td class="num">${fmt.dur(v.duration)}</td>
     <td class="num hide-sm">${fmt.res(v)}</td>
@@ -388,7 +426,9 @@ function groupsOf(items) {
 
 function renderLibrary() {
   const lib = $("#library"), playingId = currentPlayingId();
-  $("#empty").hidden = state.items.length > 0 || Object.keys(filterObj()).length > 0;
+  const filtered = Object.keys(filterObj()).length > 0;
+  $("#empty").hidden = state.items.length > 0 || filtered;
+  $("#no-results").hidden = state.items.length > 0 || !filtered || playlistTree();
   lib.className = "grid" + (state.view === "list" ? " list" : "") + (state.selected.size ? " selecting" : "");
   if (state.view === "tree") { lib.className = "grid tree" + (state.selected.size ? " selecting" : ""); renderTreeView(); renderBulk(); renderMore(); return; }
   const groups = groupsOf(state.items);
@@ -426,6 +466,7 @@ function renderBulk() {
 
 // library interactions (event delegation)
 $("#library").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-options]")) return;
   const gh = e.target.closest("[data-group]");
   if (gh) { const k = gh.dataset.group; state.collapsed.has(k) ? state.collapsed.delete(k) : state.collapsed.add(k); renderLibrary(); return; }
   const th = e.target.closest("th[data-sort]");
@@ -457,9 +498,45 @@ $("#library").addEventListener("click", async (e) => {
   }
   openDrawer(id);
 });
+// One native action dialog for all video grids, including cards near a screen edge.
+const actions = $("#video-actions");
+let optionsRequest = 0;
+document.addEventListener("click", async e => {
+  const button = e.target.closest("[data-options]");
+  if (!button) return;
+  const seq = ++optionsRequest;
+  try {
+    const v = await api("/api/videos/" + button.dataset.options);
+    if (seq !== optionsRequest || !button.offsetWidth) return;
+    $("#action-title").textContent = v.title;
+    for (const b of $$("button", actions)) {
+      if (b.value === "browser") b.hidden = v.status !== "done";
+      if (["play","queue"].includes(b.value)) b.hidden = ["failed","cancelled"].includes(v.status);
+      if (b.value === "later") b.textContent = v.later ? "Remove from Watch Later" : "Watch Later";
+    }
+    actions.returnValue = "";
+    actions.showModal();
+    actions.onclose = async () => {
+      try {
+        switch (actions.returnValue) {
+          case "details": openDrawer(v.id); break;
+          case "play": playOnTv(v.id); break;
+          case "queue": bulk("queue", [v.id]); break;
+          case "browser": browserPlay([v.id]); break;
+          case "later": await home.later(v.id, v.later); if (state.filters.later) loadLibrary(); break;
+        }
+      } catch (err) { toast(err.message, "error"); }
+    };
+  } catch (err) { toast(err.message, "error"); }
+});
+
+document.addEventListener("error", e => {
+  if (e.target instanceof HTMLImageElement && e.target.getAttribute("src") !== PLACEHOLDER) e.target.src = PLACEHOLDER;
+}, true);
 // animated preview on hover
 $("#library").addEventListener("mouseover", (e) => {
   const img = e.target.closest(".media, tr.item, .tleaf")?.querySelector("img[data-preview]");
+  if (reducedMotion.matches) return;
   if (img && img.dataset.preview && !img.dataset.still) { img.dataset.still = img.src; img.src = img.dataset.preview; }
 });
 $("#library").addEventListener("mouseout", (e) => {
@@ -501,7 +578,7 @@ async function bulk(action, ids) {
   else body.filter = state.allMatchingFilter;   // what was selected, even if the filter changed since
   const count = body.ids ? body.ids.length : state.total;
   if (action === "timer") body.action = "ids";   // the playable ones in order, then the timer dialog
-  if (action === "delete" && !confirm(`Delete ${count} video${count === 1 ? "" : "s"}?\n\nDownloaded videos: the file is deleted.\nVideos from server folders: only removed from the library (the file stays; a rescan adds it back unless you remove the folder in Settings).`)) return;
+  if (action === "delete" && !await confirmAction(`Delete ${count} video${count === 1 ? "" : "s"}?\n\nDownloaded videos: the file is deleted.\nVideos from server folders: only removed from the library (the file stays; a rescan adds it back unless you remove the folder in Settings).`)) return;
   if (action === "move") { const folder = await askFolder(); if (folder == null) return; body.folder = folder; }
   if (action === "share" && !confirm(`Share ${count} video${count === 1 ? "" : "s"} with everyone? All users (and guests, if guest mode is on) will see them.`)) return;
   if (action === "owner") {
@@ -593,9 +670,11 @@ function syncToolbar() {
   $("#sort").value = state.sort;
   $("#order").textContent = state.order === "asc" ? "↑" : "↓";
   $("#group").value = state.group;
-  $("#view-grid").classList.toggle("active", state.view === "grid");
-  $("#view-list").classList.toggle("active", state.view === "list");
-  $("#view-tree").classList.toggle("active", state.view === "tree");
+  for (const view of ["grid", "list", "tree"]) {
+    const button = $("#view-" + view);
+    button.classList.toggle("active", state.view === view);
+    button.setAttribute("aria-pressed", String(state.view === view));
+  }
   $("#group-label").hidden = state.view === "tree";
   $("#tree-by-label").hidden = $("#tree-expand").hidden = state.view !== "tree";
   $("#tree-by").value = state.treeBy;
@@ -629,7 +708,19 @@ $("#view-list").addEventListener("click", () => { const was = state.view; switch
 $("#view-tree").addEventListener("click", () => { switchView(() => (state.view = "tree")); syncToolbar(); persist(); loadLibrary(); });
 $("#tree-by").addEventListener("change", (e) => { switchView(() => (state.treeBy = e.target.value)); persist(); renderLibrary(); });
 $("#folder-tree-chip").addEventListener("click", (e) => { if (e.target.closest("[data-ft-rm]")) { delete state.filters.folder_tree; applyTagFilter(); } });
-$("#filters-toggle").addEventListener("click", () => { $("#filters").hidden = !$("#filters").hidden; });
+function showFilters(open) {
+  $("#filters").hidden = !open;
+  $("#filters-toggle").setAttribute("aria-expanded", String(open));
+}
+$("#filters-toggle").onclick = () => showFilters($("#filters").hidden);
+$("#filters-done").onclick = () => {
+  showFilters(false);
+  $("#q").focus({preventScroll: true});
+  $(".toolbar").scrollIntoView();
+};
+$("#tb-more").addEventListener("click", () => {
+  if (!$(".toolbar").classList.contains("more-open")) showFilters(false);
+});
 $$("#filters [id^=f-]").forEach((el) => el.addEventListener("change", () => {
   state.filters[el.id.slice(2)] = el.type === "checkbox" ? el.checked : el.value;
   if (el.id === "f-playlist") playlistSort();
@@ -717,7 +808,7 @@ $("#pl-rename").addEventListener("click", async () => {
 });
 $("#pl-delete").addEventListener("click", async () => {
   const p = currentPlaylist(); if (!p) return;
-  if (!confirm(`Delete the playlist "${p.name}"? Its videos stay in the library.`)) return;
+  if (!await confirmAction(`Delete the playlist "${p.name}"? Its videos stay in the library.`)) return;
   try {
     await api(`/api/playlists/${p.id}`, { method: "DELETE" });
     delete state.filters.playlist; playlistSort(); syncToolbar(); persist(); loadFacets(); loadLibrary();
@@ -744,7 +835,7 @@ function filterTag(name) {
   setTags("tags_not", tagsIn("tags_not").filter((t) => !sameTag(t, name)));
   const k = includeKey(), inc = tagsIn(k);
   if (!inc.some((t) => sameTag(t, name))) setTags(k, [...inc, name]);
-  $("#filters").hidden = false;
+  showFilters(true);
   showTab("library");
   applyTagFilter();
 }
@@ -865,7 +956,7 @@ $("#tags-dialog").addEventListener("click", async (e) => {
       const r = await api(`/api/tags/${ren.dataset.tagRen}`, { method: "PATCH", body: { name } });
       toast(r.merged ? `Merged into ${r.name}` : `Renamed to ${r.name}`, "ok");
     } else if (del) {
-      if (!confirm(`Delete the tag "${del.dataset.name}" from every video?\n\nIf CTV made it from folder names or metadata, it won't be made again.`)) return;
+      if (!await confirmAction(`Delete the tag "${del.dataset.name}" from every video?\n\nIf CTV made it from folder names or metadata, it won't be made again.`)) return;
       await api(`/api/tags/${del.dataset.tagDel}`, { method: "DELETE" });
       for (const k of ["tags", "tags_any", "tags_not"]) setTags(k, tagsIn(k).filter((t) => !sameTag(t, del.dataset.name)));
       syncToolbar(); persist();
@@ -934,7 +1025,7 @@ function renderTree() {
   const F = state.filters, none = !TREE_KEYS.some((k) => F[k]);
   const onlyTag = F.tags && !F.tags.includes(",") && !F.tags_any && !F.tags_not ? F.tags : null;
   const row = (attrs, label, n, active, extra = "", depth = 0, chev = "") =>
-    `<li><div class="tside-row${active ? " active" : ""}" ${attrs} style="--d:${depth}"><span class="tchev">${chev}</span><span class="tname">${label}</span>${n != null ? `<span class="tn">${n}</span>` : ""}${extra}</div>`;
+    `<li><div class="tside-row${active ? " active" : ""}" ${attrs} style="--d:${depth}"><span class="tchev">${chev}</span><button class="tname item-title">${label}</button>${n != null ? `<span class="tn">${n}</span>` : ""}${extra}</div>`;
   const folders = (node, depth) => [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
     .filter((c) => c.total > 0).map((c) => {
       const kids = [...c.children.values()].some((k) => k.total > 0), open = sideOpen.has("f/" + c.path);
@@ -944,13 +1035,13 @@ function renderTree() {
     }).join("");
   const section = (id, title, body, count) => {
     const closed = sideClosed.has(id);
-    return `<section class="tsec"><h4 data-sec="${id}"><span class="tchev">${closed ? "▸" : "▾"}</span>${title}${count != null ? ` <span class="tn">${count}</span>` : ""}</h4>${closed ? "" : `<ul>${body}</ul>`}</section>`;
+    return `<section class="tsec"><h4><button class="item-title" data-sec="${id}" aria-expanded="${!closed}"><span class="tchev">${closed ? "▸" : "▾"}</span>${title}${count != null ? ` <span class="tn">${count}</span>` : ""}</button></h4>${closed ? "" : `<ul>${body}</ul>`}</section>`;
   };
   const rootN = (f.folders.find((r) => r.value === "") || {}).n || 0;
   const tree = folderTree(f.folders);
   const ch = f.channels || [], shown = channelsAll ? ch : ch.slice(0, 15);
   box.innerHTML = `<div class="tside-head"><b>Library</b><button class="link" id="tree-close" title="Hide the tree">✕</button></div>
-    <ul><li><div class="tside-row${none ? " active" : ""}" data-side="all"><span class="tchev"></span><span class="tname">All videos</span></div></li></ul>` +
+    <ul><li><div class="tside-row${none ? " active" : ""}" data-side="all"><span class="tchev"></span><button class="tname item-title">All videos</button></div></li></ul>` +
     section("folders", "Folders", (rootN ? row('data-side="root"', "(library root)", rootN, F.folder === "/") + "</li>" : "") + folders(tree, 0)) +
     section("channels", "Channels", shown.map((c) => row(`data-side="channel" data-v="${esc(c.value)}"`, esc(c.value), c.n, F.channel === c.value) + "</li>").join("") +
       (ch.length > 15 ? `<li><button class="link" data-side-more>${channelsAll ? "Show fewer" : `Show all ${ch.length}`}</button></li>` : ""), ch.length) +
@@ -1043,8 +1134,8 @@ function renderTreeView() {
     const sel = state.selected.has(v.id) || state.allMatching;
     return `<div class="tleaf item${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}" data-id="${v.id}" style="--d:${depth}">
       <input type="checkbox" class="sel-box" ${sel ? "checked" : ""} title="Select">
-      <img loading="lazy" src="${thumbUrl(v)}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt="">
-      <span class="tt">${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}${streamBadge(v)}${labelChips(v)}</span>
+      <img loading="lazy" src="${esc(thumbUrl(v))}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt="">
+      <span class="tt">${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}<button class="item-title">${esc(v.title)}</button>${streamBadge(v)}${labelChips(v)}</span>
       <span class="num muted">${fmt.dur(v.duration)}</span>
       <span class="tq"><button data-act="play" title="Play on TV">▶</button><button data-act="queue" title="Add to TV queue">＋</button></span></div>`;
   };
@@ -1058,7 +1149,7 @@ function renderTreeView() {
     if (!count && !n.pid) return "";
     return `<div class="tnode" data-tkey="${esc(n.key)}" style="--d:${depth}">
       <span class="tchev">${open ? "▾" : "▸"}</span><input type="checkbox" class="tsel" ${allSel ? "checked" : ""} data-ind="${!allSel && nsel ? 1 : ""}" title="Select all in here">
-      <span class="tname">${esc(n.label || n.name)}</span><span class="muted small">${count}${secs ? " · " + fmt.dur(secs) : ""}</span>
+      <button class="tname item-title" aria-expanded="${open}">${esc(n.label || n.name)}</button><span class="muted small">${count}${secs ? " · " + fmt.dur(secs) : ""}</span>
       <span class="tq"><button data-tplay="play" title="Play all in here on the TV, in order">▶</button><button data-tplay="queue" title="Add all in here to the TV queue">＋</button></span></div>` +
       (open ? sortedNodes(n.children).map((c) => branch(c, depth + 1)).join("") +
         (n.pid && !n.loaded ? `<div class="tleaf muted small" style="--d:${depth + 1}">Loading…</div>` : n.items.map((v) => leaf(v, depth + 1)).join("")) : "");
@@ -1147,7 +1238,7 @@ async function loadViews() {
 }
 function renderViewPick() {
   const cur = state.views.find((v) => v.id === state.viewId);
-  $("#view-pick").innerHTML = `<option value="">${cur ? "" : "★ Views"}</option>` +
+  $("#view-pick").innerHTML = `<option value="">${cur ? "" : "Saved views"}</option>` +
     state.views.map((v) => `<option value="${v.id}">${esc(v.name)}</option>`).join("") +
     `<option disabled>──────</option><option value="save">＋ Save this view…</option>` +
     (cur ? `<option value="link">🔗 Copy link to "${esc(cur.name)}"</option><option value="delete">✕ Delete "${esc(cur.name)}"</option>` : "");
@@ -1170,7 +1261,7 @@ $("#view-pick").addEventListener("change", async (e) => {
       const name = prompt("Name of this view (search, filters, sort and grouping).\nThe same name replaces a saved view.", cur?.name || "");
       if (name) { const r = await api("/api/views", { method: "POST", body: { name, params: viewParams() } }); await loadViews(); state.viewId = r.id; toast(`Saved "${r.name}"`, "ok"); }
     } else if (val === "delete" && cur) {
-      if (confirm(`Delete the view "${cur.name}"?`)) { await api(`/api/views/${cur.id}`, { method: "DELETE" }); state.viewId = null; await loadViews(); }
+      if (await confirmAction(`Delete the view "${cur.name}"?`)) { await api(`/api/views/${cur.id}`, { method: "DELETE" }); state.viewId = null; await loadViews(); }
     } else if (val === "link" && cur) {
       const url = `${location.origin}/#view=${cur.id}`;
       try { await navigator.clipboard.writeText(url); toast("Link copied: open it, or add it to your phone's home screen", "ok"); } catch { prompt("Link to this view", url); }
@@ -1226,7 +1317,7 @@ $("#st-clean").addEventListener("click", (e) => {
   state.selected.clear(); state.allMatching = false;
   syncToolbar(); persist(); loadLibrary();
   showTab("library");
-  $("#filters").hidden = false;
+  showFilters(true);
   toast("Select the videos to remove (or tick the box for all of them), then Delete", "info", 7000);
 });
 
@@ -1273,8 +1364,8 @@ function onJob(j) {
 async function loadTvs(withStatus = false) {
   try { state.tvs = await api("/api/tvs"); } catch (err) { toast(err.message, "error"); return; }
   if (!state.tvs.find((t) => t.id === state.tvId)) state.tvId = state.tvs[0]?.id ?? null;
-  persist();
-  const opts = state.tvs.length ? state.tvs.map((t) => `<option value="${t.id}">📺 ${esc(t.name)}</option>`).join("") : '<option value="">No TV yet</option>';
+  persist(false);
+  const opts = state.tvs.length ? state.tvs.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("") : '<option value="">No TV yet</option>';
   $$(".tv-select").forEach((s) => { s.innerHTML = opts; s.value = state.tvId ?? ""; });
   sendSummary();
   renderTvList();
@@ -1320,7 +1411,7 @@ $("#tv-list").addEventListener("click", async (e) => {
     if (act === "off") await powerOff(id);
     if (act === "test") { const p = await refreshPlayer(id); toast(p.online ? `Online — ${p.state}` : `Offline: ${p.error || ""}`, p.online ? "ok" : "error"); }
     if (act === "default") await api(`/api/tvs/${id}`, { method: "PATCH", body: { is_default: true } });
-    if (act === "delete") { if (!confirm("Remove this TV?")) return; await api(`/api/tvs/${id}`, { method: "DELETE" }); }
+    if (act === "delete") { if (!await confirmAction("Remove this TV from CTV?", "Remove TV")) return; await api(`/api/tvs/${id}`, { method: "DELETE" }); }
   } catch (err) { toast(err.message, "error"); }
   loadTvs();
 });
@@ -1345,7 +1436,7 @@ $("#add-ip").addEventListener("submit", async (e) => {
   try { const t = await api("/api/tvs", { method: "POST", body: { ip: $("#add-ip-input").value.trim() } }); toast(`Added ${t.name}`, "ok"); $("#add-ip-input").value = ""; loadTvs(true); }
   catch (err) { toast(err.message, "error", 8000); }
 });
-$$(".tv-select").forEach((s) => s.addEventListener("change", () => { state.tvId = tvIdOrNull(s.value); $$(".tv-select").forEach((o) => (o.value = s.value)); persist(); sendSummary(); renderPlayer(); refreshPlayer(state.tvId); }));
+$$(".tv-select").forEach((s) => s.addEventListener("change", () => { state.tvId = tvIdOrNull(s.value); $$(".tv-select").forEach((o) => (o.value = s.value)); persist(false); sendSummary(); renderPlayer(); refreshPlayer(state.tvId); }));
 
 // ---------- now playing ----------
 async function refreshPlayer(tvId) {
@@ -1358,8 +1449,8 @@ function onPlayer(p) {
   const prevCurrent = state.player[p.tv_id]?.current;
   state.player[p.tv_id] = { ...(state.player[p.tv_id] || {}), ...p };
   if (p.tv_id === state.tvId) renderPlayer();
-  if ($("#tab-tvs").hidden === false) renderTvList();
-  if (prevCurrent !== p.current) { renderLibrary(); if (!$("#tab-home").hidden) home.refresh(); }
+  if ($("#tv-list").offsetWidth && !$("#tv-list").contains(document.activeElement)) renderTvList();
+  if (prevCurrent !== p.current) { renderLibrary(); home.refresh(); }
 }
 async function videoInfo(id) {
   if (!state.videoCache.has(id)) { try { state.videoCache.set(id, await api(`/api/videos/${id}`)); } catch { return null; } }
@@ -1372,7 +1463,14 @@ function renderDownload() {
   const text = pending && p?.current !== pending.video_id
     ? [pending.title, pending.action === "queue" ? "For queue" : "Preparing playback",
        pending.progress == null ? pending.state : Math.round(pending.progress) + "%"].join(" · ") : "";
-  $("#remote-download").textContent = text;
+  const box = $("#remote-download");
+  box.textContent = text;
+  if (text) {
+    const bar = document.createElement("progress");
+    bar.max = 100;
+    if (pending.progress != null) bar.value = pending.progress;
+    box.append(bar);
+  }
 }
 let playerSeq = 0;   // renderPlayer() waits for video details: an older call must not overwrite a newer one
 async function renderPlayer() {
@@ -1395,35 +1493,47 @@ async function renderPlayer() {
   const next = (p.queue || []).length ? await videoInfo(p.queue[0]) : null;
   if (seq !== playerSeq) return;
   $("#np-nextup").hidden = !(p.queue || []).length;
-  $("#np-nextup").textContent = `Next: ${next ? next.title : "🔒 Private video"}${p.queue.length > 1 ? ` (+${p.queue.length - 1} more)` : ""}`;
+  $("#np-nextup").textContent = `Next: ${next ? next.title : "🔒 Private video"}${p.queue?.length > 1 ? ` (+${p.queue.length - 1} more)` : ""}`;
   $("#np-title").textContent = v ? v.title : id ? "🔒 Private video" : active ? "Playing" : (p.queue || []).length ? "Queue ready" : "Nothing playing";
-  $("#np-thumb").src = v ? thumbUrl(v) : PLACEHOLDER;
+  const poster = v ? thumbUrl(v) : PLACEHOLDER;
+  if ($("#np-thumb").dataset.poster !== poster) {
+    $("#np-thumb").dataset.poster = poster;
+    $("#np-thumb").src = poster;
+  }
   $("#np-state").textContent = waiting ? "starts when the download is complete" :
     (p.state || "").toLowerCase() + (p.current_kind === "stream" ? " · streaming" : "");
+  const tv = state.tvs.find(t => t.id === state.tvId);
+  const supports = key => tv?.capabilities.includes(key);
+  const offline = tv && p.online === false;
   const dur = p.duration || (v && v.duration) || 0;
   const job = state.jobs.get(id);
   if (job && ACTIVE.includes(job.state)) $("#np-state").textContent += " · " + (job.progress == null ? job.state : Math.round(job.progress) + "% downloaded");
-  $("#np-seek").disabled = !active || !!waiting;
-  $("#np-play").disabled = !active;
+  $("#np-seek").disabled = !active || !!waiting || offline || !supports("seek");
+  $("#np-play").disabled = !active || offline || !supports("pause");
   $("#np-next").disabled = !p.queue?.length;
   $("#np-stop").disabled = !active && !waiting;
-  if (!state.tvId) $("#np-state").textContent = "Add a TV to begin";
-  $$(".skip").forEach(b => b.disabled = !active || !!waiting);
+  if (!tv) $("#np-state").textContent = "Add a TV to begin";
+  if (offline && !waiting) $("#np-state").textContent = "Offline";
+  for (const b of $$(".skip")) {
+    b.hidden = !supports("seek");
+    b.disabled = $("#np-seek").disabled;
+  }
   $("#np-dur").textContent = fmt.dur(dur);
   $("#np-pos").textContent = fmt.dur(p.position || 0);
   if (!seeking) { $("#np-seek").max = Math.max(1, Math.round(dur)); $("#np-seek").value = p.position || 0; }
-  $("#np-play").textContent = p.state === "PLAYING" ? "⏸" : "▶";
-  $(".np-ctl .vol").hidden = p.volume == null;
+  $("#np-play").innerHTML = icon(p.state === "PLAYING" ? "pause" : "play");
+  $("#np-play").title = p.state === "PLAYING" ? "Pause" : "Resume";
+  $(".np-ctl .vol").hidden = p.volume == null || !supports("volume") || offline;
   if (p.volume != null && document.activeElement !== $("#np-vol")) $("#np-vol").value = p.volume;
   $("#np-qcount").textContent = (p.queue || []).length;
-  const tv = state.tvs.find((t) => t.id === state.tvId);
-  $("#np-off").hidden = !(tv && tv.capabilities.includes("power_off") && tv.paired);
+  $("#np-timer").disabled = !tv;
+  $("#np-off").hidden = !supports("power_off") || !tv.paired;
   $("#np-screen").hidden = !canDark(tv);
   $("#np-screen").classList.toggle("on", !!p.screen_off);
   $("#np-screen").title = p.screen_off ? "Screen is off: turn it back on" : "Screen off: keep listening with a black screen";
   if (!$("#np-queue-list").hidden) renderQueue();
 }
-const renderQueue = setupQueue({ $, state, videoInfo, fmt, esc, api, onPlayer, refreshPlayer, toast });
+const renderQueue = setupQueue({ $, state, thumbUrl, videoInfo, fmt, esc, api, onPlayer, refreshPlayer, toast });
 async function powerOff(tvId) {
   const p = state.player[tvId], tv = state.tvs.find((t) => t.id === tvId);
   if (p && p.current && ["PLAYING", "PAUSED"].includes(p.state) && !confirm(`Stop playback and turn off ${tv ? tv.name : "the TV"}?`)) return;
@@ -1449,24 +1559,36 @@ $("#np-screen").addEventListener("click", () => ctl(state.player[state.tvId]?.sc
 $("#np-seek").addEventListener("input", (e) => { seeking = true; $("#np-pos").textContent = fmt.dur(Number(e.target.value)); });
 $("#np-seek").addEventListener("change", async (e) => { await ctl("seek", Number(e.target.value)); seeking = false; });
 $("#np-vol").addEventListener("input", (e) => { clearTimeout(volTimer); volTimer = setTimeout(() => ctl("volume", Number(e.target.value)), 250); });
-// click the title or picture: the video's details
-for (const el of [$("#np-title"), $("#np-thumb")])
-  el.addEventListener("click", () => { const id = Number($("#np").dataset.vid); if (id) openDrawer(id); });
-// phones: compact bar (title, ⏯, ⏹) unless expanded
+// The compact player and remote share transport controls.
+for (const el of [$("#np-title"), $("#np-thumb"), $("#np-expand")]) {
+  el.onclick = () => {
+    if (!document.body.classList.contains("remote")) return showTab("remote");
+    const id = Number($("#np").dataset.vid);
+    if (id) openDrawer(id);
+  };
+}
 {
-  const np = $("#np"), btn = $("#np-expand");
-  const set = (on) => { np.classList.toggle("expanded", on); btn.setAttribute("aria-expanded", String(on)); btn.title = on ? "Fewer controls" : "More controls"; localStorage.setItem("ctv.npExpanded", on ? "1" : ""); };
-  set(localStorage.getItem("ctv.npExpanded") === "1");
-  btn.addEventListener("click", () => set(!np.classList.contains("expanded")));
+  const np = $("#np");
   // keep the page's end clear of the bar, whatever its height
   new ResizeObserver(() => document.body.style.setProperty("--np-h", `${np.hidden ? 0 : np.offsetHeight}px`)).observe(np);
 }
-$("#np-queue").addEventListener("click", () => { const l = $("#np-queue-list"); l.hidden = !l.hidden; if (!l.hidden) renderQueue(); });
-$("#np-queue-list").addEventListener("click", async (e) => {
+$("#np-queue").addEventListener("click", () => {
+  const list = $("#np-queue-list");
+  list.hidden = !list.hidden;
+  $("#np-queue").setAttribute("aria-expanded", String(!list.hidden));
+  if (!list.hidden) renderQueue();
+});
+$("#np-queue-list").addEventListener("click", e => {
+  handleQueueClick(e).catch(err => toast(err.message, "error"));
+});
+async function handleQueueClick(e) {
   const rm = e.target.closest("[data-qrm]"), pl = e.target.closest("[data-qplay]");
   if (rm) onPlayer(await api(`/api/player/${state.tvId}/queue/remove/${rm.dataset.qrm}`, { method: "POST" }));
   if (pl) { await api(`/api/player/${state.tvId}/queue/remove/${pl.dataset.qplay}`, { method: "POST" }); playOnTv(Number(pl.dataset.qplay)); }
-  if (e.target.closest("[data-qclear]")) ctl("clear_queue");
+  if (e.target.closest("[data-qclear]")) {
+    const target = state.tvId;
+    if (await confirmAction("Remove all upcoming videos? The current video will keep playing.", "Clear queue") && target === state.tvId) ctl("clear_queue");
+  }
   if (e.target.closest("[data-qbrowser]")) {
     const ids = state.player[state.tvId]?.queue || [];
     const infos = await Promise.all(ids.map(videoInfo));
@@ -1475,7 +1597,7 @@ $("#np-queue-list").addEventListener("click", async (e) => {
     return;
   }
   renderQueue();
-});
+}
 
 // ---------- timers: start or stop playback on the TV later ----------
 state.timers = {};   // tv id -> pending timers (soonest first)
@@ -1744,20 +1866,25 @@ async function openDrawer(id) {
   const trimOpen = editTrim && state.trimOpen === id;
   const row = (k, val) => (val == null || val === "" || val === "–" ? "" : `<dt>${k}</dt><dd>${val}</dd>`);
   $("#drawer-body").innerHTML = `
-    <div class="hero">${done ? `<video controls preload="${editTrim ? "metadata" : "none"}" poster="${thumbUrl(v)}" src="/media/${v.id}${fileVer(v)}">${captionTrack(v)}</video>` : `<img src="${v.preview ? "/previews/" + esc(v.preview) : thumbUrl(v)}" alt="">`}</div>
+    <div class="hero">${done ? `<video controls preload="${editTrim ? "metadata" : "none"}" poster="${esc(thumbUrl(v))}" src="/media/${v.id}${fileVer(v)}">${captionTrack(v)}</video>` : `<img src="${v.preview && !reducedMotion.matches ? "/previews/" + esc(v.preview) : esc(thumbUrl(v))}" alt="">`}</div>
     <h2>${v.private ? "🔒 " : ""}${v.pinned ? "★ " : ""}${esc(v.title)}</h2>
     <div class="acts main">
       ${v.status === "failed" || v.status === "cancelled" ?  (ch ? `<button data-d="retry" class="primary">${v.stream_only ? "Retry" : "Retry download"}</button>` : "") : `<button data-d="play" class="primary">▶ Play on TV${v.status === "linked" ? " (not saved)" : start && done ? ` (from ${fmt.dur(start)})` : resumeAt ? ` (resume ${fmt.dur(resumeAt)})` : ""}</button>`}
       ${ch && v.stream_only && v.status !== "failed" ? '<button data-d="keep" title="Download it into the library">⤓ Download to library</button>' : ""}
-      ${resumeAt ? (start ? `<button data-d="continue" title="Resume where you stopped">⏯ Continue at ${fmt.dur(resumeAt)}</button>` : '<button data-d="start">⏮ From start</button>') : ""}
-      ${!["failed", "cancelled"].includes(v.status) && canDark(state.tvs.find((t) => t.id === state.tvId)) && !v.audio_only ? '<button data-d="dark" title="Play it on the TV with the screen off: sound only">🌑 Screen off</button>' : ""}
       ${state.me ? `<button data-d="later" data-saved="${v.later}">${v.later ? "✓ Saved for later" : "＋ Watch later"}</button>` : ""}
-      ${!["failed","cancelled"].includes(v.status) ? '<button data-d="next">Play next</button>' : ""}
       <button data-d="queue">＋ Queue</button>
-      ${!["failed", "cancelled"].includes(v.status) ? '<button data-d="timer" title="Play it on the TV later, at a time you choose">⏰ Play later…</button>' : ""}
       ${done ? '<button data-d="browser" title="Play in the browser player (the TV is not affected)">▶ Play in browser</button>' : ""}
       ${ch && ACTIVE.includes(v.status) ? `<button data-d="cancel">${v.stream_only ? "Stop streaming" : "Cancel download"}</button>` : ""}
     </div>
+    ${!["failed","cancelled"].includes(v.status) ? `<details>
+      <summary>More playback options</summary>
+      <div class="acts">
+        <button data-d="next">Play next</button>
+        <button data-d="timer">Play later…</button>
+        ${resumeAt ? (start ? `<button data-d="continue" title="Resume where you stopped">⏯ Continue at ${fmt.dur(resumeAt)}</button>` : '<button data-d="start">⏮ From start</button>') : ""}
+        ${canDark(state.tvs.find((t) => t.id === state.tvId)) && !v.audio_only ? '<button data-d="dark" title="Play it on the TV with the screen off: sound only">🌑 Screen off</button>' : ""}
+      </div>
+    </details>` : ""}
     <div class="acts second">
       ${done && ch && !v.external ? `<button data-d="captions">Subtitles${v.caption ? " · " + esc(v.caption.language) : "…"}</button>` : ""}
       ${v.caption && ch ? '<button data-d="uncaption">Remove subtitles</button>' : ""}
@@ -1783,7 +1910,7 @@ async function openDrawer(id) {
         ${v.external ? "" : `<button data-trim="cut" ${v.cutting ? "disabled" : ""} title="Replace the file with the chosen part (the original is kept until space runs low)">${v.cutting ? "✂ Cutting…" : "✂ Save cut…"}</button>`}
         <button data-trim="reset">Reset</button><button data-trim="save" class="primary" disabled>Save</button></div>
     </div>` : ""}
-    <dl>
+    <details><summary>Video information and ownership</summary><dl>
       ${trimmed(v) ? `<dt data-trim-info${trimOpen ? " hidden" : ""}>Part</dt><dd data-trim-info${trimOpen ? " hidden" : ""}>${trimText(v)}</dd>` : ""}
       ${v.cutting ? `<dt data-trim-info${trimOpen ? " hidden" : ""}>Cut</dt><dd data-trim-info${trimOpen ? " hidden" : ""}>✂ cutting…</dd>` : ""}
       ${v.original ? `<dt>Original</dt><dd>kept as <span class="muted">${esc(v.original.name)}</span>, ${fmt.size(v.original.filesize)} · removed first when space runs low
@@ -1807,14 +1934,19 @@ async function openDrawer(id) {
       ${row(state.me ? "Everyone" : "Played", `${v.play_count}× · last ${fmt.ago(v.last_played_at)}`)}
       ${row("Resume at", v.my_resume_position > 0 ? fmt.dur(v.my_resume_position) : "")}
       ${row("Source", esc(v.source))}
-    </dl>
+    </dl></details>
     ${(v.labels || []).length || state.me ? `<h3>Tags</h3><div class="tags dtags">${(v.labels || []).map((t) =>
       `<span class="chip ${t.source}" data-tag="${esc(t.name)}" title="${TAG_SOURCE[t.source] || ""} — click to show videos tagged ${esc(t.name)}">${esc(t.name)}${state.me ? `<button data-tag-rm="${esc(t.name)}" title="Remove from this video" aria-label="Remove">✕</button>` : ""}</span>`).join("")}
       ${state.me ? '<input id="d-tag-add" list="tag-list" placeholder="+ add tag" maxlength="40" autocomplete="off" title="Type a tag and press Enter">' : ""}</div>` : ""}
     ${v.tags && v.tags.length ? `<details class="kw"><summary>Keywords (${v.tags.length})</summary><div class="tags">${v.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join("")}</div></details>` : ""}
-    ${v.description ? `<h3>Description</h3><div class="desc">${esc(v.description)}</div>` : ""}
-    ${v.plays && v.plays.length ? `<h3>Play history</h3><table>${v.plays.map((p) => `<tr><td>${fmt.datetime(p.started_at)}</td><td>${esc(p.tv_name || "")}</td><td>${esc(p.user || "")}</td><td>up to ${fmt.dur(p.position)}</td></tr>`).join("")}</table>` : ""}`;
-  $("#drawer").hidden = false;
+    ${v.description ? `<details><summary>Description</summary><div class="desc">${esc(v.description)}</div></details>` : ""}
+    ${v.plays && v.plays.length ? `<details><summary>Play history</summary><table>${v.plays.map((p) => `<tr><td>${fmt.datetime(p.started_at)}</td><td>${esc(p.tv_name || "")}</td><td>${esc(p.user || "")}</td><td>up to ${fmt.dur(p.position)}</td></tr>`).join("")}</table></details>` : ""}`;
+  if ($("#drawer").hidden) {
+    drawerTrigger = document.activeElement;
+    $("#drawer").hidden = false;
+    $("#drawer-close").focus({preventScroll:true});
+    $("#drawer").scrollTop = 0;
+  }
   $("#drawer").dataset.id = id;
   $("#drawer").dataset.cutting = v.cutting ? "1" : "";
   if (state.role === "admin") fillOwnerSelect(v);
@@ -1907,7 +2039,14 @@ function trimEditor(v) {
   render();
 }
 $("#drawer-close").addEventListener("click", () => closeDrawer());
-function closeDrawer() { state.trimOpen = null; const vid = $("#drawer video"); if (vid) vid.pause(); $("#drawer").hidden = true; }
+let drawerTrigger;
+function closeDrawer() {
+  drawerSeq++;
+  state.trimOpen = null;
+  $("#drawer video")?.pause();
+  $("#drawer").hidden = true;
+  drawerTrigger?.focus({preventScroll:true});
+}
 $("#drawer-body").addEventListener("click", async (e) => {
   const more = e.target.closest("[data-more]");
   if (more) {
@@ -1975,7 +2114,7 @@ $("#drawer-body").addEventListener("click", async (e) => {
         $("#drawer .trim").hidden = !open;
         $$("#drawer [data-trim-info]").forEach((el) => (el.hidden = open));
         b.textContent = open ? "✂ Close editor" : "✂ Edit";
-        if (open) $("#drawer .trim").scrollIntoView({ block: "nearest", behavior: "smooth" });
+        if (open) $("#drawer .trim").scrollIntoView({ block: "nearest", behavior: reducedMotion.matches ? "instant" : "smooth" });
         return;
       }
       case "browser": browserPlay([id]); return;
@@ -1990,7 +2129,7 @@ $("#drawer-body").addEventListener("click", async (e) => {
         await api(`/api/videos/${id}`, { method: "PATCH", body: { private: false } }); refreshMe(); break;
       case "uncut": if (!confirm("Put the original file back? The cut file is deleted; the start and end points from before the cut are restored.")) return;
         await api(`/api/videos/${id}/uncut`, { method: "POST" }); toast("Original restored", "ok", 2000); break;
-      case "delete": if (!confirm(v.external ? "Remove from the library? The file on the server is kept (a rescan adds it back)." : v.status === "linked" ? "Remove this video from the library? It was played without saving, so there is no file." : "Delete this video and its file?")) return; await api(`/api/videos/${id}`, { method: "DELETE" }); closeDrawer(); scheduleReload(); return;
+      case "delete": if (!await confirmAction(v.external ? "Remove from the library? The file on the server is kept (a rescan adds it back)." : v.status === "linked" ? "Remove this video from the library? It was played without saving, so there is no file." : "Delete this video and its file?")) return; await api(`/api/videos/${id}`, { method: "DELETE" }); closeDrawer(); scheduleReload(); return;
     }
     if (["move", "pin", "rename", "cancel", "private", "share"].includes(b.dataset.d)) { openDrawer(id); scheduleReload(); }
   } catch (err) { toast(err.message, "error"); }
@@ -2222,7 +2361,7 @@ function renderUpdates(st) {
   }).join("") || '<p class="muted">No updates yet.</p>';
   if (st.log) $("#upd-log").textContent = st.log.join("\n");
   const tab = $('.tabs [data-tab="settings"]');
-  tab.innerHTML = "Settings" + (avail.length || rn ? ' <span class="pill" title="Updates">●</span>' : "");
+  tab.classList.toggle("has-updates", !!(avail.length || rn));
 }
 $("#upd-policy").addEventListener("change", async (e) => {
   try { await api("/api/settings", { method: "PUT", body: { update_policy: e.target.value } }); toast("Saved", "ok", 1500); loadUpdates(); }
@@ -2494,7 +2633,7 @@ $("#users-rows").addEventListener("click", async (e) => {
   const self = id === state.me.id;
   try {
     if (b.dataset.u === "quota") {
-      const v = prompt(`Private space for ${name}, in MB.\nLeave empty for the default (Settings → Access).`, ""); if (v === null) return;
+      const v = prompt(`Private space for ${name}, in MB.\nLeave empty for the default (Settings → Advanced → Access).`, ""); if (v === null) return;
       const mb = v.trim() === "" ? -1 : Math.round(Number(v));
       if (Number.isNaN(mb) || mb < -1) { toast("Enter a number of MB", "error"); return; }
       await api(`/api/users/${id}`, { method: "PATCH", body: { private_quota_mb: mb } });
@@ -2509,8 +2648,8 @@ $("#users-rows").addEventListener("click", async (e) => {
       if (self) { location.reload(); return; }
     }
     if (b.dataset.u === "delete") {
-      if (!confirm((self ? "Remove your own account? You will be signed out." : `Remove ${name}?`) +
-        "\n\nTheir 🔒 private videos are deleted. Their shared videos stay in the library (then only admins can change them).")) return;
+      if (!await confirmAction((self ? "Remove your own account? You will be signed out." : `Remove ${name}?`) +
+        "\n\nTheir 🔒 private videos are deleted. Their shared videos stay in the library (then only admins can change them).", "Remove user")) return;
       await api(`/api/users/${id}`, { method: "DELETE" });
       if (self) { location.reload(); return; }
     }
@@ -2557,12 +2696,23 @@ const loadFacetsSoon = () => { clearTimeout(facetTimer); facetTimer = setTimeout
 // ---------- keyboard ----------
 document.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;   // Esc closes the dialog itself
-  if (e.key === "Escape") { if ($(".menu:not([hidden])")) closeMenus(); else if (!$("#drawer").hidden) closeDrawer(); else if (state.selected.size || state.allMatching) { state.selected.clear(); state.allMatching = false; renderLibrary(); } }
+  if (e.key === "Escape" && document.body.classList.contains("nav-open")) {
+    $("#nav-more").click();
+    $("#nav-more").focus();
+    return;
+  }
+  if (e.key === "Escape") {
+    const menu = $(".menu:not([hidden])");
+    if (menu) { closeMenus(); menu.previousElementSibling.focus(); }
+    else if (!$("#drawer").hidden) closeDrawer();
+    else if (!$("#tree").hidden && isPhone()) { setTreeSide(false); $("#tree-toggle").focus(); }
+    else if (state.selected.size || state.allMatching) { state.selected.clear(); state.allMatching = false; renderLibrary(); }
+  }
   if (e.key === "/" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) { e.preventDefault(); showTab("library"); $("#q").focus(); }
 });
 
 // ---------- boot ----------
-const home = setupHome({ $, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer, toast, refreshPlayer,
+const home = setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer, toast, refreshPlayer,
   openLibrary(filters) {
     state.filters = filters; state.allMatching = false;
     state.q = ""; $("#q").value = ""; playlistSort(); syncToolbar(); persist(); showTab("library"); if (filters.playlist) loadLibrary();
@@ -2578,11 +2728,15 @@ const home = setupHome({ $, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer
   $("#show-streams").checked = showStreams();
   state.role = st.user ? (st.user.is_admin ? "admin" : "user") : "guest";
   document.body.dataset.role = state.role;
-  $("#me-btn").textContent = st.user ? "👤 " + st.user.username : "Sign in";
+  const account = $("#me-btn");
+  account.title = st.user ? st.user.username : "Sign in";
+  account.setAttribute("aria-label", account.title);
+  account.innerHTML = icon("account") + "<span>" + esc(account.title) + "</span>";
   showMyUsage();
   syncToolbar();
   initHelp();
   connectEvents();
+  $("main").insertAdjacentHTML("afterbegin", '<div id="loading">' + placeholders + '</div>');
   await loadTvs();
   const jobs = await api("/api/jobs").catch(() => []);
   jobs.forEach((j) => state.jobs.set(j.video_id, j));
@@ -2593,6 +2747,7 @@ const home = setupHome({ $, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer
   if (!fromHash) await loadLibrary();
   if (state.tvId) refreshPlayer(state.tvId);
   if (state.role === "admin") loadUpdates();
+  $("#loading").remove();
   const tab = location.hash.slice(1);
-  showTab(!fromHash && ["home", "remote", "library", "tvs", "settings", "help", "logs"].includes(tab) ? tab : fromHash ? "library" : "home");
+  showTab(!fromHash && validTab(tab) ? tab : fromHash ? "library" : "home");
 })();

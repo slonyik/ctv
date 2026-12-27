@@ -32,9 +32,9 @@ The **Send from phone** tab in the web UI shows the same instructions with your 
   visit after the update. Whoever gets there first becomes admin, so do it right away.
 - **Add people:** *Settings → Users → Add user*. A **user** can do everything except settings, TVs setup, updates,
   logs, restart, backup and user management. Tick *Admin* to give someone those too.
-- **Your account:** the 👤 button at the top right: change your password or sign out. Changing a password signs
+- **Your account:** the account button with your name (bottom of the sidebar; under **More** on a phone): change your password or sign out. Changing a password signs
   you out on your other devices.
-- **Guest mode:** *Settings → Access*. People who are not signed in can then browse and play, but not send links or
+- **Guest mode:** *Settings → Advanced → Access*. People who are not signed in can then browse and play, but not send links or
   change anything. Off by default.
 - **Shortcuts and scripts** use your **API token** instead of a password (see below). The *Send from phone* tab
   shows it. **Make a new token** if it leaks: the old one stops working at once.
@@ -50,12 +50,12 @@ The **Send from phone** tab in the web UI shows the same instructions with your 
   the admins see the video; it shows 🔒 in the library.
 - **Later:** open the video and press **🔒 Make private**, or **Share with everyone** to show it to all users again.
 - **Private space:** private videos are kept apart and count toward your private space (1 GB unless the admin
-  changed it). The 👤 menu shows how much is used. When it is full, CTV refuses new private downloads: share or
+  changed it). The account menu shows how much is used. When it is full, CTV refuses new private downloads: share or
   delete one first. Shared videos don't count.
 - **Who can change what:** every video belongs to whoever sent it. Others can play it, but only you and the admins
   can rename, move, pin, delete or share it.
 - **Playing on the TV:** private videos play on the TV like any other. The TV is shared, so people in the room see
-  it; other users' screens show only "🔒 Private video" in the now-playing bar.
+  it; other users' screens show only "🔒 Private video" in the player bar and Remote.
 
 ## Play, queue or just download a video from my phone
 
@@ -73,36 +73,35 @@ Every link is sent with one of three **actions**:
 dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser menu gives you a one-tap icon.
 
 **Good to know**
-- **Queue:** the queue is shown in the **Queue** panel of the now-playing bar at the bottom, where you can remove
+- **Queue:** the queue is in **Remote** (or **Queue** in the player bar at the bottom), where you can reorder or remove
   items or play one now. The TV moves to the next item when a video ends. Pressing stop on the TV remote does not skip ahead.
 - **Download only:** at most two background downloads run at a time (`CTV_MAX_DOWNLOADS`), and the rest wait their
   turn. *Play now* always starts immediately. Pressing Play on a video that is still downloading streams what has arrived so far.
-- **Watch on the phone or PC instead:** select videos in the library (or open the TV's **Queue** panel) and press
+- **Watch on the phone or PC instead:** select videos in the library (or use **Play queue in browser** in Remote) and press
   **▶ Play in browser**. They play in order in the web page; the TV is not affected. Videos still downloading are skipped.
 - **TV is off?** *Play now* turns it on first (wake-on-LAN) and starts the video once it is up, typically 10–30 s later.
   On LG, enable *Settings → General → Devices → "Turn on via Wi-Fi"* on the TV. You can switch this off in CTV's Settings.
-- **Done watching?** ⏻ in the now-playing bar (or *Turn off* on the TVs page) stops playback, remembers the position
+- **Done watching?** the power button in **Remote** (or *Turn off* on the TVs page) stops playback, remembers the position
   and turns a paired LG TV off.
 - **Playlists:** a playlist link with *play* plays the first video and queues the rest. With *queue* or *download*
   it queues or downloads every video.
 
 ## Start or stop playing later (timers, sleep timer)
 
-- **Play something later:** open the video (or select videos) and press **⏰ Play later…**. Choose *in N min* or *at* a
+- **Play something later:** open the video and choose **More playback options → Play later…** (or select videos and press **⏰ Play later…**). Choose *in N min* or *at* a
   date and time. At that time it replaces the TV queue and starts; the TV is turned on if it is off.
 - **Play a playlist later:** open the playlist (*Filters → Playlist*) and press **⏰ Play later…** in its bar. It plays the
   playlist as it is at that time, in its order: videos you add or remove meanwhile count. Deleting the playlist removes
   its timers.
-- **Sleep timer:** press **⏰** in the now-playing bar and choose **Stop**: in N minutes, at a time, *when this video
+- **Sleep timer:** press **Timers** in **Remote** and choose **Stop**: in N minutes, at a time, *when this video
   ends* or *when the queue ends*. Tick *also turn the TV off* to switch it off too.
-- **Start the queue later:** ⏰ in the now-playing bar → *Start playing* plays what is queued on the TV at that time.
+- **Start the queue later:** **Timers** in Remote → *Start playing* plays what is queued on the TV at that time.
 - **Every day / weekdays:** choose *at*, then *every day*, *Mon–Fri*, *Sat–Sun* or *on days…* and a time, e.g. the
-  Morning playlist Mon–Fri at 07:00, or a sleep stop every night at 23:30. It stays until you cancel it (🔁 in the
-  now-playing bar).
+  Morning playlist Mon–Fri at 07:00, or a sleep stop every night at 23:30. It stays until you cancel it (🔁 next to **Timers**).
 - **Reuse a timer:** fill it in and press **Save…** and give it a name. Under **Saved timers**, **Set** sets it again
   (a *30 min* sleep timer counts from when you press Set; *at 07:00* means the next 07:00). Only who saved it (or an
   admin) can delete it.
-- The pending timers are listed in the same dialog (and the next one in the now-playing bar); *Cancel* removes one.
+- The pending timers are listed in the same dialog (and the next one next to **Timers**); *Cancel* removes one.
   Pressing Stop yourself cancels a *when it ends* timer.
 
 ## Watch a video without keeping it
@@ -121,13 +120,13 @@ The video stays in the library as a dimmed card marked **Not saved**, with its t
 ## Listen with a black screen (music, podcasts, sleep)
 
 Two ways:
-- **🌑 Screen off** (LG TVs, paired): press 🌑 in the now-playing bar while something plays. The sound goes on, the screen
-  turns black; press 🌑 again (or any button on the remote) to bring the picture back. *🌑 Screen off* in a video's
+- **🌑 Screen off** (LG TVs, paired): press the moon button in **Remote** while something plays. The sound goes on, the screen
+  turns black; press it again (or any button on the remote) to bring the picture back. *More playback options → Screen off* in a video's
   details starts it that way. The screen stays off for the rest of the queue and comes back on when you press Stop or
   the queue ends. A start timer can do the same (*🌑 with the screen off*) — e.g. music at night with a stop timer.
-- **🎵 Audio only** (any TV): tick 🎵 next to the link box before sending. CTV fetches only the sound and sends the TV a
+- **🎵 Audio only** (any TV): open **Send options** (beside the link box) and tick **Audio only** before sending. CTV fetches only the sound and sends the TV a
   black picture with it, so it downloads a fraction of the data and the saved file is small. The card shows 🎵. The
-  same link without 🎵 is a separate, full video. From a phone shortcut or curl add `audio_only=true`.
+  same link without Audio only is a separate, full video. From a phone shortcut or curl add `audio_only=true`.
 
 ## Pick up where I left off, save videos for later
 
@@ -154,7 +153,7 @@ theirs. **More** has the TVs, your account and the admin pages.
 
 ## Get new videos from a channel automatically
 
-*Home → Subscriptions*: paste a public channel or playlist link (for a channel with several tabs, its *Videos* page).
+**Subscriptions** (in the sidebar; under **More** on a phone): paste a public channel or playlist link (for a channel with several tabs, its *Videos* page).
 Tick **Download new videos** to have new uploads downloaded into the shared library; otherwise the list is there for you
 to pick from. CTV checks at startup and about every hour, looking at the newest 30 entries. Subscriptions are personal,
 and unfollowing keeps what was already downloaded. If one video can't be downloaded, the subscription shows the error
@@ -221,7 +220,7 @@ enabled on the TV. Turn off needs a paired LG TV. You usually don't need *Turn o
 
 ## A video says "Sign in to confirm…", is age-restricted, or fails with 403
 
-Give CTV your sign-in for that site: **👤 → Site sign-ins → ＋ Add sign-in**.
+Give CTV your sign-in for that site: **your account button → Site sign-ins → ＋ Add sign-in**.
 1. Name it (e.g. *YouTube*) and enter the sites: `youtube.com youtu.be`.
 2. Sign in to the site in your browser and get the cookies, either
    - with a browser extension that exports a **cookies.txt** (e.g. "Get cookies.txt LOCALLY"): *Load cookies.txt…*
@@ -282,7 +281,7 @@ Use either Docker or systemd, not both: they share port 8000. To switch to Docke
 sudo systemctl disable --now ctv.service ctv-ytdlp-update.timer
 ```
 
-**From the web UI:** *Settings → Danger zone → Full restart…* restarts CTV in any setup.
+**From the web UI:** *Settings → Advanced → Danger zone → Full restart…* restarts CTV in any setup.
 It cancels downloads in progress and may interrupt playback, so you must type `RESTART` to confirm.
 Use it when something is stuck.
 
@@ -309,13 +308,13 @@ Open the **Logs** tab. It follows live by default.
   Debug logging switches itself off at the next restart.
 - **Why did CTV restart, or roll back an update?** Set *Area* to **Updates & restarts**. Entries from before the restart are
   shown above the "current run" marker.
-- **Quick health check?** *Settings → Playback diagnostics* (admins) checks the TVs, disk space and installed components,
+- **Quick health check?** *Settings → Playback → Playback diagnostics* (admins) checks the TVs, disk space and installed components,
   and lists the ten latest failed downloads; pick one to see it and retry.
 - **Sharing a problem?** Use **Download log** to get the whole log file (`data/logs/ctv.log`, plus older rotated files).
 
 ## Back up my settings, or move CTV to another server
 
-**Back up:** *Settings → Backup & restore configuration → Export configuration*. The browser downloads
+**Back up:** *Settings → Backup → Export configuration*. The browser downloads
 `ctv-config-<date>.json` with your settings, TVs and library folder names.
 
 **Restore or copy to another server:** on the target CTV, press **Import configuration…** and pick the file. A preview

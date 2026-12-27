@@ -122,8 +122,7 @@ def test_captions(home, monkeypatch):
     assert h.c.get(f"/captions/p/test-key/{vid}.srt").text == "1"
 
 
-def test_mobile_and_desktop(home, monkeypatch):
-    pw = pytest.importorskip("playwright.sync_api")
+def test_mobile_and_desktop(home, monkeypatch, browser_page):
     monkeypatch.setattr(captions, "languages", lambda url: [{"code": "hu", "name": "Hungarian"}])
 
     async def retrieve(url, language):
@@ -134,10 +133,40 @@ def test_mobile_and_desktop(home, monkeypatch):
     watch.started(h.db, h.uid, h.ids[0])
     watch.save_position(h.db, h.uid, h.ids[0], 95)
     h.s.player.session(h.tid).queue = h.ids[1:]
+    page = browser_page
+    page.goto("http://testserver/")
+    page.locator("[data-resume]").wait_for()
+    assert page.is_visible("#send-sum") and "Room" in page.inner_text("#send-sum")
+    page.locator("[data-addbtn]").first.click()
+    page.locator("[data-removebtn]").wait_for()
+    page.click("[data-resumebtn]")
+    page.locator("[data-resume]").wait_for(state="hidden")
+    page.click("#mobile-nav [data-goto=remote]")
+    page.locator(".skip").first.wait_for()
+    page.locator("[data-move='1']").first.click()
+    page.wait_for_selector(".qi:first-of-type [data-qplay='3']")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.click("#remote-head [data-goto=home]")
+    page.click("#nav-more")
+    page.click("[data-tab=settings]")
+    page.click("#diagnostics summary")
+    page.locator("#health-result h3").first.wait_for()
+    page.set_viewport_size({"width": 1300, "height": 800})
+    page.click("[data-tab=library]")
+    page.locator(".card").first.wait_for()
+    page.locator(".card .info").first.click()
+    page.click("[data-d=captions]")
+    page.click("#caption-picker button[value=save]")
+    page.locator("#drawer video track[srclang=hu]").wait_for(state="attached")
+
+
+@pytest.fixture
+def browser_page(home):
+    pw = pytest.importorskip("playwright.sync_api")
     with pw.sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=os.getenv("CTV_TEST_CHROMIUM"))
-        page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
-        page.set_default_timeout(4000)
+        page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, reduced_motion="reduce")
+        page.set_default_timeout(5000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
 
@@ -145,38 +174,139 @@ def test_mobile_and_desktop(home, monkeypatch):
             req = r.request
             if req.url.endswith("/api/events"):
                 return r.fulfill(status=204)
-            response = h.c.request(req.method, req.url, content=req.post_data_buffer,
-                                   headers={"content-type": "application/json"})
+            response = home.c.request(req.method, req.url, content=req.post_data_buffer,
+                                      headers={"content-type": "application/json"})
             r.fulfill(status=response.status_code, body=response.content,
                       content_type=response.headers.get("content-type", "text/plain"))
 
         page.route("**/*", route)
-        page.goto("http://testserver/")
-        page.locator("[data-resume]").wait_for()
-        assert "Room" in page.inner_text("#send-sum")
-        page.locator("[data-addbtn]").first.click()
-        page.locator("[data-removebtn]").wait_for()
-        page.click("[data-resumebtn]")
-        page.locator("[data-resume]").wait_for(state="hidden")
-        page.click("#mobile-nav [data-goto=remote]")
-        page.locator(".skip").first.wait_for()
-        page.locator("[data-move='1']").first.click()
-        page.wait_for_selector(".qi:first-of-type [data-qplay='3']")
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.click("#remote-head [data-goto=home]")
-        page.click("#nav-more")
-        page.click("[data-tab=settings]")
-        page.click("#diagnostics summary")
-        page.locator("#health-result h3").first.wait_for()
-        page.set_viewport_size({"width": 1300, "height": 800})
-        page.click("[data-tab=library]")
-        page.locator(".card").first.wait_for()
-        page.locator(".card .info").first.click()
-        page.click("[data-d=captions]")
-        page.click("#caption-picker button[value=save]")
-        page.locator("#drawer video track[srclang=hu]").wait_for(state="attached")
-        assert not errors, errors
+        yield page
         browser.close()
+        assert not errors, errors
+
+
+def test_responsive_navigation(home, browser_page):
+    h, page = home, browser_page
+    vid = h.ids[0]
+    h.db.update("videos", vid, {"title": "Long" * 100, "thumb": "missing.jpg"})
+    watch.started(h.db, h.uid, vid)
+    watch.save_position(h.db, h.uid, vid, 95)
+    h.s.player.session(h.tid).queue = [vid, h.ids[1]]
+    page.goto("http://testserver/")
+    page.wait_for_selector(".feature")
+    page.tap("#send-more")
+    page.wait_for_selector("#send-tv")
+    page.tap("#send-more")
+    page.tap(".feature .card-menu")
+    page.tap("#video-actions [value=later]")
+    page.wait_for_selector("[data-removebtn]")
+    page.tap("#nav-more")
+    page.tap("[data-tab=later]")
+    page.wait_for_selector("#tab-later article")
+    page.tap("#nav-more")
+    page.tap("[data-tab=history]")
+    page.wait_for_selector("#tab-history article")
+    page.tap("#nav-more")
+    page.tap("[data-tab=subscriptions]")
+    page.wait_for_selector("#follow")
+    page.tap("#np-title")
+    page.wait_for_selector("body.remote .qi")
+    page.tap("[data-qclear]")
+    page.keyboard.press("Escape")
+    assert page.locator(".qi").count() == 2
+
+    overflow = []
+
+    def check(view):
+        if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
+            overflow.append((width, view, page.evaluate("""Array.from(document.querySelectorAll('body *'))
+                .filter(e => e.getBoundingClientRect().right > innerWidth + 1)
+                .slice(0,5).map(e => e.id || e.className || e.tagName)""")))
+
+    for width in (320, 390, 768, 1024, 1440, 1920):
+        page.set_viewport_size({"width": width, "height": 850})
+        for tab in ("remote", "home", "library", "settings"):
+            page.evaluate("name => location.hash = name", tab)
+            page.wait_for_selector("body.remote" if tab == "remote" else "#tab-" + tab)
+            if tab == "home":
+                page.wait_for_selector(".feature")
+            if tab == "library":
+                if page.is_visible("#tb-more") and page.get_attribute("#tb-more", "aria-expanded") == "false":
+                    page.tap("#tb-more")
+                if not page.is_visible("#filters"):
+                    page.tap("#filters-toggle")
+                page.wait_for_selector("#filters")
+            if tab == "settings":
+                for section in ("Playback", "Library", "Storage", "TVs", "Users", "Updates", "Backup", "Advanced"):
+                    page.click(f'[data-section="{section}"]')
+                    check(section)
+            check(tab)
+            if tab == "remote":
+                assert page.locator(".queue-title").first.bounding_box()["height"] < 50
+    assert not overflow, overflow
+    page.click("#collapse")
+    page.reload()
+    page.wait_for_selector("body.compact #sections")
+    page.keyboard.press("/")
+    assert page.evaluate("document.activeElement.id") == "q"
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.matches(':focus-visible')")
+    assert page.locator(".card").first.evaluate("e => getComputedStyle(e).transitionDuration") == "0s"
+    page.locator(".card-menu:visible").first.press("Enter")
+    page.wait_for_selector("#video-actions")
+    page.keyboard.press("Escape")
+    page.click("#view-list")
+    page.locator("tr.item .item-title").first.press("Enter")
+    page.wait_for_selector("#drawer")
+    page.click("#drawer summary:text('More playback options')")
+    assert page.is_visible("[data-d=next]")
+    page.keyboard.press("Escape")
+    page.click("#view-tree")
+    page.locator(".tnode .item-title").first.press("Enter")
+    page.wait_for_selector(".tnode [aria-expanded=false]")
+
+
+def test_library_sizes_and_roles(home, browser_page):
+    h, page = home, browser_page
+    h.c.put("/api/settings", json={"guest_access": True})
+    creds = {"username": "member", "password": "password"}
+    assert h.c.post("/api/users", json=creds).is_success
+    h.c.cookies.clear()
+    h.db.run("DELETE FROM videos")
+    page.goto("http://testserver/#settings")
+    page.wait_for_selector("body[data-role=guest] #empty")
+    page.tap("#nav-more")
+    for selector in ("#send", "[data-tab=later]", "[data-tab=settings]"):
+        assert not page.is_visible(selector)
+    page.tap("#nav-more")
+    page.route(f"**/api/player/{h.tid}", lambda r: r.fulfill(json={"tv_id": h.tid, "online": False}))
+    page.tap("#mobile-nav [data-goto=remote]")
+    page.wait_for_selector("body.remote #np-play:disabled")
+    page.wait_for_selector("#np-state:text('Offline')")
+    assert not page.is_visible("#np-off")
+    assert h.c.post("/api/auth/login", json=creds).is_success
+    for i in range(215):
+        h.db.insert("videos", dict(url=f"https://example.org/{i}", title=f"Video {i}",
+                                   status="done", duration=300, created_at=now()))
+    page.goto("http://testserver/?member#library")
+    page.wait_for_selector("body[data-role=user] .card")
+    page.tap("#nav-more")
+    assert page.is_visible("[data-tab=later]")
+    assert not page.is_visible("[data-tab=settings]")
+    page.tap("#nav-more")
+    page.evaluate("scrollTo(0, document.body.scrollHeight)")
+    page.wait_for_function("document.querySelectorAll('.card').length === 215")
+    page.fill("#q", "Video 214")
+    page.wait_for_function("document.querySelectorAll('.card').length === 1")
+    page.once("dialog", lambda dialog: dialog.accept("A saved search"))
+    page.select_option("#view-pick", "save")
+    page.wait_for_selector("#view-pick option:text('A saved search')", state="attached")
+    page.tap("#nav-more")
+    page.tap("[data-tab=history]")
+    page.wait_for_selector("#tab-history .empty")
+    page.tap("#mobile-nav [data-goto=library]")
+    assert page.input_value("#q") == "Video 214"
+    assert page.inner_text("#view-pick option:checked") == "A saved search"
 
 
 def test_personal_lists_and_private_queue(home):

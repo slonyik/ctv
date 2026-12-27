@@ -141,6 +141,16 @@ class Scanner:
                 known = {r["path"]: r for r in self.db.all(
                     "SELECT id, path, filesize, file_mtime, status FROM videos WHERE external=1")}
                 todo: list[tuple[int, str]] = []
+                # A folder that is there but holds no video while the library has some from it: most likely a mount
+                # point whose disk or share is gone (an empty directory is left behind). Keep its entries.
+                for root in roots:
+                    if root not in errors and not any(v[2] == root for v in found.values()):
+                        held = sum(1 for p in known if root_of(p, roots) == root)
+                        if held:
+                            errors[root] = (f"folder is empty (not mounted?): its {held} video"
+                                            f"{'' if held == 1 else 's'} stay in the library")
+                            log.warning("Scan: %s is empty but %s videos came from it: keeping them (not mounted?)",
+                                        root, held)
 
                 for path, row in known.items():
                     root = root_of(path, roots)

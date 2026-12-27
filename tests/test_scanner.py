@@ -99,6 +99,17 @@ def test_scan_indexes_in_place(setup):
     assert wait_scan(c)["removed"] == 0
     assert c.get("/api/videos").json()["total"] == 2
 
+    # an empty mount point left behind (the disk or share is gone) is unavailable too, not "every file deleted"
+    lib.mkdir()
+    c.post("/api/scan")
+    st = wait_scan(c)
+    assert st["removed"] == 0 and "not mounted" in next(r for r in st["roots"] if r["path"] == str(lib))["error"]
+    assert c.get("/api/videos").json()["total"] == 2
+    lib.rmdir()
+    shutil.move(str(lib) + "_offline", str(lib))   # back: the scan finds its files where they were
+    c.post("/api/scan")
+    assert wait_scan(c)["removed"] == 0 and c.get("/api/videos").json()["total"] == 2
+
     # removing the folder from settings unlists its videos
     c.put("/api/settings", json={"scan_folders": ""})
     time.sleep(0.3)

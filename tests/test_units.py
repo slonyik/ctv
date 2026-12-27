@@ -121,6 +121,9 @@ def sdb(tmp_path):
         ("Pomaly pečené kurá", "Kuchyňa Lidla", ""),
         ("Holiday trip", "Travel", "we cooked pasta on the beach"),
         ("Pasta night", "Food", ""),
+        ("Nene Royal live", "", ""),
+        ("Rock Bottom by NeneRoyal", "", ""),
+        ("[4K] Nene in Bangkok", "", ""),
     ]:
         d.insert("videos", {"url": "https://x/" + title, "title": title, "channel": channel, "description": desc,
                             "status": "done", "created_at": t, "filesize": 1})
@@ -166,6 +169,19 @@ def test_search_phrase_exclude_and_fields(sdb):
     assert library.Filter.from_dict({"match": "bogus", "field": "nope"}).match == "words"
 
 
+def test_search_string_starts_with(sdb):
+    assert set(search(sdb, "nene", field="title")) == {"Nene Royal live", "Rock Bottom by NeneRoyal", "[4K] Nene in Bangkok"}
+    assert search(sdb, "nene", match="begins", field="title") == ["Nene Royal live"]   # "[4K]" doesn't count
+    assert search(sdb, "nene royal", match="begins") == ["Nene Royal live"]
+    assert search(sdb, "[4k] nene", match="begins") == ["[4K] Nene in Bangkok"]          # unless typed
+    assert search(sdb, "pomaly pecene", match="begins") == ["Pomaly pečené kurá"]        # accents ignored
+    assert search(sdb, "kuch", match="begins", field="channel") == ["Pomaly pečené kurá"]
+    assert search(sdb, "jul", match="begins", field="tags") == ["Pasta night"]
+    assert search(sdb, "nene -live", match="begins") == []
+    assert search(sdb, "100%", match="begins") == []                                      # taken literally
+    assert library.parse_search("a b -c", "begins") == [library.Term("a b", True), library.Term("c", False, True)]
+
+
 def test_search_best_match(sdb):
     assert search(sdb, "pasta", sort="relevance") == ["Pasta night", "Holiday trip"]   # title before description
-    assert len(search(sdb, "", sort="relevance")) == 6                              # no search: newest first
+    assert len(search(sdb, "", sort="relevance")) == 9                              # no search: newest first

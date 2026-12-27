@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field, fields, replace
 
 from . import access, tagging
-from .db import DB, decode_video
+from .db import DB, decode_video, fold
 
 SORTS = {
     "added": "v.created_at",
@@ -134,6 +134,7 @@ _BY_NAME = "name IN ({qs})"   # tags.name is COLLATE NOCASE
 _WORD = "(name LIKE ? || '%' ESCAPE '\\' OR name LIKE '% ' || ? || '%' ESCAPE '\\')"
 _PREFIX = "(name = ? OR name LIKE ? || '%' ESCAPE '\\')"
 _CONTAINS = "name LIKE ? ESCAPE '\\'"
+_FOLDED = "fold(name) LIKE ? ESCAPE '\\'"
 
 
 def _tag_names_sql(names: list[str]) -> tuple[str, list]:
@@ -145,7 +146,7 @@ def _like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-MATCHES = ("words", "contains", "phrase")
+MATCHES = ("words", "begins", "contains", "phrase")
 FIELDS = ("any", "title", "channel", "tags")
 _FTS_COLS = {"any": "{title channel description tags}", "title": "{title}", "channel": "{channel}", "tags": "{tags}"}
 _LIKE_COLS = {"any": ("title", "channel", "description", "tags"), "title": ("title",), "channel": ("channel",), "tags": ("tags",)}
@@ -172,7 +173,7 @@ def parse_search(text: str, match: str = "words") -> list[Term]:
             body, neg, phrase = m.group(4).strip('"'), bool(m.group(3)), False
         if body.strip().strip("-"):   # a lone - is no term
             terms.append(Term(body.strip(), phrase, neg))
-    if match == "phrase":
+    if match in ("phrase", "begins"):   # one text: the phrase, or what the title/channel/tag starts with
         pos = [t.text for t in terms if not t.neg]
         terms = ([Term(" ".join(pos), True)] if pos else []) + [t for t in terms if t.neg]
     return terms
@@ -181,6 +182,15 @@ def parse_search(text: str, match: str = "words") -> list[Term]:
 def _term_sql(t: Term, match: str, fld: str) -> tuple[str, list] | None:
     """One search term as `(v.id IN …)`: in the chosen columns, or (in = any or tags) in a tag name."""
     tags = fld in ("any", "tags")
+    if match == "begins":   # the whole title / channel / tag name starts with the text (case, accents ignored)
+        pat = _like(fold(t.text)) + "%"
+        cols = {"any": ("title", "channel"), "title": ("title",), "channel": ("channel",), "tags": ()}[fld]
+        parts = [f"fold(v.{c}) LIKE ? ESCAPE '\\'" for c in cols]
+        args = [pat] * len(cols)
+        if tags:
+            parts.append(f"v.id IN ({_TAGGED.format(cond=_FOLDED)})")
+            args.append(pat)
+        return "(" + " OR ".join(parts) + ")", args
     if match == "contains":
         s = t.text
         if len(s) >= 3:   # the trigram index needs 3 characters
@@ -239,7 +249,8 @@ def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None
     text, hashtags = split_query(f.q)
     # each term (word or "phrase") is in the chosen columns or a tag; -terms are left out
     for t in parse_search(text, f.match):
-        if c := _term_sql(t, f.match, f.field):
+        mode = "words" if t.neg and f.match == "begins" else f.match   # -word leaves out a word anywhere in it
+        if c := _term_sql(t, mode, f.field):
             where.append(("NOT " if t.neg else "") + c[0])
             args += c[1]
     for t in hashtags:    # #tag: a tag with that name, or one starting with it

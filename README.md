@@ -171,8 +171,10 @@ watched (by you or by anyone), minimum quality, visibility, owner, playlist, pin
 
 **Search.** Every word must match. By default a word matches the start of a word ("ram" finds *Ramsay*). While you
 search, two selectors appear next to the box:
-- *Match*: *Starts with*, *Contains* (any part of a word: "ramsey" finds *GordonRamsey.Ultimate…*; case and accents
-  ignored, via a trigram FTS5 index), or *Exact phrase*.
+- *Match*: *Word starts with* (any word: "nene" finds *Rock Bottom by **Nene**Royal*), *String starts with* (the whole
+  title, channel or tag: "nene" finds only *Nene Royal…*; leading brackets and quotes are skipped), *Contains* (any part
+  of a word: "ramsey" finds *GordonRamsey.Ultimate…*, via a trigram FTS5 index) or *Exact phrase*. Case and accents
+  are ignored in all of them.
 - *In*: *Anywhere*, *Title*, *Channel* or *Tags*.
 
 In any mode, `"two words"` matches a phrase and `-word` leaves out videos that have it. The sort switches to

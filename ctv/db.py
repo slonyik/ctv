@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -368,6 +369,15 @@ SCHEMA = [
 ]
 
 
+_OPENERS = " \t[({<\"'„“‘«‹¿¡-–—|#*"
+
+
+def fold(text: str | None) -> str:
+    """For "starts with" search: lower case, no accents, no leading spaces or opening brackets/quotes."""
+    s = unicodedata.normalize("NFKD", (text or "").casefold())
+    return "".join(c for c in s if not unicodedata.combining(c)).lstrip(_OPENERS)
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -376,6 +386,7 @@ class DB:
     def __init__(self, path: Path | str):
         self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
+        self.conn.create_function("fold", 1, fold, deterministic=True)
         self.lock = threading.RLock()
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")

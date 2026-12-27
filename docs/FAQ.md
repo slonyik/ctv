@@ -157,6 +157,8 @@ theirs. **More** has the TVs, your account and the admin pages.
 ## Find a video when I only remember part of its name
 Type in the Library search box. Each word must match the start of a word, so "ram" finds *Ramsay*. For part of a
 word, set *Match* (next to the box while you search) to *Contains*: "ramsey" then finds *GordonRamsey.Ultimate…*.
+*String starts with* finds only titles (or channels, tags) that begin with the text: "nene" then finds *Nene Royal…*
+but not *Rock Bottom by NeneRoyal*.
 *In* limits the search to the title, the channel or the tags. Put words in quotes for an exact phrase, and add
 `-word` to leave out videos that have it: `pasta "julia child" -cake`. Results come in *Best match* order (title
 matches first); clearing the search brings back your previous sort.

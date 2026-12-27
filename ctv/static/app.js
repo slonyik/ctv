@@ -120,9 +120,11 @@ setupSettings($, $$);
 const memberTabs = ["help", "later", "history", "subscriptions"];
 const validTab = name => $$(".tabs [data-tab]").some(b => b.dataset.tab === name);
 const ADMIN_TABS = ["settings", "logs"];
-function showTab(name) {
+// how: "push" adds a browser history entry (Back returns here), "replace" (boot, Back/Forward, redirects) doesn't
+function showTab(name, how = "push") {
   if (ADMIN_TABS.includes(name) && state.role !== "admin" || memberTabs.includes(name) && !state.me) name = "library";
-  if (!$("#drawer").hidden) closeDrawer();
+  // another page: its entry replaces the details panel's one; the same page: Back removes the panel's entry
+  if (!$("#drawer").hidden) closeDrawer({ fromHistory: location.hash !== "#" + name });
   for (const b of $$(".tabs [data-tab], #mobile-nav [data-goto]")) {
     const active = (b.dataset.tab || b.dataset.goto) === name;
     b.classList.toggle("active", active);
@@ -161,7 +163,10 @@ function showTab(name) {
     panel.tabIndex = -1;
     panel.focus({preventScroll: true});
   }
-  if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+  if (location.hash !== "#" + name) {
+    if (how === "push" && !history.state?.drawer) history.pushState(null, "", "#" + name);
+    else history.replaceState(null, "", "#" + name);
+  }
 }
 $("#nav-more").onclick = e => {
   const open = document.body.classList.toggle("nav-open");
@@ -173,7 +178,12 @@ document.addEventListener("click", e => {
 });
 $('[data-section="TVs"]').addEventListener("click", () => loadTvs(true));
 $$(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
-window.addEventListener("hashchange", () => { if (viewFromHash()) { showTab("library"); return; } const t = location.hash.slice(1); if (validTab(t)) showTab(t); });
+window.addEventListener("hashchange", () => { if (viewFromHash()) { showTab("library", "replace"); return; } const t = location.hash.slice(1); if (validTab(t)) showTab(t, "replace"); });
+// Back closes the video details panel; Forward opens it again
+window.addEventListener("popstate", (e) => {
+  if (!$("#drawer").hidden && !e.state?.drawer) closeDrawer({ fromHistory: true });
+  else if ($("#drawer").hidden && e.state?.drawer) openDrawer(e.state.drawer, { fromHistory: true });
+});
 document.addEventListener("click", (e) => { const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); showTab(g.dataset.goto); } });
 
 // ---------- sending links ----------
@@ -1865,7 +1875,7 @@ function closeMenus(except) {
 }
 document.addEventListener("click", (e) => { if (!e.target.closest(".more")) closeMenus(); });
 let drawerSeq = 0;   // only the latest openDrawer() fills the panel (answers can arrive out of order)
-async function openDrawer(id) {
+async function openDrawer(id, { fromHistory = false } = {}) {
   const seq = ++drawerSeq;
   let v;
   try { v = await api(`/api/videos/${id}`); } catch (err) { if (seq === drawerSeq) toast(err.message, "error"); return; }
@@ -1955,11 +1965,13 @@ async function openDrawer(id) {
     ${v.description ? `<details><summary>Description</summary><div class="desc">${esc(v.description)}</div></details>` : ""}
     ${v.plays && v.plays.length ? `<details><summary>Play history</summary><table>${v.plays.map((p) => `<tr><td>${fmt.datetime(p.started_at)}</td><td>${esc(p.tv_name || "")}</td><td>${esc(p.user || "")}</td><td>up to ${fmt.dur(p.position)}</td></tr>`).join("")}</table></details>` : ""}`;
   if ($("#drawer").hidden) {
+    if (!fromHistory) history.pushState({ drawer: id }, "", location.hash);   // Back closes it
     drawerTrigger = document.activeElement;
     $("#drawer").hidden = false;
     $("#drawer-close").focus({preventScroll:true});
     $("#drawer").scrollTop = 0;
   }
+  else if (!fromHistory && history.state?.drawer && history.state.drawer !== id) history.replaceState({ drawer: id }, "", location.hash);
   $("#drawer").dataset.id = id;
   $("#drawer").dataset.cutting = v.cutting ? "1" : "";
   if (state.role === "admin") fillOwnerSelect(v);
@@ -2053,11 +2065,13 @@ function trimEditor(v) {
 }
 $("#drawer-close").addEventListener("click", () => closeDrawer());
 let drawerTrigger;
-function closeDrawer() {
+function closeDrawer({ fromHistory = false } = {}) {
   drawerSeq++;
   state.trimOpen = null;
   $("#drawer video")?.pause();
+  const wasOpen = !$("#drawer").hidden;
   $("#drawer").hidden = true;
+  if (wasOpen && !fromHistory && history.state?.drawer) history.back();   // drop the panel's history entry
   drawerTrigger?.focus({preventScroll:true});
 }
 $("#drawer-body").addEventListener("click", async (e) => {
@@ -2762,5 +2776,5 @@ const home = setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playOnTv
   if (state.role === "admin") loadUpdates();
   $("#loading").remove();
   const tab = location.hash.slice(1);
-  showTab(!fromHash && validTab(tab) ? tab : fromHash ? "library" : "home");
+  showTab(!fromHash && validTab(tab) ? tab : fromHash ? "library" : "home", "replace");
 })();

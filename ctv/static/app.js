@@ -1,4 +1,4 @@
-import { setupNavigation, setupSettings, confirmAction, cardMenu, icon, placeholders } from "./ui.js";
+import { setupNavigation, setupSettings, confirmAction, askText, clearable, cardMenu, icon, placeholders } from "./ui.js";
 /* CTV web UI — vanilla JS, no build step. */
 import { setupHome, captionTrack } from "./home.js";
 import { setupQueue } from "./queue.js";
@@ -115,6 +115,7 @@ const persist = (changedView = true) => {
 
 // ---------- tabs ----------
 setupNavigation($, $$);
+clearable($$("dialog"));
 setupSettings($, $$);
 const memberTabs = ["help", "later", "history", "subscriptions"];
 const validTab = name => $$(".tabs [data-tab]").some(b => b.dataset.tab === name);
@@ -803,7 +804,7 @@ $("#pl-close").addEventListener("click", () => { delete state.filters.playlist; 
 $("#pl-rule").addEventListener("click", () => { const p = currentPlaylist(); if (p) openSmart(p); });
 $("#pl-rename").addEventListener("click", async () => {
   const p = currentPlaylist(); if (!p) return;
-  const name = prompt("New name of the playlist", p.name); if (!name) return;
+  const name = await askText("New name of the playlist", p.name, { ok: "Rename" }); if (!name) return;
   try { await api(`/api/playlists/${p.id}`, { method: "PATCH", body: { name } }); await loadFacets(); } catch (err) { toast(err.message, "error"); }
 });
 $("#pl-delete").addEventListener("click", async () => {
@@ -951,7 +952,7 @@ $("#tags-dialog").addEventListener("click", async (e) => {
   try {
     if (show) { e.preventDefault(); $("#tags-dialog").close(); filterTag(show.dataset.tfShow); return; }
     if (ren) {
-      const name = prompt("New name (the name of another tag merges the two)", ren.dataset.name);
+      const name = await askText("New name (the name of another tag merges the two)", ren.dataset.name, { ok: "Rename" });
       if (!name || name === ren.dataset.name) return;
       const r = await api(`/api/tags/${ren.dataset.tagRen}`, { method: "PATCH", body: { name } });
       toast(r.merged ? `Merged into ${r.name}` : `Renamed to ${r.name}`, "ok");
@@ -1258,13 +1259,13 @@ $("#view-pick").addEventListener("change", async (e) => {
   const val = e.target.value, cur = state.views.find((v) => v.id === state.viewId);
   try {
     if (val === "save") {
-      const name = prompt("Name of this view (search, filters, sort and grouping).\nThe same name replaces a saved view.", cur?.name || "");
+      const name = await askText("Name of this view (search, filters, sort and grouping).\nThe same name replaces a saved view.", cur?.name || "", { ok: "Save" });
       if (name) { const r = await api("/api/views", { method: "POST", body: { name, params: viewParams() } }); await loadViews(); state.viewId = r.id; toast(`Saved "${r.name}"`, "ok"); }
     } else if (val === "delete" && cur) {
       if (await confirmAction(`Delete the view "${cur.name}"?`)) { await api(`/api/views/${cur.id}`, { method: "DELETE" }); state.viewId = null; await loadViews(); }
     } else if (val === "link" && cur) {
       const url = `${location.origin}/#view=${cur.id}`;
-      try { await navigator.clipboard.writeText(url); toast("Link copied: open it, or add it to your phone's home screen", "ok"); } catch { prompt("Link to this view", url); }
+      try { await navigator.clipboard.writeText(url); toast("Link copied: open it, or add it to your phone's home screen", "ok"); } catch { await askText("Link to this view (copy it from here)", url, { ok: "Close" }); }
     } else if (val) {
       const v = state.views.find((x) => String(x.id) === val); if (v) applyView(v);
     }
@@ -1754,7 +1755,7 @@ $("#tm-save").addEventListener("click", async () => {
     delete body.at;
   }
   const suggest = body.kind === "stop" ? (body.power_off ? "Sleep" : "Stop") : tm.what?.label || "Start the queue";
-  const name = prompt("Save this timer as:", suggest);
+  const name = await askText("Save this timer as:", suggest, { ok: "Save" });
   if (!name || !name.trim()) return;
   try {
     await api("/api/timer-presets", { method: "POST", body: { name, timer: body } });
@@ -2123,7 +2124,7 @@ $("#drawer-body").addEventListener("click", async (e) => {
       case "retry": await api(`/api/videos/${id}/retry`, { method: "POST" }); closeDrawer(); toast("Retrying", "ok"); return;
       case "move": { const folder = await askFolder(); if (folder == null) return; await api(`/api/videos/${id}`, { method: "PATCH", body: { folder } }); break; }
       case "pin": await api(`/api/videos/${id}`, { method: "PATCH", body: { pinned: !v.pinned } }); break;
-      case "rename": { const t = prompt("New title", v.title); if (!t) return; await api(`/api/videos/${id}`, { method: "PATCH", body: { title: t } }); break; }
+      case "rename": { const t = await askText("New title", v.title, { ok: "Rename" }); if (!t) return; await api(`/api/videos/${id}`, { method: "PATCH", body: { title: t } }); break; }
       case "private": await api(`/api/videos/${id}`, { method: "PATCH", body: { private: true } }); refreshMe(); break;
       case "share": if (!confirm("Share this video with everyone? All users (and guests, if guest mode is on) will see it.")) return;
         await api(`/api/videos/${id}`, { method: "PATCH", body: { private: false } }); refreshMe(); break;
@@ -2633,13 +2634,13 @@ $("#users-rows").addEventListener("click", async (e) => {
   const self = id === state.me.id;
   try {
     if (b.dataset.u === "quota") {
-      const v = prompt(`Private space for ${name}, in MB.\nLeave empty for the default (Settings → Advanced → Access).`, ""); if (v === null) return;
+      const v = await askText(`Private space for ${name}, in MB.\nLeave empty for the default (Settings → Advanced → Access).`, "", { ok: "Save" }); if (v === null) return;
       const mb = v.trim() === "" ? -1 : Math.round(Number(v));
       if (Number.isNaN(mb) || mb < -1) { toast("Enter a number of MB", "error"); return; }
       await api(`/api/users/${id}`, { method: "PATCH", body: { private_quota_mb: mb } });
     }
     if (b.dataset.u === "password") {
-      const pw = prompt(`New password for ${name} (6+ characters).\nThey are signed out on all their devices.`); if (!pw) return;
+      const pw = await askText(`New password for ${name} (6+ characters).\nThey are signed out on all their devices.`, "", { type: "password", ok: "Set password" }); if (!pw) return;
       await api(`/api/users/${id}`, { method: "PATCH", body: { password: pw } }); toast(`Password of ${name} changed`, "ok");
     }
     if (b.dataset.u === "role") {

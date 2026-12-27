@@ -82,3 +82,55 @@ export function confirmAction(message, action = "Delete") {
 
 export const cardMenu = id => `<button class="card-menu" data-options="${id}" aria-label="Video actions" aria-haspopup="dialog">${icon("more")}</button>`;
 export const placeholders = '<div class="shelf" role="status" aria-label="Loading videos">' + '<div class="skeleton"></div>'.repeat(6) + '</div>';
+
+// A small ✕ in text fields that empties them. CSS shows it only when the field has text (:placeholder-shown).
+const CLEARABLE = 'input:not([type]), input[type=text], input[type=url], input[type=search], textarea';
+export function clearable(roots) {
+  for (const root of roots) for (const el of root.querySelectorAll(CLEARABLE)) {
+    if (el.dataset.clearable !== undefined || el.dataset.noclear !== undefined) continue;
+    el.dataset.clearable = "";
+    if (!el.placeholder) el.placeholder = " ";
+    const wrap = document.createElement("span");
+    wrap.className = "clearable" + (el.tagName === "TEXTAREA" ? " multi" : "");
+    el.replaceWith(wrap);
+    wrap.append(el);
+    wrap.insertAdjacentHTML("beforeend", `<button type="button" class="clear-btn" aria-label="Clear" title="Clear" tabindex="-1">${icon("close")}</button>`);
+  }
+}
+document.addEventListener("mousedown", e => { if (e.target.closest(".clear-btn")) e.preventDefault(); });   // keep focus in the field
+document.addEventListener("click", e => {
+  const b = e.target.closest(".clear-btn");
+  if (!b) return;
+  e.preventDefault();
+  const el = b.previousElementSibling;
+  el.value = "";
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  el.focus();
+});
+
+// In-page replacement for prompt(): the text (or null when cancelled), with ✕ to empty the field.
+export function askText(message, value = "", { type = "text", ok = "OK" } = {}) {
+  const box = document.querySelector("#ask-text");
+  if (box.open) return Promise.resolve(null);
+  const input = box.querySelector("#ask-input"), pw = box.querySelector("#ask-pw");
+  const field = type === "password" ? pw : input;
+  input.parentElement.hidden = type === "password";
+  pw.hidden = type !== "password";
+  box.querySelector("p").textContent = message;
+  box.querySelector("[value=ok]").textContent = ok;
+  input.value = pw.value = "";
+  field.value = value ?? "";
+  box.returnValue = "";
+  box.showModal();
+  field.focus();
+  field.select();
+  return new Promise(resolve => box.addEventListener("close", () => {
+    const v = box.returnValue === "ok" ? field.value : null;
+    input.value = pw.value = "";
+    resolve(v);
+  }, { once: true }));
+}
+document.addEventListener("keydown", e => {   // Enter means OK (the form's first button is Cancel)
+  if (e.key === "Enter" && !e.isComposing && e.target.closest?.("#ask-text input")) { e.preventDefault(); e.target.closest("dialog").close("ok"); }
+});

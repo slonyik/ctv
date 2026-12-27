@@ -626,10 +626,24 @@ progress { accent-color: var(--accent); width: 100%; height: 8px; }
 
 #view-pick { max-width: min(100%, 18rem); }
 #view-pick, #tb-more { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-#video-actions, #confirm-action { width: min(420px, 92vw); }
+#video-actions, #confirm-action, #ask-text { width: min(420px, 92vw); }
 #video-actions form { display: grid; gap: 8px; }
 #action-title { margin-top: 0; font-size: 18px; }
-#confirm-action p { white-space: pre-line; }
+#confirm-action p, #ask-text p { white-space: pre-line; }
+#ask-text p { margin-top: 0; }
+/* ✕ that empties a text field (ui.js clearable) */
+.clearable { position: relative; display: block; }
+.row > .clearable, .sl-test > .clearable { display: flex; flex: 1; min-width: 0; }
+.clearable > input, .clearable > textarea { width: 100%; padding-right: 32px; }
+.clearable > input[list] { padding-right: 52px; }
+.clearable[hidden] { display: none; }
+.clear-btn { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; min-height: 0;
+  padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.clearable.multi > .clear-btn { top: 8px; transform: none; }
+.clear-btn:hover { color: var(--fg); background: var(--line); }
+.clear-btn .glyph { width: 14px; height: 14px; }
+.clearable > :placeholder-shown + .clear-btn { display: none; }
+
 .drawer details { border-top: 1px solid var(--line); padding-block: 4px; }
 .drawer .acts.second { margin-top: 8px; }
 .drawer summary { font-weight: 600; }

@@ -583,7 +583,7 @@
       playback may stop). The current database is kept in the data folder as <code>ctv-before-restore-&lt;time&gt;.db</code>.</p>
     <p class="muted">Video files are not touched: videos added after the backup stay on disk but are no longer in the library,
       and videos deleted since then are listed but can't play. You may need to sign in again with the backup's passwords.</p>
-    <label class="block"><span>Type <b>RESTORE</b> to confirm</span><input id="bk-confirm" autocomplete="off" spellcheck="false"></label>
+    <label class="block"><span>Type <b>RESTORE</b> to confirm</span><input id="bk-confirm" data-noclear autocomplete="off" spellcheck="false"></label>
     <menu><button value="cancel" class="primary">Cancel</button><button id="bk-go" value="ok" class="danger-btn" disabled>Restore and restart</button></menu>
   </form>
 </dialog>
@@ -602,7 +602,7 @@
     <p>This will immediately:</p>
     <ul id="restart-impact"></ul>
     <label class="block"><span>Type <b id="restart-word">RESTART</b> to confirm</span>
-      <input id="restart-confirm" autocomplete="off" spellcheck="false"></label>
+      <input id="restart-confirm" data-noclear autocomplete="off" spellcheck="false"></label>
     <menu><button value="cancel" class="primary">Cancel</button><button id="restart-go" value="ok" class="danger-btn" disabled>Restart now</button></menu>
   </form>
 </dialog>
@@ -735,6 +735,14 @@
     <button value="later" class="member-only">Watch Later</button>
     <button value="details">Video details</button>
     <button value="cancel" class="link">Cancel</button>
+  </form>
+</dialog>
+<dialog id="ask-text" aria-labelledby="ask-msg">
+  <form method="dialog">
+    <p id="ask-msg"></p>
+    <input id="ask-input" autocomplete="off" aria-labelledby="ask-msg">
+    <input id="ask-pw" type="password" autocomplete="new-password" aria-labelledby="ask-msg" hidden>
+    <menu><button value="cancel">Cancel</button><button value="ok" class="primary">OK</button></menu>
   </form>
 </dialog>
 <dialog id="confirm-action" aria-labelledby="confirm-title">

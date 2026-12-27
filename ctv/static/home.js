@@ -7,20 +7,28 @@ export function captionTrack(v) {
     ? `<track kind="subtitles" label="${lang}" srclang="${lang}" src="/captions/${v.id}.vtt" default>` : "";
 }
 
-export function setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer, toast, openLibrary, refreshPlayer }) {
+export function setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer, toast, openLibrary, refreshPlayer, queue, browserPlay }) {
   const shelves = $("#shelves");
   let generation = 0;
+  // the Library's hover buttons: ▶ play on the TV (resumes in Keep watching), 🖥 in the browser, ＋ queue
+  function quick(v, resume) {
+    if (["failed", "cancelled"].includes(v.status)) return "";
+    const btn = (act, title, text, cls = "") => `<button${cls} data-act="${act}" data-id="${v.id}"${act === "play" && resume ? ' data-mode="resume"' : ""} title="${title}" aria-label="${title}">${text}</button>`;
+    return `<div class="quick">${btn("play", "Play on TV", "▶")}` +
+      (v.status === "done" ? btn("browser", "Play in the browser (the TV is not affected)", "🖥") : "") +
+      btn("queue", "Add to TV queue", "＋") + "</div>" + btn("play", "Play on TV", "▶", ' class="quick-touch"');
+  }
   function cards(videos, action) {
     return videos.map(v => {
       const pos = v.my_resume_position, end = v.play_end || v.duration;
       const resume = action === "resume";
       const label = resume ? end ? fmt.dur(end-pos) + " left" : "Resume " + fmt.dur(pos) : fmt.dur(end);
       return `<article>
-        <button class="cover" data-${resume ? "resume" : "details"}="${v.id}" aria-label="${resume ? "Continue" : "Details"} ${esc(v.title)}">
+        <div class="cover-wrap"><button class="cover" data-${resume ? "resume" : "details"}="${v.id}" aria-label="${resume ? "Continue" : "Details"} ${esc(v.title)}">
           <img data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" loading="lazy" src="${esc(thumbUrl(v))}" alt="">
           <small>${label}</small>
           ${pos && end ? `<progress value="${pos}" max="${end}"></progress>` : ""}
-        </button>
+        </button>${quick(v, resume)}</div>
         <div class="shelf-text"><button class="shelf-title" data-details="${v.id}">${esc(v.title)}</button>
           ${state.me && action ? `<button class="link" data-${action}btn="${v.id}" aria-label="${resume ? "Dismiss" : action === "remove" ? "Remove from Watch Later" : "Watch later"}">${icon(action === "add" ? "plus" : "close")}</button>` : ""}
           ${cardMenu(v.id)}
@@ -101,6 +109,9 @@ export function setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playO
         limit += 48;
         return collection(box.id.slice(4), true);
       }
+      if (d.act === "play") playOnTv(+d.id, d.mode);
+      if (d.act === "queue") queue(+d.id);
+      if (d.act === "browser") browserPlay([+d.id]);
       if (d.resume) playOnTv(+d.resume, "resume");
       if (d.details) openDrawer(+d.details);
       if (d.list) openLibrary({ playlist: +d.list });

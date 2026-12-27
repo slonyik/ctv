@@ -2740,6 +2740,7 @@ document.addEventListener("keydown", (e) => {
 
 // ---------- boot ----------
 const home = setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer, toast, refreshPlayer,
+  queue: (id) => bulk("queue", [id]), browserPlay,
   openLibrary(filters) {
     state.filters = filters; state.allMatching = false;
     state.q = ""; $("#q").value = ""; playlistSort(); syncToolbar(); persist(); showTab("library"); if (filters.playlist) loadLibrary();

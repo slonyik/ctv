@@ -132,8 +132,11 @@ body[data-role=guest] .top, body.remote .tabs, .rail-head { display: none; }
 .card .sel-box { position: absolute; left: 8px; top: 8px; opacity: 0; transition: opacity .15s; }
 .card:hover .sel-box, .card.sel .sel-box, .selecting .card .sel-box { opacity: 1; }
 .card .pin { position: absolute; right: 8px; top: 6px; color: #ffd34d; text-shadow: 0 1px 2px #000; }
-.card .quick { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; opacity: 0; transition: opacity .15s; }
-.card .media:hover .quick { opacity: 1; }
+.card .quick, .cover-wrap .quick { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; opacity: 0; transition: opacity .15s; }
+.card .media:hover .quick, .cover-wrap:hover .quick { opacity: 1; }
+.cover-wrap { position: relative; }
+.cover-wrap .quick { pointer-events: none; }   /* a click beside the buttons still reaches the cover */
+.cover-wrap .quick button { pointer-events: auto; }
 .quick button { background: rgba(0,0,0,.7); border-color: rgba(255,255,255,.25); font-size: 15px; }
 .card .info { padding: 8px 10px 10px; }
 .card .title { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.8em; }
@@ -277,7 +280,7 @@ dialog select, dialog input { display: block; width: 100%; margin: 8px 0; }
 dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 14px 0 0; }
 /* keep corner controls above the hover/progress overlays */
 .card .sel-box, .card .pin, .card .badges { z-index: 2; }
-.card .quick, .card .state { z-index: 1; }
+.card .quick, .card .state, .cover-wrap .quick { z-index: 1; }
 #add-ip-input { min-width: 280px; }
 @media (max-width: 700px) { .top { position: static; } #add-ip-input { min-width: 0; flex: 1; } }
 #cfg-dialog { max-width: 560px; }
@@ -412,8 +415,8 @@ body:not([data-role=user]):not([data-role=admin]) .member-only, body:not([data-r
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
 
 @media (hover: none) and (pointer: coarse) {   /* touch: no invisible hover buttons; a tap opens the details, the corner ▶ plays */
-  .card .quick { pointer-events: none; }
-  .card .media:hover .quick { opacity: 0; }
+  .card .quick, .cover-wrap .quick, .cover-wrap .quick button { pointer-events: none; }
+  .card .media:hover .quick, .cover-wrap:hover .quick { opacity: 0; }
   .quick-touch { display: flex; position: absolute; left: 8px; bottom: 8px; z-index: 2; width: 38px; height: 38px; padding: 0;
     align-items: center; justify-content: center; border-radius: 50%; background: rgba(0,0,0,.65); border-color: rgba(255,255,255,.3); font-size: 15px; }
 }
@@ -620,7 +623,7 @@ progress { accent-color: var(--accent); width: 100%; height: 8px; }
 .shelf-text > :is(button.link,.card-menu), .card-menu { padding: 0; min-width: 38px; color: var(--muted); border: none; background: transparent; }
 .card .card-menu { float: right; }
 .card .title { background: none; border: none; padding: 0; text-align: left; white-space: normal; }
-.card .quick:focus-within, .card .sel-box:focus-visible { opacity: 1; }
+.card .quick:focus-within, .cover-wrap .quick:focus-within, .card .sel-box:focus-visible { opacity: 1; }
 .card .sel-box { z-index: 2; }
 .card .badges { max-width: 90%; flex-wrap: wrap; justify-content: end; }
 
@@ -737,7 +740,7 @@ body.remote .np-queue .qi { display: flex; padding: 12px 0; gap: 6px; }
   input:not([type=checkbox],[type=range],[type=radio]), select { min-height: var(--target); font-size: 16px; }
   .quick-touch { height: var(--target); }
   .card .sel-box { width: 24px; height: 24px; opacity: 1; }
-  .card .quick { display: none; }
+  .card .quick, .cover-wrap .quick { display: none; }
   .tags-table { display: block; overflow: auto; }
   .tleaf, .tnode { padding-left: min(10vw, calc(6px + var(--d, 0) * 14px)); flex-wrap: wrap; }
   .tleaf .tt { min-width: 70px; }

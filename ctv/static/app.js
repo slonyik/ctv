@@ -86,6 +86,9 @@ const state = {
   treeBy: saved.treeBy || "folder",   // tree view: folder | channel | tag | playlist
   sort: saved.sort || "added",
   order: saved.order || "desc",
+  qMatch: saved.qMatch || "words",   // search: words (start a word) | contains | phrase
+  qIn: saved.qIn || "any",           // search in: any | title | channel | tags
+  preSearch: null,                    // the sort before a search switched to Best match
   group: saved.group || "",
   filters: saved.filters || {},
   tvId: saved.tvId || null,
@@ -109,7 +112,9 @@ const state = {
 };
 const persist = (changedView = true) => {
   localStorage.setItem("ctv.view", JSON.stringify({
-    view: state.view, treeBy: state.treeBy, sort: state.sort, order: state.order, group: state.group, filters: state.filters, tvId: state.tvId }));
+    view: state.view, treeBy: state.treeBy, sort: state.sort === "relevance" ? state.preSearch?.sort || "added" : state.sort,
+    order: state.sort === "relevance" ? state.preSearch?.order || "desc" : state.order, group: state.group, filters: state.filters,
+    tvId: state.tvId, qMatch: state.qMatch, qIn: state.qIn }));
   if (changedView && state.viewId != null) { state.viewId = null; renderViewPick(); }   // changed: no longer exactly the saved view
 };
 
@@ -246,7 +251,11 @@ $("#show-streams").addEventListener("change", async (e) => {
 // ---------- library ----------
 function filterObj() {
   const f = { ...state.filters };
-  if (state.q) f.q = state.q;
+  if (state.q) {
+    f.q = state.q;
+    if (state.qMatch !== "words") f.match = state.qMatch;
+    if (state.qIn !== "any") f.field = state.qIn;
+  }
   if (f.length) { const [a, b] = f.length.split("-"); if (a) f.min_dur = a; if (b) f.max_dur = b; delete f.length; }
   if (f.date_field && !f.date_from && !f.date_to) delete f.date_field;
   if (f.pinned === true) f.pinned = "true";   // the old "Pinned only" checkbox
@@ -698,6 +707,10 @@ function syncToolbar() {
     if (el.type === "checkbox") el.checked = !!v; else el.value = v === true ? "true" : v ?? (k === "date_field" ? "added" : "");
   }
   $("#sort option[value=position]").hidden = !state.filters.playlist;
+  $("#sort option[value=relevance]").hidden = !state.q;
+  $("#order").disabled = state.sort === "relevance";   // best first, always
+  $("#q-opts").hidden = !state.q;
+  $("#q-match").value = state.qMatch; $("#q-in").value = state.qIn;
   renderPlBar();
   renderTagFilter();
   const n = Object.entries(state.filters).filter(([k, v]) => v && k !== "date_field").length;
@@ -705,10 +718,25 @@ function syncToolbar() {
   const m = n + (state.group ? 1 : 0);   // phone: what is set behind "Sort & filter"
   $("#tb-more-count").hidden = !m; $("#tb-more-count").textContent = m;
 }
+// A search sorts by Best match; clearing it brings back the sort from before (unless another one was picked meanwhile).
+function setQuery(q) {
+  const had = !!state.q;
+  state.q = q; state.allMatching = false;
+  if (!had && q && state.sort !== "relevance" && !state.filters.playlist) {
+    state.preSearch = { sort: state.sort, order: state.order };
+    state.sort = "relevance";
+  } else if (had && !q && state.sort === "relevance") {
+    ({ sort: state.sort, order: state.order } = state.preSearch || { sort: "added", order: "desc" });
+    state.preSearch = null;
+  }
+}
+for (const [id, key] of [["#q-match", "qMatch"], ["#q-in", "qIn"]])
+  $(id).addEventListener("change", (e) => { state[key] = e.target.value; state.allMatching = false; persist(); loadLibrary(); });
 let qTimer;
 $("#q").addEventListener("input", (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => {
-  state.q = e.target.value.trim(); state.allMatching = false;
+  setQuery(e.target.value.trim());
   if (state.viewId != null) { state.viewId = null; renderViewPick(); }
+  syncToolbar();
   loadLibrary();
 }, 250); });
 $("#sort").addEventListener("change", (e) => { state.sort = e.target.value; state.order = ["title", "channel"].includes(state.sort) ? "asc" : "desc"; syncToolbar(); persist(); loadLibrary(); });
@@ -1253,7 +1281,7 @@ $("#tree-close-all").addEventListener("click", () => {
 });
 
 // ---------- saved views ----------
-const viewParams = () => ({ q: state.q, filters: state.filters, sort: state.sort, order: state.order, group: state.group, view: state.view, treeBy: state.treeBy });
+const viewParams = () => ({ q: state.q, qMatch: state.qMatch, qIn: state.qIn, filters: state.filters, sort: state.sort, order: state.order, group: state.group, view: state.view, treeBy: state.treeBy });
 async function loadViews() {
   if (!state.me) return;
   try { state.views = await api("/api/views"); } catch { state.views = []; }
@@ -1270,6 +1298,7 @@ function renderViewPick() {
 function applyView(v) {
   const p = v.params || {};
   state.q = p.q || ""; $("#q").value = state.q;
+  state.qMatch = p.qMatch || "words"; state.qIn = p.qIn || "any"; state.preSearch = null;
   state.filters = { ...(p.filters || {}) };
   state.sort = p.sort || "added"; state.order = p.order || "desc"; state.group = p.group || ""; state.view = p.view || state.view; state.treeBy = p.treeBy || state.treeBy;
   state.selected.clear(); state.allMatching = false; state.collapsed.clear();
@@ -1336,7 +1365,7 @@ $("#st-clean").addEventListener("click", (e) => {
   const stale = b.dataset.clean === "stale";
   state.filters = { status: "done", pinned: "false", visibility: "shared", external: "false", watched: stale ? "anyone" : "nobody",
     date_field: stale ? "watched_any" : "added", date_to: $("#st-clean").dataset.cutoff };
-  state.q = ""; $("#q").value = ""; state.sort = "size"; state.order = "desc"; state.group = "";
+  state.q = ""; $("#q").value = ""; state.preSearch = null; state.sort = "size"; state.order = "desc"; state.group = "";
   state.selected.clear(); state.allMatching = false;
   syncToolbar(); persist(); loadLibrary();
   showTab("library");
@@ -2746,7 +2775,7 @@ const home = setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playOnTv
   queue: (id) => bulk("queue", [id]), browserPlay,
   openLibrary(filters) {
     state.filters = filters; state.allMatching = false;
-    state.q = ""; $("#q").value = ""; playlistSort(); syncToolbar(); persist(); showTab("library"); if (filters.playlist) loadLibrary();
+    setQuery(""); $("#q").value = ""; playlistSort(); syncToolbar(); persist(); showTab("library"); if (filters.playlist) loadLibrary();
   }
 });
 (async function boot() {

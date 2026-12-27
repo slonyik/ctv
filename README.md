@@ -168,6 +168,16 @@ Grid or list view · animated preview on hover · search across title/channel/de
 sort by date added/watched/uploaded, length, title, channel, size, resolution, play count ·
 group by any of those plus folder, source and sender · filters for folder, channel, source, sender, status, length, date range,
 watched (by you or by anyone), minimum quality, visibility, owner, playlist, pinned, tags.
+
+**Search.** Every word must match. By default a word matches the start of a word ("ram" finds *Ramsay*). While you
+search, two selectors appear next to the box:
+- *Match*: *Starts with*, *Contains* (any part of a word: "ramsey" finds *GordonRamsey.Ultimate…*; case and accents
+  ignored, via a trigram FTS5 index), or *Exact phrase*.
+- *In*: *Anywhere*, *Title*, *Channel* or *Tags*.
+
+In any mode, `"two words"` matches a phrase and `-word` leaves out videos that have it. The sort switches to
+*Best match* (title hits first, then channel, then tags, then the rest); clearing the search brings back the sort you
+had. Saved views remember *Match* and *In*.
 Bulk actions work on a selection **or on everything matching the current filter**: play all in order (the TV
 advances by itself), add to queue, move to a folder (real subfolders under `data/media/`), pin, mark watched/unwatched,
 add to a playlist, tag/untag, make private/share, set the owner (admins), delete.

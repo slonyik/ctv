@@ -397,7 +397,9 @@ body:not([data-role=user]):not([data-role=admin]) .member-only, body:not([data-r
 
 /* ---- phone layout, touch, details actions, now-playing bar ---- */
 #tb-more, .quick-touch { display: none; }
-.tb-more { display: contents; }   /* desktop: the wrappers don't exist for layout */
+.tb-more { display: contents; }
+.q-opts { display: contents; }
+.q-opts[hidden] { display: none; }   /* desktop: the wrappers don't exist for layout */
 #np-title, #np-thumb { cursor: pointer; }
 #np-title:hover { text-decoration: underline; }
 .np-nextup { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

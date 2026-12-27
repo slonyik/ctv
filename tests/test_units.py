@@ -107,3 +107,65 @@ def test_settings_roundtrip(db):
     assert db.settings()["notify_on_tv"] is False
     with pytest.raises(KeyError):
         db.set_settings({"nope": 1})
+
+
+# -- search: match modes, fields, phrases, exclusions, best match ------------------
+@pytest.fixture
+def sdb(tmp_path):
+    d = DB(tmp_path / "s.db")
+    t = now()
+    for title, channel, desc in [
+        ("Gordon Ramsay steak", "Kitchen", ""),
+        ("GordonRamsey.UltimateCookeryCourse S01E02", "", ""),
+        ("Program notes", "", ""),
+        ("Pomaly pečené kurá", "Kuchyňa Lidla", ""),
+        ("Holiday trip", "Travel", "we cooked pasta on the beach"),
+        ("Pasta night", "Food", ""),
+    ]:
+        d.insert("videos", {"url": "https://x/" + title, "title": title, "channel": channel, "description": desc,
+                            "status": "done", "created_at": t, "filesize": 1})
+    tag = d.insert("tags", {"name": "Julia Child", "created_at": t})
+    vid = d.one("SELECT id FROM videos WHERE title='Pasta night'")["id"]
+    d.run("INSERT INTO video_tags (video_id, tag_id, source, added_at) VALUES (?, ?, 'user', ?)", [vid, tag, t])
+    return d
+
+
+def search(db, q, **kw):
+    sort = kw.pop("sort", "title")
+    return titles(library.query(db, library.Filter(q=q, **kw), sort=sort, order="asc"))
+
+
+def test_parse_search():
+    P, T = library.parse_search, library.Term
+    assert P('pasta "julia child" -cake -"red wine"') == [T("pasta"), T("julia child", True), T("cake", False, True),
+                                                       T("red wine", True, True)]
+    assert P("a b -c", "phrase") == [T("a b", True), T("c", False, True)]
+    assert P('"unclosed') == [T("unclosed")] and P("  - ") == []
+
+
+def test_search_starts_with_and_contains(sdb):
+    assert search(sdb, "ram") == ["Gordon Ramsay steak"]                     # starts a word only
+    assert search(sdb, "ramsey", match="contains") == ["GordonRamsey.UltimateCookeryCourse S01E02"]
+    assert search(sdb, "ram", match="contains") == ["Gordon Ramsay steak", "GordonRamsey.UltimateCookeryCourse S01E02",
+                                                    "Program notes"]
+    assert search(sdb, "S0", match="contains") == ["GordonRamsey.UltimateCookeryCourse S01E02"]   # < 3 characters: LIKE
+    assert search(sdb, "kura", match="contains") == ["Pomaly pečené kurá"]   # accents ignored
+    assert search(sdb, "kura") == ["Pomaly pečené kurá"]
+    assert search(sdb, '"; DROP TABLE videos; --', match="contains") == []   # taken literally
+
+
+def test_search_phrase_exclude_and_fields(sdb):
+    assert search(sdb, "gordon steak", match="phrase") == []
+    assert search(sdb, '"gordon ram"') == ["Gordon Ramsay steak"]
+    assert search(sdb, "pasta") == ["Holiday trip", "Pasta night"]
+    assert search(sdb, "pasta -holiday") == ["Pasta night"]
+    assert search(sdb, "pasta", field="title") == ["Pasta night"]           # not the description
+    assert search(sdb, "kitchen", field="channel") == ["Gordon Ramsay steak"]
+    assert search(sdb, "julia", field="tags") == ["Pasta night"]
+    assert search(sdb, "pasta julia") == ["Pasta night"]                     # one word in the title, one in a tag
+    assert library.Filter.from_dict({"match": "bogus", "field": "nope"}).match == "words"
+
+
+def test_search_best_match(sdb):
+    assert search(sdb, "pasta", sort="relevance") == ["Pasta night", "Holiday trip"]   # title before description
+    assert len(search(sdb, "", sort="relevance")) == 6                              # no search: newest first

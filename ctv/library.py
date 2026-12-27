@@ -80,6 +80,8 @@ class Filter:
     tags_any: list[str] = field(default_factory=list)   # has at least one of these
     tags_not: list[str] = field(default_factory=list)   # has none of these
     rule_any: list[str] = field(default_factory=list)   # a smart playlist's "any of" (kept apart from tags_any)
+    match: str = "words"               # search: words (each word starts a word) | contains | phrase
+    field: str = "any"                 # search in: any | title | channel | tags
 
     @classmethod
     def from_dict(cls, d: dict) -> "Filter":
@@ -101,6 +103,10 @@ class Filter:
                 v = clean[k]
                 clean[k] = [t for t in (v.split(",") if isinstance(v, str) else list(v)) if tagging.clean_name(t)]
         clean.pop("rule_any", None)
+        if clean.get("match") not in MATCHES:
+            clean.pop("match", None)
+        if clean.get("field") not in FIELDS:
+            clean.pop("field", None)
         if "watched" in clean:
             w = str(clean["watched"]).lower()
             clean["watched"] = w if w in ("anyone", "nobody") else "true" if w in ("1", "true", "yes") else "false"
@@ -127,6 +133,7 @@ _TAGGED = ("SELECT vt.video_id FROM video_tags vt WHERE vt.source <> 'hidden' AN
 _BY_NAME = "name IN ({qs})"   # tags.name is COLLATE NOCASE
 _WORD = "(name LIKE ? || '%' ESCAPE '\\' OR name LIKE '% ' || ? || '%' ESCAPE '\\')"
 _PREFIX = "(name = ? OR name LIKE ? || '%' ESCAPE '\\')"
+_CONTAINS = "name LIKE ? ESCAPE '\\'"
 
 
 def _tag_names_sql(names: list[str]) -> tuple[str, list]:
@@ -136,6 +143,85 @@ def _tag_names_sql(names: list[str]) -> tuple[str, list]:
 def _like(text: str) -> str:
     """Text taken literally in a LIKE pattern (ESCAPE '\\')."""
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+MATCHES = ("words", "contains", "phrase")
+FIELDS = ("any", "title", "channel", "tags")
+_FTS_COLS = {"any": "{title channel description tags}", "title": "{title}", "channel": "{channel}", "tags": "{tags}"}
+_LIKE_COLS = {"any": ("title", "channel", "description", "tags"), "title": ("title",), "channel": ("channel",), "tags": ("tags",)}
+
+
+@dataclass(frozen=True)
+class Term:
+    text: str
+    phrase: bool = False
+    neg: bool = False
+
+
+_TERM = re.compile(r'(-?)"([^"]*)"|(-?)(\S+)')
+
+
+def parse_search(text: str, match: str = "words") -> list[Term]:
+    """'pasta "julia child" -cake' → pasta, the phrase "julia child", and cake left out.
+    match=phrase: all the words that aren't left out form one phrase."""
+    terms = []
+    for m in _TERM.finditer(text or ""):
+        if m.group(2) is not None:
+            body, neg, phrase = m.group(2), bool(m.group(1)), True
+        else:
+            body, neg, phrase = m.group(4).strip('"'), bool(m.group(3)), False
+        if body.strip().strip("-"):   # a lone - is no term
+            terms.append(Term(body.strip(), phrase, neg))
+    if match == "phrase":
+        pos = [t.text for t in terms if not t.neg]
+        terms = ([Term(" ".join(pos), True)] if pos else []) + [t for t in terms if t.neg]
+    return terms
+
+
+def _term_sql(t: Term, match: str, fld: str) -> tuple[str, list] | None:
+    """One search term as `(v.id IN …)`: in the chosen columns, or (in = any or tags) in a tag name."""
+    tags = fld in ("any", "tags")
+    if match == "contains":
+        s = t.text
+        if len(s) >= 3:   # the trigram index needs 3 characters
+            quoted = '"' + s.replace('"', '""') + '"'   # taken literally, never FTS syntax
+            parts, args = ["v.id IN (SELECT rowid FROM videos_tri WHERE videos_tri MATCH ?)"], [f"{_FTS_COLS[fld]} : {quoted}"]
+        else:
+            parts = [" OR ".join(f"IFNULL(v.{c},'') LIKE ? ESCAPE '\\'" for c in _LIKE_COLS[fld])]
+            args = [f"%{_like(s)}%"] * len(_LIKE_COLS[fld])
+        if tags:
+            parts.append(f"v.id IN ({_TAGGED.format(cond=_CONTAINS)})")
+            args.append(f"%{_like(s)}%")
+        return "(" + " OR ".join(parts) + ")", args
+    words = re.findall(r"\w+", t.text, flags=re.UNICODE)
+    if not words:
+        return None
+    phrase = " ".join(words)
+    expr = f'{_FTS_COLS[fld]} : "{phrase}"*' if t.phrase or len(words) > 1 else f'{_FTS_COLS[fld]} : "{words[0]}"*'
+    parts, args = ["v.id IN (SELECT rowid FROM videos_fts WHERE videos_fts MATCH ?)"], [expr]
+    if tags:   # starts a word of a tag's name
+        parts.append(f"v.id IN ({_TAGGED.format(cond=_WORD)})")
+        args += [_like(phrase)] * 2
+    return "(" + " OR ".join(parts) + ")", args
+
+
+def search_terms(f: Filter) -> list[Term]:
+    text, _ = split_query(f.q)
+    return parse_search(text, f.match)
+
+
+def relevance_sql(f: Filter) -> tuple[str, list] | None:
+    """Best match: every term in the title first, then the channel, then tags/keywords, then the rest."""
+    pos = [t for t in search_terms(f) if not t.neg]
+    if not pos:
+        return None
+    whens, args = [], []
+    for rank, fld in enumerate(("title", "channel", "tags")):
+        conds = [c for c in (_term_sql(t, f.match, fld) for t in pos) if c]
+        if conds:
+            whens.append(f"WHEN {' AND '.join(c for c, _ in conds)} THEN {rank}")
+            args += [a for _, cargs in conds for a in cargs]
+    return (f"CASE {' '.join(whens)} ELSE 3 END", args) if whens else None
 
 
 def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None = None) -> tuple[str, list]:
@@ -151,14 +237,11 @@ def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None
             where.append("v.owner_id = ?")
             args.append(int(f.owner))
     text, hashtags = split_query(f.q)
-    if text and fts_query(text):
-        # the words are in the title, channel, description or keywords, or every word starts a word of a tag
-        words = re.findall(r"\w+", text, flags=re.UNICODE)
-        like = " AND ".join(f"v.id IN ({_TAGGED.format(cond=_WORD)})" for _ in words)
-        where.append(f"(v.id IN (SELECT rowid FROM videos_fts WHERE videos_fts MATCH ?) OR ({like}))")
-        args.append(fts_query(text))
-        for w in words:
-            args += [_like(w)] * 2
+    # each term (word or "phrase") is in the chosen columns or a tag; -terms are left out
+    for t in parse_search(text, f.match):
+        if c := _term_sql(t, f.match, f.field):
+            where.append(("NOT " if t.neg else "") + c[0])
+            args += c[1]
     for t in hashtags:    # #tag: a tag with that name, or one starting with it
         where.append(f"v.id IN ({_TAGGED.format(cond=_PREFIX)})")
         args += [t, _like(t)]
@@ -265,8 +348,13 @@ def build_query(f: Filter, sort: str = "added", order: str = "desc", group: str 
     order = "ASC" if str(order).lower() == "asc" else "DESC"
     if sort == "position" and f.playlist is None:
         sort = "added"
-    sort_expr = _per_viewer(SORTS.get(sort, SORTS["added"]), user)
-    nulls = f"({sort_expr.split(' ')[0]} IS NULL)"     # NULLs always last
+    rel = relevance_sql(f) if sort == "relevance" else None
+    if rel:    # best first whatever the direction; ties newest first
+        sort_expr, order, rargs = f"{rel[0]} ASC, v.created_at", "DESC", rel[1]
+        nulls = ""
+    else:
+        sort_expr, rargs = _per_viewer(SORTS.get(sort, SORTS["added"]), user), []
+        nulls = f"({sort_expr.split(' ')[0]} IS NULL)"     # NULLs always last
     group_sel, group_order = "NULL", ""
     if group in GROUPS:
         label, gorder = GROUPS[group]
@@ -277,9 +365,9 @@ def build_query(f: Filter, sort: str = "added", order: str = "desc", group: str 
     mine = _per_viewer("@plays AS my_play_count, @last AS my_last_played_at, ", user) + (
         "IFNULL(uv.resume_position, 0)" if user is not None else "v.resume_position") + " AS my_resume_position"
     sql = (f"SELECT v.*, {mine}, {group_sel} AS group_key {frm}{where} "
-           f"ORDER BY {group_order}{nulls}, {sort_expr} {order}, v.id DESC LIMIT ? OFFSET ?")
+           f"ORDER BY {group_order}{nulls + ', ' if nulls else ''}{sort_expr} {order}, v.id DESC LIMIT ? OFFSET ?")
     csql = f"SELECT COUNT(*) AS n, COALESCE(SUM(v.filesize),0) AS bytes, COALESCE(SUM(v.duration),0) AS seconds {frm}{where}"
-    return sql, [*args, int(limit), int(offset)], csql, args
+    return sql, [*args, *rargs, int(limit), int(offset)], csql, args
 
 
 def smart_rule(db: DB, pid: int | None) -> dict | None:

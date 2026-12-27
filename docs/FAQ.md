@@ -12,6 +12,7 @@ The **Send from phone** tab in the web UI shows the same instructions with your 
 - [Pick up where I left off, save videos for later](#pick-up-where-i-left-off-save-videos-for-later)
 - [Use my phone as a remote, reorder the queue](#use-my-phone-as-a-remote-reorder-the-queue)
 - [Organise the library with tags and smart playlists](#organise-the-library-with-tags-and-smart-playlists)
+- [Find a video when I only remember part of its name](#find-a-video-when-i-only-remember-part-of-its-name)
 - [Get new videos from a channel automatically](#get-new-videos-from-a-channel-automatically)
 - [Free up space by removing watched videos](#free-up-space-by-removing-watched-videos)
 - [Turn on subtitles](#turn-on-subtitles)
@@ -152,6 +153,13 @@ theirs. **More** has the TVs, your account and the admin pages.
 - **Smart playlist:** filter by tags, then *＋ Save as smart playlist…*. It always holds whatever has those tags, also
   videos tagged later, and plays like any playlist (timers too).
 - **Browse:** *🗂 Tree* in the toolbar lists folders, channels, tags and playlists; the tree view (next to grid and list) groups the results; while searching, its branches can still be collapsed.
+
+## Find a video when I only remember part of its name
+Type in the Library search box. Each word must match the start of a word, so "ram" finds *Ramsay*. For part of a
+word, set *Match* (next to the box while you search) to *Contains*: "ramsey" then finds *GordonRamsey.Ultimate…*.
+*In* limits the search to the title, the channel or the tags. Put words in quotes for an exact phrase, and add
+`-word` to leave out videos that have it: `pasta "julia child" -cake`. Results come in *Best match* order (title
+matches first); clearing the search brings back your previous sort.
 
 ## Get new videos from a channel automatically
 

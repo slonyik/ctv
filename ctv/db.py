@@ -349,6 +349,22 @@ SCHEMA = [
         url TEXT NOT NULL, PRIMARY KEY(subscription_id, url)
     );
     """,
+    # v17: a trigram index for "contains" search (any part of a word, case and accents ignored)
+    """
+    CREATE VIRTUAL TABLE videos_tri USING fts5(title, channel, description, tags, content='videos', content_rowid='id',
+        tokenize='trigram remove_diacritics 1');
+    CREATE TRIGGER videos_tri_ai AFTER INSERT ON videos BEGIN
+        INSERT INTO videos_tri(rowid, title, channel, description, tags) VALUES (new.id, new.title, new.channel, new.description, new.tags);
+    END;
+    CREATE TRIGGER videos_tri_ad AFTER DELETE ON videos BEGIN
+        INSERT INTO videos_tri(videos_tri, rowid, title, channel, description, tags) VALUES ('delete', old.id, old.title, old.channel, old.description, old.tags);
+    END;
+    CREATE TRIGGER videos_tri_au AFTER UPDATE OF title, channel, description, tags ON videos BEGIN
+        INSERT INTO videos_tri(videos_tri, rowid, title, channel, description, tags) VALUES ('delete', old.id, old.title, old.channel, old.description, old.tags);
+        INSERT INTO videos_tri(rowid, title, channel, description, tags) VALUES (new.id, new.title, new.channel, new.description, new.tags);
+    END;
+    INSERT INTO videos_tri(videos_tri) VALUES ('rebuild');
+    """,
 ]
 
 

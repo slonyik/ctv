@@ -79,11 +79,20 @@
     <h1>Library</h1>
     <div class="toolbar">
       <select id="view-pick" class="member-only" title="Saved views: a search with its filters, sort and grouping"></select>
-      <input id="q" type="search" aria-label="Search library" placeholder="Search videos or #tags">
+      <input id="q" type="search" aria-label="Search library" placeholder='Search · #tag · "phrase" · -word' title='Words: all must match. "a phrase" in quotes, -word to leave a word out, #tag for a tag'>
       <button id="tb-more" title="Sort, group, filters and view" aria-expanded="false">Sort &amp; filter <span id="tb-more-count" class="pill" hidden></span></button>
       <div class="tb-more">
+      <span id="q-opts" class="q-opts" hidden>
+        <label title="How the search words match">Match <select id="q-match">
+          <option value="words">Starts with</option><option value="contains">Contains</option><option value="phrase">Exact phrase</option>
+        </select></label>
+        <label title="Where to look">In <select id="q-in">
+          <option value="any">Anywhere</option><option value="title">Title</option><option value="channel">Channel</option><option value="tags">Tags</option>
+        </select></label>
+      </span>
       <label>Sort
         <select id="sort">
+          <option value="relevance" hidden>Best match</option>
           <option value="added">Date added</option>
           <option value="watched">Last watched</option>
           <option value="uploaded">Upload date</option>

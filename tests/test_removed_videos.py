@@ -63,6 +63,7 @@ def test_upgrade_keeps_ids_links_and_search(tmp_path):
     assert db.one("SELECT resume_position FROM user_videos")["resume_position"] == 42
     assert db.one("SELECT COUNT(*) n FROM plays")["n"] == 1
     assert [r["rowid"] for r in db.all("SELECT rowid FROM videos_fts WHERE videos_fts MATCH 'ramen'")] == [7]
+    assert [r["rowid"] for r in db.all("SELECT rowid FROM videos_tri WHERE videos_tri MATCH 'men ni'")] == [7]   # contains index
     db.update("videos", 3, {"title": "Beef stew"})                       # the triggers came back
     assert db.all("SELECT rowid FROM videos_fts WHERE videos_fts MATCH 'pho'") == []
     # the links still cascade, and the highest id is not handed out again

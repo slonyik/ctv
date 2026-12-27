@@ -493,3 +493,4 @@ dialog menu > span { flex: 1; }
 .tleaf .num + .tq { margin-left: 0; }
 @media (hover: none) { .tq { opacity: 1; } }
 @media (max-width: 700px) { .tleaf img { width: 56px; } .tnode, .tleaf { padding-left: calc(6px + var(--d, 0) * 14px); } .tleaf .tq button + button { display: none; } }
+.lib-more { text-align: center; padding: 18px 0 8px; }

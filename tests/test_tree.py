@@ -24,3 +24,18 @@ def test_folder_tree_filter(env):
     p = env.submit("kid", 9, private=True)["id"]
     env.app.state.svc.db.update("videos", p, {"folder": "cook/secret"})
     assert p not in ids(env, "bob", folder_tree="cook") and p in ids(env, "kid", folder_tree="cook")
+
+
+def test_paging_covers_everything_once(env):
+    """The UI loads the library page by page (limit/offset): pages must not skip or repeat a video, also with ties."""
+    v = [env.submit("kid", n)["id"] for n in range(1, 12)]
+    for i, vid in enumerate(v):   # three channels: sorting by channel has many ties, broken by id
+        env.app.state.svc.db.update("videos", vid, {"channel": "abc"[i % 3]})
+    for sort, order in (("channel", "asc"), ("added", "desc"), ("title", "asc")):
+        whole = env.req("bob", "get", "/api/videos", params={"sort": sort, "order": order}).json()
+        paged = []
+        for off in range(0, 12, 4):
+            r = env.req("bob", "get", "/api/videos", params={"sort": sort, "order": order, "limit": 4, "offset": off}).json()
+            assert r["total"] == whole["total"] == 11
+            paged += [x["id"] for x in r["items"]]
+        assert paged == [x["id"] for x in whole["items"]] and sorted(paged) == sorted(v)

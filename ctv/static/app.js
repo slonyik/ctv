@@ -87,7 +87,8 @@ const state = {
   filters: saved.filters || {},
   tvId: saved.tvId || null,
   q: "",
-  items: [], total: 0,
+  items: [], total: 0, totalBytes: 0, totalSeconds: 0,
+  libKey: "", libParams: "", libOffset: 0,   // the query state.items answers, and how many of its rows were fetched
   selected: new Selection(),
   browserWait: new Set(),   // links sent with "Play in browser" that are still downloading
   allMatching: false,
@@ -197,21 +198,44 @@ const sameFilter = (a, b) => {
 
 let loadSeq = 0;
 let plGen = 0;   // bumped whenever state.plItems is cleared: answers to older playlist requests are dropped
+const PAGE = 200, API_MAX = 2000;   // grid/list load this many at a time; the API returns at most API_MAX
+// pages from offset 0 until `want` rows (Infinity = all of them) or the end; a video seen on an earlier page is dropped
+async function fetchPages(params, want) {
+  const items = [], seen = new Set();
+  let res, offset = 0;
+  for (;;) {
+    const p = new URLSearchParams(params), n = Math.min(API_MAX, want - offset);
+    p.set("limit", String(n)); p.set("offset", String(offset));
+    res = await api("/api/videos?" + p);
+    for (const v of res.items) if (!seen.has(v.id)) { seen.add(v.id); items.push(v); }
+    offset += res.items.length;
+    if (res.items.length < n || offset >= Math.min(want, res.total)) break;
+  }
+  return { ...res, items, offset };
+}
+const moreLeft = () => state.view !== "tree" && state.libOffset < state.total;
+function setSummary() {
+  $("#summary-text").textContent = `${state.total} video${state.total === 1 ? "" : "s"} · ${fmt.size(state.totalBytes)} · ${fmt.dur(state.totalSeconds)}` +
+    (moreLeft() ? ` · ${state.items.length} loaded` : "");
+}
 async function loadLibrary() {
   const seq = ++loadSeq;
   const tree = state.view === "tree";
   const p = new URLSearchParams({ sort: state.sort, order: state.order, ...filterObj(), ...streamsParam() });
   if (state.group && !tree) p.set("group", state.group);
-  if (tree) p.set("limit", "2000");   // whole branches (the API's maximum)
+  // the same query again (a live update, a playlist move): keep what is loaded, so the page doesn't jump back to the top
+  const key = (tree ? "tree|" : "flat|") + p;
+  const want = tree ? Infinity : key === state.libKey ? Math.max(PAGE, state.items.length) : PAGE;
   const reloadPl = playlistTree() ? [...state.plItems.keys()] : [];   // their ticked videos must survive the reload
   state.plItems.clear(); plGen++;
   try {
-    const res = await api("/api/videos?" + p);
+    const res = await fetchPages(p, want);
     if (seq !== loadSeq) return;
-    state.items = res.items; state.total = res.total;
+    state.items = res.items; state.total = res.total; state.totalBytes = res.total_bytes; state.totalSeconds = res.total_seconds;
+    state.libKey = key; state.libParams = p.toString(); state.libOffset = res.offset;
     res.items.forEach((v) => state.videoCache.set(v.id, v));
     const ids = new Set(res.items.map((v) => v.id));
-    if (reloadPl.length) {   // a playlist can hold videos the library query leaves out (placeholders, past the cap)
+    if (reloadPl.length) {   // a playlist can hold videos the library query leaves out (placeholders)
       await Promise.all(reloadPl.map((pid) => loadTreePlaylist(pid)));
       if (seq !== loadSeq) return;
       if (playlistTree()) playlistTreeIds().forEach((i) => ids.add(i));
@@ -220,12 +244,47 @@ async function loadLibrary() {
     // the filter changed since "select all" (cleared, playlist closed, …): that selection no longer applies
     if (state.allMatching && !sameFilter(state.allMatchingFilter, matchFilter())) state.allMatching = false;
     if (!state.allMatching) state.allMatchingFilter = null;
-    $("#summary-text").textContent = `${res.total} video${res.total === 1 ? "" : "s"} · ${fmt.size(res.total_bytes)} · ${fmt.dur(res.total_seconds)}` +
-      (res.total > res.items.length ? ` · showing the first ${res.items.length} — narrow it with a search or filter` : "");
+    setSummary();
     renderLibrary();
     renderPlayer();
   } catch (err) { toast("Library: " + err.message, "error"); }
 }
+// grid/list: the next page, when the end of the library comes near
+let moreLoading = null;
+function loadMore() {
+  if (moreLoading) return moreLoading;
+  if (!moreLeft()) return Promise.resolve();
+  const seq = loadSeq;
+  moreLoading = (async () => {
+    renderMore();
+    try {
+      const p = new URLSearchParams(state.libParams);
+      p.set("limit", String(PAGE)); p.set("offset", String(state.libOffset));
+      const res = await api("/api/videos?" + p);
+      if (seq !== loadSeq) return;   // reloaded meanwhile: that answer replaces this one
+      const have = new Set(state.items.map((v) => v.id)), add = res.items.filter((v) => !have.has(v.id));
+      add.forEach((v) => state.videoCache.set(v.id, v));
+      state.items.push(...add);
+      state.libOffset = res.items.length ? state.libOffset + res.items.length : res.total;
+      state.total = res.total; state.totalBytes = res.total_bytes; state.totalSeconds = res.total_seconds;
+      setSummary();
+      renderLibrary();
+    } catch (err) { toast("Library: " + err.message, "error"); }
+    finally { moreLoading = null; renderMore(); }
+  })();
+  return moreLoading;
+}
+function renderMore() {
+  const el = $("#lib-more"), left = moreLeft();
+  el.hidden = !left;
+  if (!left) return;
+  el.innerHTML = moreLoading ? '<span class="muted">Loading…</span>'
+    : `<button id="lib-more-btn">Load more (${state.total - state.libOffset} left)</button>`;
+}
+const nearEnd = () => { const el = $("#lib-more"); return !el.hidden && el.getBoundingClientRect().top < innerHeight + 800; };
+function checkMore() { renderMore(); if (!moreLoading && moreLeft() && nearEnd()) loadMore(); }
+new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) checkMore(); }, { rootMargin: "800px 0px" }).observe($("#lib-more"));
+$("#lib-more").addEventListener("click", (e) => { if (e.target.id === "lib-more-btn") loadMore(); });
 let reloadTimer;
 const scheduleReload = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(loadLibrary, 400); };
 
@@ -305,6 +364,8 @@ function groupsOf(items) {
     if (!groups.length || groups[groups.length - 1].key !== key) groups.push({ key, items: [] });
     groups[groups.length - 1].items.push(v);
   }
+  for (const g of groups) g.n = String(g.items.length);
+  if (groups.length && moreLeft()) groups[groups.length - 1].n += "+";   // it may go on in the next page
   return groups;
 }
 
@@ -312,12 +373,12 @@ function renderLibrary() {
   const lib = $("#library"), playingId = currentPlayingId();
   $("#empty").hidden = state.items.length > 0 || Object.keys(filterObj()).length > 0;
   lib.className = "grid" + (state.view === "list" ? " list" : "") + (state.selected.size ? " selecting" : "");
-  if (state.view === "tree") { lib.className = "grid tree" + (state.selected.size ? " selecting" : ""); renderTreeView(); renderBulk(); return; }
+  if (state.view === "tree") { lib.className = "grid tree" + (state.selected.size ? " selecting" : ""); renderTreeView(); renderBulk(); renderMore(); return; }
   const groups = groupsOf(state.items);
   if (state.view === "grid") {
     lib.innerHTML = groups.map((g) => {
       const collapsed = state.collapsed.has(g.key);
-      const head = state.group ? `<div class="group-h" data-group="${esc(g.key)}"><span class="chev">${collapsed ? "▸" : "▾"}</span><h3>${esc(g.key)}</h3><span class="muted">${g.items.length}</span></div>` : "";
+      const head = state.group ? `<div class="group-h" data-group="${esc(g.key)}"><span class="chev">${collapsed ? "▸" : "▾"}</span><h3>${esc(g.key)}</h3><span class="muted">${g.n}</span></div>` : "";
       return head + (collapsed ? "" : g.items.map((v) => cardHtml(v, playingId)).join(""));
     }).join("");
   } else {
@@ -325,12 +386,13 @@ function renderLibrary() {
       `<th class="${cls || ""}${sortKey === state.sort ? " sorted" : ""}" ${sortKey ? `data-sort="${sortKey}"` : ""}>${label}${sortKey === state.sort ? (state.order === "asc" ? " ↑" : " ↓") : ""}</th>`).join("");
     const body = groups.map((g) => {
       const collapsed = state.collapsed.has(g.key);
-      const head = state.group ? `<tr class="group-row" data-group="${esc(g.key)}"><td colspan="${LIST_COLS.length}">${collapsed ? "▸" : "▾"} ${esc(g.key)} <span class="muted">${g.items.length}</span></td></tr>` : "";
+      const head = state.group ? `<tr class="group-row" data-group="${esc(g.key)}"><td colspan="${LIST_COLS.length}">${collapsed ? "▸" : "▾"} ${esc(g.key)} <span class="muted">${g.n}</span></td></tr>` : "";
       return head + (collapsed ? "" : g.items.map((v) => rowHtml(v, playingId)).join(""));
     }).join("");
     lib.innerHTML = `<table><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table>`;
   }
   renderBulk();
+  checkMore();   // still near the end after this page (a tall screen): fetch the next one
 }
 
 function renderBulk() {
@@ -341,7 +403,7 @@ function renderBulk() {
   if (playlistTree()) {   // everything in every playlist, once they are all loaded
     const ids = playlistTreeIds();
     all.checked = state.playlists.every((p) => state.plItems.has(p.id)) && ids.size > 0 && [...ids].every((i) => state.selected.has(i));
-  } else all.checked = state.allMatching || (state.items.length > 0 && state.selected.size === state.items.length);
+  } else all.checked = state.allMatching || (state.items.length > 0 && !moreLeft() && state.selected.size === state.items.length);
   all.indeterminate = !all.checked && state.selected.size > 0;
 }
 
@@ -614,8 +676,11 @@ const ruleText = (r) => [r.all?.length && "has " + r.all.join(" + "), r.any?.len
 $("#pl-timer").addEventListener("click", () => { const p = currentPlaylist(); if (p) openTimers("start", { playlist_id: p.id, label: `Playlist: ${p.name}` }); });
 async function playlistItem(act, id) {
   const p = currentPlaylist(); if (!p) return;
-  const i = state.items.findIndex((v) => v.id === id);
+  let i = state.items.findIndex((v) => v.id === id);
   try {
+    // moving down needs the video after the next one: it may be on a page not loaded yet
+    if (act === "down" && i + 2 >= state.items.length && moreLeft()) { await loadMore(); i = state.items.findIndex((v) => v.id === id); }
+    if (act === "down" && i + 2 >= state.items.length && moreLeft()) return;
     if (act === "plremove") await api(`/api/playlists/${p.id}/remove`, { method: "POST", body: { ids: [id] } });
     else {
       if ((act === "up" && i <= 0) || (act === "down" && i >= state.items.length - 1)) return;
@@ -991,7 +1056,7 @@ function loadTreePlaylist(pid) {
   if (plLoading.has(key)) return plLoading.get(key);
   const run = (async () => {
     try {
-      const res = await api("/api/videos?" + q);
+      const res = await fetchPages(q, Infinity);
       // the library reloaded or the filter changed meanwhile: a newer request fills it
       if (gen !== plGen || q !== loadTreePlaylistQuery(pid)) return;
       res.items.forEach((v) => state.videoCache.set(v.id, v));
@@ -1005,7 +1070,7 @@ function loadTreePlaylist(pid) {
 }
 function loadTreePlaylistQuery(pid) {   // a playlist's videos under the current filter, in its order
   const f = filterObj(); delete f.playlist;
-  return new URLSearchParams({ ...f, ...streamsParam(), playlist: pid, sort: "position", order: "asc", limit: "2000" }).toString();
+  return new URLSearchParams({ ...f, ...streamsParam(), playlist: pid, sort: "position", order: "asc" }).toString();
 }
 function treeNodeClick(e, el) {
   const n = treeIndex.get(el.dataset.tkey);

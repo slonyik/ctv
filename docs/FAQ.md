@@ -6,9 +6,18 @@ The **Send from phone** tab in the web UI shows the same instructions with your 
 - [Sign in, add users, guest mode, forgotten password](#sign-in-add-users-guest-mode-forgotten-password)
 - [Keep a video private, or share it](#keep-a-video-private-or-share-it)
 - [Play, queue or just download a video from my phone](#play-queue-or-just-download-a-video-from-my-phone)
+- [Start or stop playing later (timers, sleep timer)](#start-or-stop-playing-later-timers-sleep-timer)
 - [Watch a video without keeping it](#watch-a-video-without-keeping-it)
+- [Listen with a black screen (music, podcasts, sleep)](#listen-with-a-black-screen-music-podcasts-sleep)
+- [Pick up where I left off, save videos for later](#pick-up-where-i-left-off-save-videos-for-later)
+- [Use my phone as a remote, reorder the queue](#use-my-phone-as-a-remote-reorder-the-queue)
+- [Organise the library with tags and smart playlists](#organise-the-library-with-tags-and-smart-playlists)
+- [Get new videos from a channel automatically](#get-new-videos-from-a-channel-automatically)
+- [Free up space by removing watched videos](#free-up-space-by-removing-watched-videos)
+- [Turn on subtitles](#turn-on-subtitles)
 - [Set up the Share button on Android / iPhone](#set-up-the-share-button-on-android--iphone)
 - [Turn the TV on or off from my phone](#turn-the-tv-on-or-off-from-my-phone)
+- [A video says "Sign in to confirm…", is age-restricted, or fails with 403](#a-video-says-sign-in-to-confirm-is-age-restricted-or-fails-with-403)
 - [Does CTV download a video twice?](#does-ctv-download-a-video-twice)
 - [Start, stop or restart CTV](#start-stop-or-restart-ctv)
 - [Update yt-dlp and the other components](#update-yt-dlp-and-the-other-components)
@@ -119,6 +128,50 @@ Two ways:
 - **🎵 Audio only** (any TV): tick 🎵 next to the link box before sending. CTV fetches only the sound and sends the TV a
   black picture with it, so it downloads a fraction of the data and the saved file is small. The card shows 🎵. The
   same link without 🎵 is a separate, full video. From a phone shortcut or curl add `audio_only=true`.
+
+## Pick up where I left off, save videos for later
+
+Open **Home**. **Continue watching** lists the videos you stopped part-way: tap one to resume it on the selected TV. The ×
+hides it until you play it again (your position is kept). Tap **+** next to a recent download to put it on **Watch
+Later**. Both lists are yours alone; guests see only the recent shared downloads. **View all** opens the same list in the
+Library.
+
+## Use my phone as a remote, reorder the queue
+
+On a phone, open **Remote**: play/pause, stop, ten-second jumps, volume and the queue of the TV picked under the link box.
+To put a video next, open its details and choose **Play next** (an idle TV starts it right away). Reorder the queue with
+↑ and ↓ or by dragging. If someone else changes the queue at the same time, yours is refreshed instead of overwriting
+theirs. **More** has the TVs, your account and the admin pages.
+
+## Organise the library with tags and smart playlists
+
+- **Tag videos:** *+ add tag* in a video's details, or select several and use *🏷 Tag…*. CTV also adds tags itself from
+  folder names, the YouTube category and *Filters → Manage tags…* rules ("title contains *ramsay* → *Gordon Ramsay*").
+- **Find them:** click a tag chip, use *Filters → Tags*, or type `#tag` in the search box.
+- **Smart playlist:** filter by tags, then *＋ Save as smart playlist…*. It always holds whatever has those tags, also
+  videos tagged later, and plays like any playlist (timers too).
+- **Browse:** *🗂 Tree* in the toolbar lists folders, channels, tags and playlists; the 🌲 tree view groups the results.
+
+## Get new videos from a channel automatically
+
+*Home → Subscriptions*: paste a public channel or playlist link (for a channel with several tabs, its *Videos* page).
+Tick **Download new videos** to have new uploads downloaded into the shared library; otherwise the list is there for you
+to pick from. CTV checks at startup and about every hour, looking at the newest 30 entries. Subscriptions are personal,
+and unfollowing keeps what was already downloaded. If one video can't be downloaded, the subscription shows the error
+and the others still come.
+
+## Free up space by removing watched videos
+
+An admin sets *Settings → Library → Remove completed downloads after N days* (0 = off, the default). Once a shared
+download has been played on a TV to the end, it is deleted N days later, unless it is pinned, private, from a server
+folder, on Watch Later, part-watched by someone, queued or playing on a TV, or due to play from a timer. Playing it again
+restarts the count. For a one-off clean-up, *Settings → Storage* lists old unwatched downloads to select and delete.
+
+## Turn on subtitles
+
+Open a finished video's details and pick a language under **Subtitles** (owner or admin). Automatic captions are offered
+when the site has them. The browser player shows them; a DLNA TV gets them the next time the video plays, though some
+models ignore subtitles sent this way. Cutting the video, or undoing a cut, removes the track because the timing changes.
 
 ## Set up the Share button on Android / iPhone
 
@@ -256,6 +309,8 @@ Open the **Logs** tab. It follows live by default.
   Debug logging switches itself off at the next restart.
 - **Why did CTV restart, or roll back an update?** Set *Area* to **Updates & restarts**. Entries from before the restart are
   shown above the "current run" marker.
+- **Quick health check?** *Settings → Playback diagnostics* (admins) checks the TVs, disk space and installed components,
+  and lists the ten latest failed downloads; pick one to see it and retry.
 - **Sharing a problem?** Use **Download log** to get the whole log file (`data/logs/ctv.log`, plus older rotated files).
 
 ## Back up my settings, or move CTV to another server

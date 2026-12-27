@@ -81,14 +81,15 @@ How it fits together:
 ```mermaid
 flowchart TB
     subgraph UI["ctv/static (no build step)"]
-        HTML["index.html · app.js · app.css"]
+        HTML["index.html · app.css<br/>app.js + modules home.js · queue.js"]
     end
 
     subgraph HTTP["HTTP layer"]
         CORE["api/core.py<br/>submit · jobs · settings · config export/import · SSE · restart"]
-        LIBAPI["api/library.py<br/>list/search · bulk ops · folders"]
+        LIBAPI["api/library.py · tags · playlists<br/>list/search · bulk ops · folders"]
         TVAPI["api/tvs.py<br/>TVs · pairing · remote control · /api/tv/on|off"]
-        UPDAPI["api/updates.py · api/logs.py"]
+        UPDAPI["api/updates.py · api/logs.py · api/users.py"]
+        AUTOAPI["automation.py · captions.py<br/>subscriptions · cleanup · diagnostics · subtitles"]
         STR["streaming.py<br/>/stream · /media"]
     end
 
@@ -96,6 +97,7 @@ flowchart TB
         JOBS["pipeline.py · JobManager<br/>resolve → download → finalize"]
         PLAY["player.py · PlayerManager<br/>per-TV session, queue, resume, auto-wake"]
         SCAN["scanner.py<br/>index server folders in place"]
+        TIM["timers.py<br/>start/stop later, repeating"]
         UPD["updater.py<br/>fail-safe pip updates"]
         BUS["events.py · EventBus<br/>pub/sub → SSE"]
         LOGB["logbuffer.py<br/>ring buffer + rotating file"]
@@ -110,7 +112,9 @@ flowchart TB
     DB[("db.py · SQLite (WAL)<br/>library.py: query builder<br/>configio.py: export/import")]
     BOOT["boot.py<br/>entry point · rollback guard"]
 
-    HTML <--> CORE & LIBAPI & TVAPI & UPDAPI
+    HTML <--> CORE & LIBAPI & TVAPI & UPDAPI & AUTOAPI
+    AUTOAPI --> JOBS & DB
+    TIM --> PLAY
     CORE --> JOBS & PLAY & SCAN
     LIBAPI --> JOBS & PLAY
     TVAPI --> PLAY & TGT
@@ -128,21 +132,30 @@ flowchart TB
 | Module | Responsibility |
 |---|---|
 | `boot.py` | Process entry point (standard library only). After a component update, rolls back to the previous versions if CTV fails to import, start, or stay up. |
-| `main.py` | Builds the FastAPI app and wires the services together; serves `index.html` with versioned `app.js` and `app.css` links. |
+| `main.py` | Builds the FastAPI app and wires the services together; serves `index.html` with versioned `app.js` and `app.css` links, and `/static` with `Cache-Control: no-cache` (the modules `app.js` imports have no version in their URL). |
 | `config.py` | Environment settings (`CTV_*`) and the defaults and types of the runtime settings stored in the database. |
-| `db.py` | One shared SQLite connection (WAL, autocommit) behind a lock; tables `videos`, `plays`, `tvs`, `settings`, `folders`, with full-text search. |
-| `library.py` | Turns filter, search, sort and group options into SQL. Pure, unit-tested. |
+| `db.py` | One shared SQLite connection (WAL, autocommit) behind a lock, and the numbered schema migrations (`PRAGMA user_version`). Tables: `videos` (with full-text search; ids are never reused), `plays`, `tvs`, `settings`, `folders`; `users`, `sessions`, per-user `user_videos` (watched state, resume position) and `watch_later`; `playlists`, `playlist_items`, `saved_views`; `tags`, `video_tags`, `tag_rules`; `timers`, `timer_presets`; `site_logins`; `cut_originals`; `captions`; `subscriptions`, `subscription_seen`. |
+| `library.py` | Turns filter, search, sort and group options into SQL (paged with `limit`/`offset`, at most 2000 a request; the UI fetches pages). Smart playlists become tag filters. Unit-tested. |
+| `access.py`, `auth.py` | Who may see and change what (private videos, owner rule, private space), and sign-in: passwords, session cookies, API tokens, the per-route access levels. |
+| `watch.py` | Per-user watched state and resume position. |
+| `tagging.py` | Generated tags (from folder names, category, genre) and tag rules. |
+| `timers.py` | Start and stop timers, once or repeating, and saved timers. |
+| `automation.py` | Hourly: removal of completed shared downloads after N days (off by default), and personal subscriptions to public channels and playlists. Also the playback diagnostics. |
+| `captions.py` | One subtitle track per finished video, fetched with yt-dlp and stored as WebVTT (browsers) and SRT (sent to DLNA TVs). |
+| `sitelogins.py` | Cookies and passwords for sites that need a sign-in, handed to yt-dlp and direct downloads. |
+| `backup.py` | Full database backup and restore (a restored file is put in place at the next start). |
 | `pipeline.py` | Download jobs: deduplication, quality choice, yt-dlp → ffmpeg into a growing cache file, finalize into the library, retention. |
 | `media.py` | ffprobe metadata, remux, screenshot, animated preview. |
 | `streaming.py` | Serves files to TVs and browsers, with DLNA headers; follows a growing file like `tail -f`. |
 | `player.py` | One session per TV: current video, queue and auto-advance, resume position, status polling, remote control, automatic turn-on. |
 | `targets/` | TV adapters: generic DLNA, LG webOS (DLNA plus extras), discovery (SSDP, interface and wake-on-LAN route lookup). |
 | `sources/` | Link adapters: yt-dlp (catch-all), direct media links. |
-| `scanner.py` | Indexes videos in server folders in place. Never modifies, moves or deletes them. |
+| `scanner.py` | Indexes videos in server folders in place. Never modifies, moves or deletes them. A missing or empty (unmounted) folder keeps its entries. |
 | `updater.py` | Checks for and installs component updates (yt-dlp first), self-tests them, and reverts automatically if a test fails. |
 | `configio.py` | Export and import of settings, TVs and folder names (all or nothing, with a dry run). |
 | `events.py`, `logbuffer.py` | Live UI updates (SSE), and the log shown in the Logs tab. |
 | `system.py` | Runtime info and the full restart (the process replaces itself). |
+| `static/` | The web UI without a build step: `app.js` (an ES module) imports `home.js` (Home tab) and `queue.js` (the Remote's queue). |
 
 ## 4. Main flows
 
@@ -206,19 +219,20 @@ Everything lives in `CTV_DATA_DIR` (`./data`, mounted at `/data` in Docker). It 
 
 ```
 data/
-├── ctv.db (+ -wal, -shm)   SQLite: videos, plays, tvs (incl. LG pairing keys), settings, folders
+├── ctv.db (+ -wal, -shm)   SQLite: the library, users, playlists, tags, timers, TVs (incl. LG pairing keys), settings, …
 ├── media/<folder>/…        finished videos  "<title> [<id>].mp4|.mkv"
 ├── cache/                  growing files while downloading (deleted after finalize)
 ├── thumbs/  previews/      screenshot and 5 s animated preview per video
 ├── logs/ctv.log*           rotating log (4 × 2 MB)
-└── update-state.json       update history / pending rollback record
+├── update-state.json       update history / pending rollback record
+└── restore-pending.db      only after "Restore" in Settings: put in place at the next start
 ```
 
 Videos in server folders (`scan_folders`) stay where they are. Only their metadata, screenshot and preview are stored.
 
 ## 6. Deployment
 
-| | Docker (current) | systemd |
+| | Docker | systemd |
 |---|---|---|
 | Start | `docker compose up -d --build` | `deploy/install.sh` → `ctv.service` |
 | Network | `network_mode: host` (required) | host |

@@ -137,13 +137,15 @@ uses known durations and trim points. If another phone changes the order first, 
   multiple tabs, use its Videos URL. CTV checks the first 30 entries on startup and roughly hourly.
   Each account manages its own subscriptions. **Download new videos** adds newly discovered links to the
   shared library after the first successful check. The initial list is available for manual downloads.
+  An entry that can't be downloaded is shown as the subscription's error and doesn't hold back newer ones.
   Changes beyond the first 30 entries can be missed. Unfollowing leaves existing downloads alone.
 * **Settings → Library → Remove completed downloads after** is off at 0 days. When enabled, the hourly
   check permanently deletes eligible shared downloads and their kept originals. CTV records completion
   when TV playback ends within the last 30 seconds and has reached at least 90% of a known end time.
   Starting again resets the clock. Earlier viewing history and manual watched marks do not trigger deletion.
   Private, scanned, pinned, playing, queued, waiting and currently edited files are excluded, as are videos
-  saved for later or with an unfinished account position. The separate library size limit still applies.
+  saved for later, with an unfinished account position, or that a pending start timer will play (its videos or
+  its playlist). The separate library size limit still applies.
 * **Video details → Subtitles** lets the owner or admin choose one source track for a finished download.
   Public sources may offer automatic captions. Browser players use WebVTT. Compatible DLNA TVs receive
   an external SRT reference on the next play. Some models ignore external captions. Cutting or restoring
@@ -159,13 +161,17 @@ watched (by you or by anyone), minimum quality, visibility, owner, playlist, pin
 Bulk actions work on a selection **or on everything matching the current filter**: play all in order (the TV
 advances by itself), add to queue, move to a folder (real subfolders under `data/media/`), pin, mark watched/unwatched,
 add to a playlist, tag/untag, make private/share, set the owner (admins), delete.
+Grid and list load 200 videos at a time and fetch more as you scroll (or with *Load more*); the summary line says how
+many are loaded. Live updates keep what is loaded and where you are; a new search, filter or sort starts from the top.
+A group heading's count ends in `+` while the rest of that group is still to load.
 
 * **Tree:** *🗂 Tree* (toolbar) opens a sidebar with the library's **folders** (nested, counts include subfolders),
   **channels**, **tags** and **playlists** (⚡ = smart); click one to show it in the grid or list (a folder shows
   its subfolders too; Ctrl-click a tag to add it to the tag filter). On phones it slides in from the left. The
   **🌲 tree view** (next to grid and list) shows the current results as a collapsible tree *by* folder, channel,
   tag or playlist: each branch shows its count and length, its checkbox selects everything in it, and ▶ / ＋ play
-  or queue the branch in order (a playlist in its own order). It shows up to 2000 videos at once.
+  or queue the branch in order (a playlist in its own order). It always holds the whole library (or everything the
+  search and filters match), fetched in parts.
 * **Watched state is per user:** play count, "last watched" and the resume position are kept for each signed-in user
   (the one who started playback on the TV; a queue keeps that person as it advances). ✓ on a card means you watched
   it, a red bar shows where you stopped. Guests see the totals of everyone, which the retention limit also uses.
@@ -207,8 +213,9 @@ add to a playlist, tag/untag, make private/share, set the owner (admins), delete
   it fires. Its videos can't be arranged or added by hand: change their tags instead.
 * **Storage** (*Settings*, admins): disk use (library, kept originals of cut videos, other files, free, the size limit), space by folder, channel
   and owner, and a clean-up helper: *Show in library* lists shared, unpinned downloads not played (or never watched)
-  for N days, biggest first, so you can select and delete them. Videos are only deleted automatically by the library
-  size limit; kept originals of cut videos also by the free-space setting.
+  for N days, biggest first, so you can select and delete them. Videos are deleted automatically only by the library
+  size limit and, when it is turned on, by *Remove completed downloads after N days* (see
+  [Optional automation](#optional-automation-and-subtitles)); kept originals of cut videos also by the free-space setting.
 The detail panel shows full metadata and play history, can play the file in the browser, and offers resume or play-from-start.
 **▶ Play in browser** (selection bar, video detail panel, the link dropdown, and *Play queue in browser* in the TV queue panel) plays the list in order right in the
 web page, with previous/next and automatic advance; the TV and its queue are not touched. Only finished downloads play there,
@@ -244,7 +251,9 @@ including subfolders) joins the library with metadata, a screenshot and a previe
 CTV never changes, moves or deletes them. "Delete" only removes the library entry, and "Move" only changes the library
 folder label. A rescan runs at startup, every 15 minutes (configurable) and from **Scan now**. It adds new files,
 updates changed ones and unlists files that are gone. A folder that is temporarily unavailable (an unmounted disk, an
-offline NAS) is skipped, never purged. Files modified in the last 30 s are skipped until they finish copying.
+offline NAS) is skipped, never purged. That includes a folder that is there but holds no video while the library has
+videos from it: usually a mount point whose disk or share is gone. Its videos stay, and *Server folders* shows it as
+"empty (not mounted?)". To really drop a folder's videos, remove the folder from the list. Files modified in the last 30 s are skipped until they finish copying.
 
 With Docker, mount the folder (read-only is fine) and enter the *container* path in Settings:
 ```yaml
@@ -348,6 +357,8 @@ API: `GET /api/config/export[?keys=false]`, `POST /api/config/import[?dry_run=tr
 * *Video won't play / "Download failed"*: yt-dlp is probably outdated. Go to *Settings → Updates → Check for updates*.
 * *TV not found*: the TV must be on, on the same subnet (SSDP multicast), with DLNA enabled. Otherwise add it by IP.
 * *TV found but playback fails after a TV restart*: the server re-discovers the TV's DLNA port automatically. Use *Check* on the TVs page.
+* *"The TV did not start …"*: the TV took the video but stayed stopped for 20 s, usually a format it can't play. CTV no
+  longer counts it as playing, so the next Play or Queue starts at once.
 * Logs: the **Logs** tab (filter *Warnings*), or `docker compose logs -f` / `journalctl -u ctv -f`.
 
 ## Not included yet (by design)

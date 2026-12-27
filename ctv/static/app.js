@@ -115,7 +115,7 @@ const persist = (changedView = true) => {
 
 // ---------- tabs ----------
 setupNavigation($, $$);
-clearable($$("dialog"));
+clearable([...$$("dialog"), $("header.top"), $("main")]);   // ✕ in text fields (not sign-in, passwords, ✂ times)
 setupSettings($, $$);
 const memberTabs = ["help", "later", "history", "subscriptions"];
 const validTab = name => $$(".tabs [data-tab]").some(b => b.dataset.tab === name);
@@ -1418,11 +1418,13 @@ function renderTvList() {
           <option value="wait" ${t.stream_mode === "wait" ? "selected" : ""}>after download (full seeking)</option></select></label>
       </div></div>`;
   }).join("") : '<p class="muted">No TV saved yet — search the network or add one by IP below.</p>';
+  clearable([$("#tv-list")]);
 }
 $("#tv-list").addEventListener("change", async (e) => {
   const f = e.target.closest("[data-field]"); if (!f) return;
   const id = Number(e.target.closest("[data-tv]").dataset.tv);
   const v = f.dataset.field === "max_height" ? Number(f.value) : f.value;
+  if (f.dataset.field === "name" && !v.trim()) return;   // emptied (✕): save once a new name is typed
   try { await api(`/api/tvs/${id}`, { method: "PATCH", body: { [f.dataset.field]: v } }); toast("Saved", "ok", 1500); loadTvs(); } catch (err) { toast(err.message, "error"); }
 });
 $("#tv-list").addEventListener("click", async (e) => {
@@ -1926,8 +1928,8 @@ async function openDrawer(id, { fromHistory = false } = {}) {
       <div class="trim-bar" id="trim-bar" title="Drag the handles to choose which part plays"><div class="trim-sel"></div>
         <span class="trim-h" data-h="s" tabindex="0" role="slider" aria-label="Start point"></span><span class="trim-h" data-h="e" tabindex="0" role="slider" aria-label="End point"></span></div>
       <div class="trim-row">
-        <label>Start <input id="trim-s" placeholder="0:00" size="7"></label><button data-trim="cur-s" title="Use the preview player's position">⇤ use current</button>
-        <label>End <input id="trim-e" placeholder="${fmt.dur(v.duration)}" size="7"></label><button data-trim="cur-e" title="Use the preview player's position">use current ⇥</button>
+        <label>Start <input id="trim-s" data-noclear placeholder="0:00" size="7"></label><button data-trim="cur-s" title="Use the preview player's position">⇤ use current</button>
+        <label>End <input id="trim-e" data-noclear placeholder="${fmt.dur(v.duration)}" size="7"></label><button data-trim="cur-e" title="Use the preview player's position">use current ⇥</button>
       </div>
       <div class="trim-row"><span id="trim-info" class="muted"></span><span style="flex:1"></span>
         ${v.external ? "" : `<button data-trim="cut" ${v.cutting ? "disabled" : ""} title="Replace the file with the chosen part (the original is kept until space runs low)">${v.cutting ? "✂ Cutting…" : "✂ Save cut…"}</button>`}
@@ -1972,6 +1974,7 @@ async function openDrawer(id, { fromHistory = false } = {}) {
     $("#drawer").scrollTop = 0;
   }
   else if (!fromHistory && history.state?.drawer && history.state.drawer !== id) history.replaceState({ drawer: id }, "", location.hash);
+  clearable([$("#drawer-body")]);
   $("#drawer").dataset.id = id;
   $("#drawer").dataset.cutting = v.cutting ? "1" : "";
   if (state.role === "admin") fillOwnerSelect(v);

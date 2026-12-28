@@ -19,7 +19,12 @@ git clone … ctv && cd ctv
 ```
 Open `http://<server-ip>:8000`, go to **TVs → Search the network** (or **Add by IP**), and paste a link.
 
-Development run: `.venv/bin/python -m ctv.main`. Tests: `.venv/bin/python -m pytest`.
+**Working on the code?** Run the service from its own checkout instead, so edits here never go live by accident:
+`deploy/deploy.sh` (once, and after every commit you want live). It backs up the database to `data/backups/`
+(newest 10 kept), checks the committed `main` (or any ref: `deploy/deploy.sh <commit>`) out in `../ctv-live`,
+restarts `ctv.service` with this repo's `data/`, and waits until CTV answers. Uncommitted changes are never deployed.
+
+Development run: `.venv/bin/python -m ctv.main` (set `CTV_DATA_DIR` and `CTV_PORT` so it doesn't touch the live library). Tests: `.venv/bin/python -m pytest`.
 For the optional browser test, install the `browser` extra and run `.venv/bin/python -m playwright install chromium`.
 Set `CTV_TEST_CHROMIUM` to use an existing Chromium executable.
 

@@ -103,7 +103,7 @@ class Updater:
             {"name": "Python", "kind": "system", "description": "Runtime", "installed": sysinfo["python"],
              "updatable": False, "hint": "Updated with the Docker image or the OS"},
             {"name": "CTV", "kind": "app", "description": "This application", "installed": sysinfo["ctv_version"],
-             "updatable": False, "hint": "Update the code (git pull) and rebuild/restart"},
+             "updatable": False, "hint": "Update the code: deploy/deploy.sh (systemd) or git pull and docker compose up --build"},
         ]
         return out
 

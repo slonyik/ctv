@@ -287,6 +287,7 @@ A container you stopped by hand stays stopped after a reboot. Otherwise it start
 |---|---|
 | Start, stop, restart | `sudo systemctl start ctv`, `sudo systemctl stop ctv`, `sudo systemctl restart ctv` |
 | Logs | `journalctl -u ctv -f` |
+| Put committed code live | `deploy/deploy.sh` (backs up the database, deploys `main` to `../ctv-live`, restarts, waits until CTV answers); `deploy/deploy.sh <commit>` goes back |
 
 Use either Docker or systemd, not both: they share port 8000. To switch to Docker:
 ```sh

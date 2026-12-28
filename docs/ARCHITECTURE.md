@@ -236,7 +236,7 @@ Videos in server folders (`scan_folders`) stay where they are. Only their metada
 |---|---|---|
 | Start | `docker compose up -d --build` | `deploy/install.sh` → `ctv.service` |
 | Network | `network_mode: host` (required) | host |
-| Code | baked into the image; rebuild to update | git checkout + venv |
+| Code | baked into the image; rebuild to update | git checkout + venv; with `deploy/deploy.sh`, a separate live checkout (`../ctv-live`, own venv) that runs a committed version |
 | Data | `./data` bind mount | `./data` |
 | Restart policy | `unless-stopped` | `Restart=on-failure` |
 

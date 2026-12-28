@@ -15,7 +15,7 @@ if [ -f /etc/systemd/system/ctv-ytdlp-update.timer ]; then
   sudo systemctl disable --now ctv-ytdlp-update.timer || true
   sudo rm -f /etc/systemd/system/ctv-ytdlp-update.timer /etc/systemd/system/ctv-ytdlp-update.service
 fi
-sed -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@USER@|$USER_NAME|g" deploy/ctv.service | sudo tee /etc/systemd/system/ctv.service >/dev/null
+sed -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@DATA_DIR@|${CTV_DATA_DIR:-$APP_DIR/data}|g" -e "s|@USER@|$USER_NAME|g" deploy/ctv.service | sudo tee /etc/systemd/system/ctv.service >/dev/null
 sudo systemctl daemon-reload
 sudo systemctl enable ctv.service
 sudo systemctl restart ctv.service

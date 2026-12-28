@@ -24,6 +24,8 @@ USER_NAME=$(id -un)
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
+# run a noisy command (pip): show its output only when it fails
+quiet() { out=$(mktemp); if "$@" >"$out" 2>&1; then rm -f "$out"; else cat "$out"; rm -f "$out"; die "failed: $*"; fi; }
 
 COMMIT=$(git rev-parse --verify --quiet "$REF^{commit}") || die "unknown ref: $REF"
 SHORT=$(git rev-parse --short "$COMMIT")
@@ -69,17 +71,17 @@ say "Deploying:  $(git log -1 --format='%h %s' "$COMMIT")"
 if [ ! -x "$LIVE/.venv/bin/python" ]; then
   say "Creating the live venv (same package versions as $REPO/.venv)"
   python3 -m venv "$LIVE/.venv"
-  "$LIVE/.venv/bin/pip" install --quiet --upgrade pip
+  quiet "$LIVE/.venv/bin/pip" install --upgrade pip
   if [ -x "$REPO/.venv/bin/pip" ]; then
     PINS=$(mktemp)
     "$REPO/.venv/bin/pip" freeze --exclude-editable | grep -vi '^ctv[ =]' > "$PINS" || true
-    "$LIVE/.venv/bin/pip" install --quiet -r "$PINS"
+    quiet "$LIVE/.venv/bin/pip" install -r "$PINS"
     rm -f "$PINS"
   fi
-  "$LIVE/.venv/bin/pip" install --quiet -e "$LIVE"
+  quiet "$LIVE/.venv/bin/pip" install -e "$LIVE"
 elif ! git diff --quiet "$OLD" "$COMMIT" -- pyproject.toml; then
   say "pyproject.toml changed: reinstalling the package"
-  "$LIVE/.venv/bin/pip" install --quiet -e "$LIVE"   # no --upgrade: CTV updates yt-dlp & co. itself, self-tested
+  quiet "$LIVE/.venv/bin/pip" install -e "$LIVE"   # no --upgrade: CTV updates yt-dlp & co. itself, self-tested
 fi
 
 # -- 4. systemd unit + restart ---------------------------------------------------------------------------
@@ -96,7 +98,7 @@ rm -f "$UNIT"
 say "Restarting ctv.service"
 sudo systemctl restart ctv.service
 i=0
-until curl -fsS -o /dev/null "http://127.0.0.1:$PORT/api/health"; do
+until curl -fs -o /dev/null "http://127.0.0.1:$PORT/api/health"; do
   i=$((i + 1))
   GIVE_UP=0
   [ "$i" -ge 60 ] && GIVE_UP=1                                                  # no answer within a minute
@@ -111,4 +113,4 @@ until curl -fsS -o /dev/null "http://127.0.0.1:$PORT/api/health"; do
   fi
   sleep 1
 done
-say "Live: $SHORT on http://$(hostname -I | awk '{print $1}'):$PORT"
+say "Live: $SHORT (port $PORT, logs: journalctl -u ctv -f)"

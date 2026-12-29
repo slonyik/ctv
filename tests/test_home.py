@@ -402,3 +402,29 @@ def test_page_modules_are_revalidated(home):
     for name in ("app.js", "home.js", "queue.js"):
         r = home.c.get(f"/static/{name}")
         assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+
+
+def test_tap_near_the_checkbox_selects(home, browser_page):
+    page = browser_page
+    page.goto("http://testserver/")
+    page.click("#mobile-nav [data-goto=library]")
+    card = page.locator("#library .card").first
+    media = card.locator(".media")
+    selected = page.locator("#library .card.sel")
+    media.wait_for()
+
+    def tap(x, y):
+        media.tap(position={"x": x, "y": y})
+
+    tap(45, 45)   # beside the 24 px checkbox
+    assert selected.count() == 1 and page.locator("#bulk-count").inner_text() == "1 selected"
+    assert not page.locator("#drawer").is_visible()
+    tap(45, 45)
+    assert selected.count() == 0
+    tap(20, 20)   # the checkbox itself toggles once
+    assert selected.count() == 1
+    tap(20, 20)
+    assert selected.count() == 0
+    tap(100, 75)  # elsewhere: the details
+    page.locator("#drawer").wait_for(state="visible")
+    assert selected.count() == 0

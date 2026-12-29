@@ -391,7 +391,7 @@ function cardHtml(v, playingId) {
   const meta = [v.channel, fmt.size(v.filesize), fmt.ago(v.created_at)].filter((x) => x && x !== "–").join(" · ");
   return `<div class="card${sel ? " sel" : ""}${playingId === v.id ? " playing" : ""}${v.status === "linked" ? " linked" : ""}" data-id="${v.id}">
     <div class="media"><img loading="lazy" src="${esc(thumbUrl(v))}" data-preview="${v.preview ? "/previews/" + esc(v.preview) : ""}" alt="">
-      <input type="checkbox" class="sel-box" ${sel ? "checked" : ""} title="Select">
+      <label class="sel-hit" title="Select"><input type="checkbox" class="sel-box" ${sel ? "checked" : ""} aria-label="Select"></label>
       ${v.pinned ? '<span class="pin" title="Pinned">★</span>' : ""}
       <div class="badges">${audioBadge(v)}${streamBadge(v)}${lockBadge(v)}${trimBadge(v)}${v.my_play_count ? `<span class="badge" title="${state.me ? "You watched it" : "Watched"}">✓</span>` : ""}${res ? `<span class="badge">${res}</span>` : ""}${v.duration ? `<span class="badge">${fmt.dur(v.duration)}</span>` : ""}</div>
       ${v.my_resume_position > 30 && v.duration ? `<div class="resume" title="Stopped at ${fmt.dur(v.my_resume_position)}"><i style="width:${Math.min(100, v.my_resume_position / v.duration * 100).toFixed(1)}%"></i></div>` : ""}
@@ -509,6 +509,7 @@ $("#library").addEventListener("click", async (e) => {
     if (act.dataset.act === "retry") api(`/api/videos/${id}/retry`, { method: "POST" }).then(() => toast("Retrying", "ok")).catch((err) => toast(err.message, "error"));
     return;
   }
+  if (e.target.classList.contains("sel-hit")) return;   // beside the checkbox: the browser now clicks the checkbox itself
   if (e.target.classList.contains("sel-box") || e.ctrlKey || e.metaKey) {
     if (state.allMatching) { state.allMatching = false; state.items.forEach((v) => state.selected.add(v.id)); }
     state.selected.has(id) ? state.selected.delete(id) : state.selected.add(id);

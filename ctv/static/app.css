@@ -129,6 +129,7 @@ body[data-role=guest] .top, body.remote .tabs, .rail-head { display: none; }
 .card .media img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .card .badges { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; }
 .badge { background: rgba(0,0,0,.78); color: #fff; font-size: 11.5px; padding: 1px 6px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+.card .sel-hit { position: absolute; left: 0; top: 0; z-index: 2; width: 48px; height: 48px; margin: 0; padding: 0; cursor: pointer; }   /* clicks near the checkbox count too */
 .card .sel-box { position: absolute; left: 8px; top: 8px; opacity: 0; transition: opacity .15s; }
 .card:hover .sel-box, .card.sel .sel-box, .selecting .card .sel-box { opacity: 1; }
 .card .pin { position: absolute; right: 8px; top: 6px; color: #ffd34d; text-shadow: 0 1px 2px #000; }
@@ -755,6 +756,7 @@ body.remote .np-queue .qi { display: flex; padding: 12px 0; gap: 6px; }
   .shelf-text > :is(button.link,.card-menu), .card-menu, .quick-touch, .feature .link { min-width: var(--target); }
   input:not([type=checkbox],[type=range],[type=radio]), select { min-height: var(--target); font-size: 16px; }
   .quick-touch { height: var(--target); }
+  .card .sel-hit { width: 56px; height: 56px; }
   .card .sel-box { width: 24px; height: 24px; opacity: 1; }
   .card .quick, .cover-wrap .quick { display: none; }
   .tags-table { display: block; overflow: auto; }

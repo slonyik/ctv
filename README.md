@@ -172,7 +172,8 @@ uses known durations and trim points. If another phone changes the order first, 
 Grid or list view · animated preview on hover · search across title/channel/description/keywords/tags (SQLite FTS5; `#tag` for a tag) ·
 sort by date added/watched/uploaded, length, title, channel, size, resolution, play count ·
 group by any of those plus folder, source and sender · filters for folder, channel, source, sender, status, length, date range,
-watched (by you or by anyone), minimum quality, visibility, owner, playlist, pinned, tags.
+watched (by you or by anyone), minimum quality, visibility, owner, playlist, pinned, tags. Folder, channel, source, sender, status, length, owner and playlist
+have an **is / is not** switch: *is not* leaves those videos out (videos without a channel, owner or known length stay in).
 
 **Search.** Every word must match. By default a word matches the start of a word ("ram" finds *Ramsay*). While you
 search, two selectors appear next to the box:
@@ -182,7 +183,7 @@ search, two selectors appear next to the box:
   are ignored in all of them.
 - *In*: *Anywhere*, *Title*, *Channel* or *Tags*.
 
-In any mode, `"two words"` matches a phrase and `-word` leaves out videos that have it. The sort switches to
+In any mode, `"two words"` matches a phrase and `-word` leaves out videos that have it (`-#tag`: that have the tag). The sort switches to
 *Best match* (title hits first, then channel, then tags, then the rest); clearing the search brings back the sort you
 had. Saved views remember *Match* and *In*.
 Bulk actions work on a selection **or on everything matching the current filter**: play all in order (the TV

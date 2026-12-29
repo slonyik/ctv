@@ -87,6 +87,32 @@ def test_filters(db):
     assert titles(library.query(db, library.Filter(min_height=1000), sort="title", order="asc")) == ["Big Buck Bunny", "Cooking pasta"]
 
 
+def test_is_not_filters(db):
+    db.insert("videos", {"url": "u", "title": "Bare", "status": "failed", "created_at": now(), "folder": "Food/Soups",
+                         "source": "direct", "submitted_by": "kid", "owner_id": None, "channel": ""})
+    every = {"Big Buck Bunny", "Sintel trailer", "Cooking pasta", "Bare"}
+    admin = {"id": 1, "is_admin": 1}
+
+    def got(**d):
+        return set(titles(library.query(db, library.Filter.from_dict(d), user=admin)))
+    for key, val in dict(folder="Food", folder_tree="Food", channel="Blender", source="direct", submitted_by="kid",
+                         status="done", owner="none").items():
+        yes, no = got(**{key: val}), got(**{"not_" + key: val})
+        assert yes and yes | no == every and not yes & no, key
+    assert got(not_folder="/") == every - {"Big Buck Bunny"}
+    assert got(not_folder="Food") == every - {"Cooking pasta"}               # that folder only
+    assert got(not_folder_tree="Food") == {"Big Buck Bunny", "Sintel trailer"}
+    assert got(not_length="0-300") == every - {"Sintel trailer"}             # an unknown length is not < 5 min
+    assert got(not_length="3600-") == every - {"Cooking pasta"}
+    assert got(not_status="active") == every and got(not_status="any") == every
+    assert got(not_owner="me") == every                                      # no owner: not mine
+    assert got(channel="Blender", not_folder="Films") == {"Big Buck Bunny"}
+    assert got(q="-pasta", not_channel="Blender") == {"Bare"}
+    for bad in ("x", "-", "", "1-2-3"):
+        assert got(not_length=bad) == every
+    assert got(rule_not={"any": ["x"]}) == every and library.Filter.from_dict({"rule_not": {"any": ["x"]}}).rule_not is None
+
+
 def test_sort_and_group(db):
     res = library.query(db, library.Filter(), sort="duration", order="asc", group="duration")
     assert [(v["group_key"], v["title"]) for v in res["items"]] == [

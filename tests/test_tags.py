@@ -31,8 +31,9 @@ def test_rules_and_query_parsing():
     assert tagging.rule_matches(v, {"field": "any", "contains": "chef j"})
     assert not tagging.rule_matches(v, {"field": "channel", "contains": "soup"})
     assert tagging.rule_matches(v, {"field": "keywords", "contains": "noodle"})
-    assert split_query('pasta #"julia child" #quick') == ("pasta", ["julia child", "quick"])
-    assert split_query("#a#b") == ("", ["a", "b"])
+    assert split_query('pasta #"julia child" #quick') == ("pasta", ["julia child", "quick"], [])
+    assert split_query("#a#b") == ("", ["a", "b"], [])
+    assert split_query('pasta -#cake  -#"two words"') == ("pasta", [], ["cake", "two words"])
     assert tagging.clean_name("  #Pasta   night ") == "Pasta night"
 
 
@@ -94,6 +95,8 @@ def test_bulk_tags_and_search(env):
     assert set(ids(env, "bob", tags_not="Pasta")) == {b, c}
     assert set(ids(env, "bob", q="#quick")) == {a, b}                               # #prefix of a tag
     assert set(ids(env, "bob", q='#"quick dinner" #pasta')) == {a}
+    assert set(ids(env, "bob", q="-#quick")) == {c}                                 # -#tag leaves it out
+    assert set(ids(env, "bob", q='#quick -#"pasta"')) == {b}
     assert set(ids(env, "bob", q="dinner")) == {a, b}                               # plain words match tag words
     assert set(ids(env, "bob", q="clip 3")) == {c}                                  # and titles, as before
     assert next(i for i in items(env, "bob") if i["id"] == a)["labels"] == [
@@ -211,6 +214,8 @@ def test_smart_playlists(env):
     assert ids(env, "bob", playlist=pl["id"], sort="position") == [a]                  # not kid's private video
     lists = {x["id"]: x for x in env.req("bob", "get", "/api/playlists").json()}
     assert lists[pl["id"]]["n"] == 1 and lists[pl["id"]]["smart"]
+    # "is not" this playlist: everything else (b has Julia, c has no tag)
+    assert set(ids(env, "kid", not_playlist=pl["id"])) == {b, c} and set(ids(env, "bob", not_playlist=pl["id"])) == {b, c}
     # it follows the tags
     bulk(env, "bob", "tag", [c], tags=["Cooking"])
     assert ids(env, "bob", playlist=pl["id"], sort="position") == [a, c]
@@ -223,6 +228,7 @@ def test_smart_playlists(env):
     assert env.req("bob", "patch", f"/api/playlists/{pl['id']}", json={"rule": {"any": ["Julia"]}}).status_code == 403
     assert env.req("kid", "patch", f"/api/playlists/{pl['id']}", json={"rule": {"any": ["Julia", "Cooking"]}}).status_code == 200
     assert set(ids(env, "kid", playlist=pl["id"], sort="position")) == {a, b, c, p}
+    assert ids(env, "kid", not_playlist=pl["id"]) == []
     jid = all_tags(env)["Julia"]["id"]
     env.req("kid", "patch", f"/api/tags/{jid}", json={"name": "Julia Child"})
     assert env.req("kid", "get", "/api/playlists").json()[0]["rule"]["any"] == ["Julia Child", "Cooking"]

@@ -699,13 +699,19 @@ function syncToolbar() {
   $("#group-label").hidden = state.view === "tree";
   $("#tree-by-label").hidden = $("#tree-expand").hidden = state.view !== "tree";
   $("#tree-by").value = state.treeBy;
-  const ft = state.filters.folder_tree;
+  const ftKey = filterKey("folder_tree"), ft = state.filters[ftKey], ftNot = ftKey !== "folder_tree";
   $("#folder-tree-chip").hidden = !ft;
-  if (ft) $("#folder-tree-chip").innerHTML = `📁 ${esc(ft)} and subfolders<button data-ft-rm title="Remove" aria-label="Remove">✕</button>`;
+  $("#folder-tree-chip").classList.toggle("not", ftNot);
+  $("#folder-tree-chip").title = ftNot ? "This folder and its subfolders are left out — click to show only them" : "Set from the tree: this folder and its subfolders — click to leave them out instead";
+  if (ft) $("#folder-tree-chip").innerHTML = `${ftNot ? "not " : ""}📁 ${esc(ft)} and subfolders<button data-ft-rm title="Remove" aria-label="Remove">✕</button>`;
   renderTree();
   for (const el of $$("#filters [id^=f-]")) {
-    const k = el.id.slice(2), v = state.filters[k];
+    const k = el.id.slice(2), v = state.filters[filterKey(k)];
     if (el.type === "checkbox") el.checked = !!v; else el.value = v === true ? "true" : v ?? (k === "date_field" ? "added" : "");
+  }
+  for (const b of $$("#filters [data-not]")) {
+    const not = filterKey(b.dataset.not) !== b.dataset.not;
+    b.textContent = not ? "is not" : "is"; b.setAttribute("aria-pressed", String(not));
   }
   $("#sort option[value=position]").hidden = !state.filters.playlist;
   $("#sort option[value=relevance]").hidden = !state.q;
@@ -718,6 +724,14 @@ function syncToolbar() {
   $("#filter-count").hidden = !n; $("#filter-count").textContent = n;
   const m = n + (state.group ? 1 : 0);   // phone: what is set behind "Sort & filter"
   $("#tb-more-count").hidden = !m; $("#tb-more-count").textContent = m;
+}
+// "is not": the value is kept under not_<filter>, so filters.playlist & co. always mean "is"
+const notKeys = new Set();   // switched to "is not" while still on Any (nothing to store yet)
+const filterKey = (k) => (state.filters["not_" + k] || (notKeys.has(k) && !state.filters[k]) ? "not_" + k : k);
+function setFilter(k, value, not) {
+  delete state.filters[k]; delete state.filters["not_" + k];
+  if (value) state.filters[not ? "not_" + k : k] = value;
+  not && !value ? notKeys.add(k) : notKeys.delete(k);
 }
 // A search sorts by Best match; clearing it brings back the sort from before (unless another one was picked meanwhile).
 function setQuery(q) {
@@ -747,7 +761,11 @@ $("#view-grid").addEventListener("click", () => { const was = state.view; switch
 $("#view-list").addEventListener("click", () => { const was = state.view; switchView(() => (state.view = "list")); syncToolbar(); persist(); was === "tree" ? loadLibrary() : renderLibrary(); });
 $("#view-tree").addEventListener("click", () => { switchView(() => (state.view = "tree")); syncToolbar(); persist(); loadLibrary(); });
 $("#tree-by").addEventListener("change", (e) => { switchView(() => (state.treeBy = e.target.value)); persist(); renderLibrary(); });
-$("#folder-tree-chip").addEventListener("click", (e) => { if (e.target.closest("[data-ft-rm]")) { delete state.filters.folder_tree; applyTagFilter(); } });
+$("#folder-tree-chip").addEventListener("click", (e) => { 
+  const key = filterKey("folder_tree");
+  if (e.target.closest("[data-ft-rm]")) setFilter("folder_tree", ""); else setFilter("folder_tree", state.filters[key], key === "folder_tree");
+  applyTagFilter();
+});
 function showFilters(open) {
   $("#filters").hidden = !open;
   $("#filters-toggle").setAttribute("aria-expanded", String(open));
@@ -762,17 +780,28 @@ $("#tb-more").addEventListener("click", () => {
   if (!$(".toolbar").classList.contains("more-open")) showFilters(false);
 });
 $$("#filters [id^=f-]").forEach((el) => el.addEventListener("change", () => {
-  state.filters[el.id.slice(2)] = el.type === "checkbox" ? el.checked : el.value;
-  if (el.id === "f-playlist") playlistSort();
+  const k = el.id.slice(2);
+  if ($(`[data-not="${k}"]`)) setFilter(k, el.value, filterKey(k) !== k);
+  else state.filters[k] = el.type === "checkbox" ? el.checked : el.value;
+  if (k === "playlist") playlistSort();
   state.allMatching = false; syncToolbar(); persist(); loadLibrary();
 }));
-$("#filters-clear").addEventListener("click", () => { state.filters = {}; state.allMatching = false; playlistSort(); syncToolbar(); persist(); loadLibrary(); });
+$("#filters").addEventListener("click", (e) => {
+  const k = e.target.closest("[data-not]")?.dataset.not;
+  if (!k) return;
+  const key = filterKey(k), value = state.filters[key];
+  setFilter(k, value, key === k);
+  if (!value) { syncToolbar(); return; }   // still Any: the results stay the same
+  if (k === "playlist") playlistSort();
+  state.allMatching = false; syncToolbar(); persist(); loadLibrary();
+});
+$("#filters-clear").addEventListener("click", () => { notKeys.clear(); state.filters = {}; state.allMatching = false; playlistSort(); syncToolbar(); persist(); loadLibrary(); });
 
 async function loadFacets() {
   try {
     const f = await api("/api/facets");
     const fill = (id, rows, anyLabel, rootLabel) => {
-      const el = $(id), cur = state.filters[id.slice(3)] || "";
+      const el = $(id), cur = state.filters[filterKey(id.slice(3))] || "";
       el.innerHTML = `<option value="">${anyLabel}</option>` + rows.map((r) => {
         const val = r.value === "" ? "/" : r.value;
         return `<option value="${esc(val)}">${esc(r.value === "" ? rootLabel : r.value)} (${r.n})</option>`;
@@ -789,11 +818,11 @@ async function loadFacets() {
     if (state.me) {
       state.playlists = await api("/api/playlists").catch(() => state.playlists);
       $("#f-playlist").innerHTML = '<option value="">Any</option>' + state.playlists.map((p) => `<option value="${p.id}">${esc(p.name)} (${p.n})</option>`).join("");
-      $("#f-playlist").value = state.filters.playlist || "";
+      $("#f-playlist").value = state.filters[filterKey("playlist")] || "";
       renderPlBar();
     }
     renderTree();
-    const own = $("#f-owner"), cur = state.filters.owner || "";
+    const own = $("#f-owner"), cur = state.filters[filterKey("owner")] || "";
     own.innerHTML = '<option value="">Anyone</option><option value="me">Mine</option>' + (state.role === "admin"
       ? '<option value="none">— no owner</option>' + (f.owners || []).map((u) => `<option value="${u.id}">${esc(u.username)} (${u.n})</option>`).join("") : "");
     own.value = cur;
@@ -960,7 +989,7 @@ function openSmart(pl) {
       if (pl) await api(`/api/playlists/${pl.id}`, { method: "PATCH", body: { name, rule } });
       else {
         const made = await api("/api/playlists", { method: "POST", body: { name, rule } });
-        state.filters = { playlist: String(made.id) }; playlistSort(); persist();
+        notKeys.clear(); state.filters = { playlist: String(made.id) }; playlistSort(); persist();
         toast(`Smart playlist made: ${made.n} video${made.n === 1 ? "" : "s"} now`, "ok");
       }
       await loadFacets(); syncToolbar(); loadLibrary();
@@ -1059,7 +1088,8 @@ function folderTree(rows) {
   }
   return root;
 }
-const TREE_KEYS = ["folder_tree", "folder", "channel", "tags", "tags_any", "tags_not", "playlist"];
+const TREE_KEYS = ["folder_tree", "folder", "channel", "tags", "tags_any", "tags_not", "playlist",
+  "not_folder_tree", "not_folder", "not_channel", "not_playlist"];
 function renderTree() {
   const box = $("#tree"), f = state.facets;
   if (box.hidden || !f) return;
@@ -1103,7 +1133,7 @@ $("#tree").addEventListener("click", (e) => {
   const kind = r.dataset.side, v = r.dataset.v, F = state.filters;
   if (kind === "tag" && (e.ctrlKey || e.metaKey)) { filterTag(v); }
   else {
-    for (const k of TREE_KEYS) delete F[k];   // one place in the tree at a time
+    for (const k of TREE_KEYS) { delete F[k]; notKeys.delete(k); }   // one place in the tree at a time
     if (kind === "folder") F.folder_tree = v;
     else if (kind === "root") F.folder = "/";
     else if (kind === "channel") F.channel = v;
@@ -1300,7 +1330,7 @@ function applyView(v) {
   const p = v.params || {};
   state.q = p.q || ""; $("#q").value = state.q;
   state.qMatch = p.qMatch || "words"; state.qIn = p.qIn || "any"; state.preSearch = null;
-  state.filters = { ...(p.filters || {}) };
+  notKeys.clear(); state.filters = { ...(p.filters || {}) };
   state.sort = p.sort || "added"; state.order = p.order || "desc"; state.group = p.group || ""; state.view = p.view || state.view; state.treeBy = p.treeBy || state.treeBy;
   state.selected.clear(); state.allMatching = false; state.collapsed.clear();
   syncToolbar(); persist();
@@ -1364,7 +1394,7 @@ $("#st-days").addEventListener("change", loadStorage);
 $("#st-clean").addEventListener("click", (e) => {
   const b = e.target.closest("[data-clean]"); if (!b) return;
   const stale = b.dataset.clean === "stale";
-  state.filters = { status: "done", pinned: "false", visibility: "shared", external: "false", watched: stale ? "anyone" : "nobody",
+  notKeys.clear(); state.filters = { status: "done", pinned: "false", visibility: "shared", external: "false", watched: stale ? "anyone" : "nobody",
     date_field: stale ? "watched_any" : "added", date_to: $("#st-clean").dataset.cutoff };
   state.q = ""; $("#q").value = ""; state.preSearch = null; state.sort = "size"; state.order = "desc"; state.group = "";
   state.selected.clear(); state.allMatching = false;
@@ -2775,7 +2805,7 @@ document.addEventListener("keydown", (e) => {
 const home = setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer, toast, refreshPlayer,
   queue: (id) => bulk("queue", [id]), browserPlay,
   openLibrary(filters) {
-    state.filters = filters; state.allMatching = false;
+    notKeys.clear(); state.filters = filters; state.allMatching = false;
     setQuery(""); $("#q").value = ""; playlistSort(); syncToolbar(); persist(); showTab("library"); if (filters.playlist) loadLibrary();
   }
 });

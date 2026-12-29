@@ -138,18 +138,20 @@
     <div id="filters" class="filters" hidden>
       <label class="member-only"><input type="checkbox" id="f-resumable">Continue watching</label>
       <label class="member-only"><input type="checkbox" id="f-later">Watch Later</label>
-      <label>Folder <select id="f-folder"><option value="">Any</option></select></label>
+      <label for="f-folder">Folder <button type="button" class="not-toggle" data-not="folder" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button> <select id="f-folder"><option value="">Any</option></select></label>
       <span id="folder-tree-chip" class="chip" hidden title="Set from the tree: this folder and its subfolders"></span>
-      <label>Channel <select id="f-channel"><option value="">Any</option></select></label>
-      <label>Source <select id="f-source"><option value="">Any</option></select></label>
-      <label>Sent by <select id="f-submitted_by"><option value="">Anyone</option></select></label>
-      <label>Status
+      <label for="f-channel">Channel <button type="button" class="not-toggle" data-not="channel" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button> <select id="f-channel"><option value="">Any</option></select></label>
+      <label for="f-source">Source <button type="button" class="not-toggle" data-not="source" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button> <select id="f-source"><option value="">Any</option></select></label>
+      <label for="f-submitted_by">Sent by <button type="button" class="not-toggle" data-not="submitted_by" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button> <select id="f-submitted_by"><option value="">Anyone</option></select></label>
+      <label for="f-status">Status
+        <button type="button" class="not-toggle" data-not="status" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button>
         <select id="f-status">
           <option value="">Any</option><option value="done">Downloaded</option>
           <option value="active">In progress</option><option value="linked">Not saved (played without saving)</option><option value="failed">Failed</option>
         </select>
       </label>
-      <label>Length
+      <label for="f-length">Length
+        <button type="button" class="not-toggle" data-not="length" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button>
         <select id="f-length">
           <option value="">Any</option>
           <option value="0-300">&lt; 5 min</option>
@@ -175,8 +177,9 @@
       <label class="member-only">Visibility
         <select id="f-visibility"><option value="">Any</option><option value="private">🔒 Private</option><option value="shared">Shared</option></select>
       </label>
-      <label class="member-only">Playlist <select id="f-playlist"><option value="">Any</option></select></label>
-      <label class="member-only">Owner
+      <label class="member-only" for="f-playlist">Playlist <button type="button" class="not-toggle" data-not="playlist" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button> <select id="f-playlist"><option value="">Any</option></select></label>
+      <label class="member-only" for="f-owner">Owner
+        <button type="button" class="not-toggle" data-not="owner" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button>
         <select id="f-owner"><option value="">Anyone</option><option value="me">Mine</option></select>
       </label>
       <label>Pinned

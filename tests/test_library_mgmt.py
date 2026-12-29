@@ -168,6 +168,28 @@ def test_playlists(env):
     assert env.req("kid", "get", "/api/facets").json()["playlists"] == []
 
 
+def test_is_not_filters_keep_private_videos_private(env):
+    a, b = env.submit("kid", 1)["id"], env.submit("bob", 2)["id"]
+    secret = env.submit("kid", 3, private=True)["id"]
+    pl = env.req("kid", "post", "/api/playlists", json={"name": "P"}).json()["id"]
+    bulk(env, "kid", "playlist", [a], playlist_id=pl)
+    assert set(ids(env, "kid", not_playlist=pl)) == {b, secret} and ids(env, "bob", not_playlist=pl) == [b]
+    assert set(ids(env, "kid", not_playlist=pl, sort="position")) == {b, secret}      # no playlist order to use
+    assert ids(env, "kid", not_owner="me") == [b] and ids(env, "bob", not_owner="me") == [a]
+    # an owner's id is for admins only: ignored for the others
+    kid = str(env.ids["kid"])
+    assert ids(env, "admin", not_owner=kid) == [b] and set(ids(env, "bob", not_owner=kid)) == {a, b}
+    env.req("admin", "put", "/api/settings", json={"guest_access": True})
+    for f in (dict(folder="x"), dict(folder_tree="x"), dict(channel="x"), dict(source="x"), dict(submitted_by="x"),
+              dict(status="failed"), dict(length="0-1"), dict(owner="me"), dict(owner="none"), dict(playlist=99999)):
+        params = {"not_" + k: v for k, v in f.items()}
+        assert secret not in ids(env, "bob", **params), f
+        assert secret not in [v["id"] for v in env.c.get("/api/videos", params=params).json()["items"]], f
+    # everything matching: only what the filter shows
+    body = {"action": "browser", "filter": {"not_playlist": str(pl)}}
+    assert env.req("bob", "post", "/api/videos/bulk", json=body).json()["ids"] == [b]
+
+
 # -- 5. storage -------------------------------------------------------------------------------------
 def test_storage_overview_and_cleanup_filters(env):
     a, b, c = (env.submit("kid", n)["id"] for n in (1, 2, 3))

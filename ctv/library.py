@@ -80,6 +80,17 @@ class Filter:
     tags_any: list[str] = field(default_factory=list)   # has at least one of these
     tags_not: list[str] = field(default_factory=list)   # has none of these
     rule_any: list[str] = field(default_factory=list)   # a smart playlist's "any of" (kept apart from tags_any)
+    # "is not": the same filters, leaving out what they match (videos without a value stay in)
+    not_folder: str | None = None
+    not_folder_tree: str | None = None
+    not_channel: str | None = None
+    not_source: str | None = None
+    not_submitted_by: str | None = None
+    not_status: str | None = None
+    not_length: str | None = None      # seconds: "300-1200", "0-300", "3600-"
+    not_owner: str | None = None
+    not_playlist: int | None = None
+    rule_not: dict | None = None       # not_playlist's rule when it is a smart playlist (set by resolve)
     match: str = "words"               # search: words (each word starts a word) | contains | phrase
     field: str = "any"                 # search in: any | title | channel | tags
 
@@ -87,12 +98,15 @@ class Filter:
     def from_dict(cls, d: dict) -> "Filter":
         names = {f.name for f in fields(cls)}
         clean = {k: v for k, v in (d or {}).items() if k in names and v not in (None, "")}
-        if clean.get("folder") == "/":   # UI sends "/" for the library root
-            clean["folder"] = ""
+        for k in ("folder", "not_folder"):
+            if clean.get(k) == "/":   # UI sends "/" for the library root
+                clean[k] = ""
+        if "not_length" in clean and _length(clean["not_length"]) is None:
+            del clean["not_length"]
         for k in ("min_dur", "max_dur"):
             if k in clean:
                 clean[k] = float(clean[k])
-        for k in ("min_height", "playlist"):
+        for k in ("min_height", "playlist", "not_playlist"):
             if k in clean:
                 clean[k] = int(clean[k])
         for k in ("pinned", "external", "resumable", "later"):
@@ -103,6 +117,7 @@ class Filter:
                 v = clean[k]
                 clean[k] = [t for t in (v.split(",") if isinstance(v, str) else list(v)) if tagging.clean_name(t)]
         clean.pop("rule_any", None)
+        clean.pop("rule_not", None)
         if clean.get("match") not in MATCHES:
             clean.pop("match", None)
         if clean.get("field") not in FIELDS:
@@ -113,19 +128,30 @@ class Filter:
         return cls(**clean)
 
 
+def _length(text: object) -> tuple[float | None, float | None] | None:
+    """'300-1200' → (300, 1200); either side may be missing, not both."""
+    m = re.fullmatch(r"(\d*)-(\d*)", str(text))
+    if not m or not (m[1] or m[2]):
+        return None
+    return float(m[1]) if m[1] else None, float(m[2]) if m[2] else None
+
+
 def fts_query(q: str) -> str:
     """User text → safe FTS5 query: every word must match as a prefix."""
     tokens = re.findall(r"\w+", q, flags=re.UNICODE)
     return " ".join(f'"{t}"*' for t in tokens)
 
 
-_HASH = re.compile(r'#"([^"]+)"|#([^\s#"]+)')
+_HASH = re.compile(r'((?<!\S)-)?#(?:"([^"]+)"|([^\s#"]+))')
 
 
-def split_query(q: str) -> tuple[str, list[str]]:
-    """'pasta #"julia child" #quick' → ('pasta', ['julia child', 'quick']): #words are tags."""
-    tags = [tagging.clean_name(a or b) for a, b in _HASH.findall(q or "")]
-    return _HASH.sub(" ", q or "").strip(), [t for t in tags if t]
+def split_query(q: str) -> tuple[str, list[str], list[str]]:
+    """'pasta #"julia child" -#cake' → ('pasta', ['julia child'], ['cake']): #words are tags, -#words tags to leave out."""
+    tags, without = [], []
+    for neg, quoted, word in _HASH.findall(q or ""):
+        if t := tagging.clean_name(quoted or word):
+            (without if neg else tags).append(t)
+    return _HASH.sub(" ", q or "").strip(), tags, without
 
 
 _TAGGED = ("SELECT vt.video_id FROM video_tags vt WHERE vt.source <> 'hidden' AND vt.tag_id IN "
@@ -216,7 +242,7 @@ def _term_sql(t: Term, match: str, fld: str) -> tuple[str, list] | None:
 
 
 def search_terms(f: Filter) -> list[Term]:
-    text, _ = split_query(f.q)
+    text = split_query(f.q)[0]
     return parse_search(text, f.match)
 
 
@@ -234,28 +260,65 @@ def relevance_sql(f: Filter) -> tuple[str, list] | None:
     return (f"CASE {' '.join(whens)} ELSE 3 END", args) if whens else None
 
 
+def _place_sql(key: str, val: str, user: dict | None) -> tuple[str, list] | None:
+    """The condition of one "is" / "is not" filter; None = it doesn't restrict anything (for this viewer)."""
+    if key == "owner":
+        if val == "me":
+            return "v.owner_id = ?", [user["id"] if user else -1]
+        if access.is_admin(user) and val == "none":
+            return "v.owner_id IS NULL", []
+        if access.is_admin(user) and str(val).isdigit():
+            return "v.owner_id = ?", [int(val)]
+        return None
+    if key == "folder_tree":
+        tree = val.strip("/")   # exact, case and all
+        return ("(v.folder = ? OR substr(v.folder, 1, ?) = ?)", [tree, len(tree) + 1, tree + "/"]) if tree else None
+    if key == "status":
+        if val in ("", "any"):
+            return None
+        if val == "active":
+            return "v.status IN ('queued','resolving','downloading','finalizing')", []
+    return f"v.{key} = ?", [val]   # folder, channel, source, submitted_by, status
+
+
+def _length_sql(low: float | None, high: float | None) -> tuple[str, list]:
+    conds = [(c, x) for c, x in (("v.duration >= ?", low), ("v.duration <= ?", high)) if x is not None]
+    return " AND ".join(c for c, _ in conds), [x for _, x in conds]
+
+
+def _rule_sql(rule: dict) -> tuple[str, list] | None:
+    """The videos in a smart playlist (None = it is empty: a rule needs tags to look for)."""
+    if not rule.get("all") and not rule.get("any"):
+        return None
+    conds, args = [], []
+    for op, names in [*(("IN", [t]) for t in rule.get("all") or []), ("IN", rule.get("any")), ("NOT IN", rule.get("none"))]:
+        if names:
+            sql, a = _tag_names_sql(names)
+            conds.append(f"v.id {op} ({sql})")
+            args += a
+    return " AND ".join(conds), args
+
+
 def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None = None) -> tuple[str, list]:
     """scope: access.visible_sql(user), so nobody gets videos they may not see."""
     where, args = ([scope[0]], list(scope[1])) if scope[0] else ([], [])
-    if f.owner == "me":
-        where.append("v.owner_id = ?")
-        args.append(user["id"] if user else -1)
-    elif f.owner and access.is_admin(user):
-        if f.owner == "none":
-            where.append("v.owner_id IS NULL")
-        elif f.owner.isdigit():
-            where.append("v.owner_id = ?")
-            args.append(int(f.owner))
-    text, hashtags = split_query(f.q)
+
+    def add(cond: tuple[str, list] | None, negate: bool = False) -> None:
+        if cond and cond[0]:
+            where.append(f"NOT COALESCE(({cond[0]}), 0)" if negate else cond[0])   # no value (NULL) counts as "is not"
+            args.extend(cond[1])
+
+    text, hashtags, without = split_query(f.q)
     # each term (word or "phrase") is in the chosen columns or a tag; -terms are left out
     for t in parse_search(text, f.match):
         mode = "words" if t.neg and f.match == "begins" else f.match   # -word leaves out a word anywhere in it
         if c := _term_sql(t, mode, f.field):
             where.append(("NOT " if t.neg else "") + c[0])
             args += c[1]
-    for t in hashtags:    # #tag: a tag with that name, or one starting with it
-        where.append(f"v.id IN ({_TAGGED.format(cond=_PREFIX)})")
-        args += [t, _like(t)]
+    for op, names in (("IN", hashtags), ("NOT IN", without)):
+        for t in names:    # #tag: a tag with that name, or one starting with it
+            where.append(f"v.id {op} ({_TAGGED.format(cond=_PREFIX)})")
+            args += [t, _like(t)]
     for t in f.tags:
         sql, a = _tag_names_sql([t])
         where.append(f"v.id IN ({sql})")
@@ -269,30 +332,18 @@ def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None
         sql, a = _tag_names_sql(f.tags_not)
         where.append(f"v.id NOT IN ({sql})")
         args += a
-    if f.folder is not None:
-        where.append("v.folder = ?")
-        args.append(f.folder)
-    tree = (f.folder_tree or "").strip("/")
-    if tree:
-        where.append("(v.folder = ? OR substr(v.folder, 1, ?) = ?)")   # exact, case and all
-        args += [tree, len(tree) + 1, tree + "/"]
-    for col in ("channel", "source", "submitted_by"):
-        val = getattr(f, col)
-        if val is not None:
-            where.append(f"v.{col} = ?")
-            args.append(val)
-    status = f.status or "any"
-    if status == "active":
-        where.append("v.status IN ('queued','resolving','downloading','finalizing')")
-    elif status != "any":
-        where.append("v.status = ?")
-        args.append(status)
-    if f.min_dur is not None:
-        where.append("v.duration >= ?")
-        args.append(f.min_dur)
-    if f.max_dur is not None:
-        where.append("v.duration <= ?")
-        args.append(f.max_dur)
+    for key in ("owner", "folder", "folder_tree", "channel", "source", "submitted_by", "status"):
+        for negate in (False, True):
+            val = getattr(f, "not_" + key if negate else key)
+            if val is not None:
+                add(_place_sql(key, val, user), negate)
+    add(_length_sql(f.min_dur, f.max_dur))
+    if f.not_length:
+        add(_length_sql(*(_length(f.not_length) or (None, None))), True)
+    if f.not_playlist is not None:
+        add(("v.id IN (SELECT video_id FROM playlist_items WHERE playlist_id = ?)", [f.not_playlist]), True)
+    if f.rule_not:
+        add(_rule_sql(f.rule_not), True)
     col = DATE_FIELDS.get(f.date_field, "v.created_at")
     if f.date_field == "uploaded":
         if f.date_from:
@@ -390,6 +441,8 @@ def smart_rule(db: DB, pid: int | None) -> dict | None:
 
 def resolve(db: DB, f: Filter, sort: str, order: str) -> tuple[Filter, str, str]:
     """A smart playlist is a tag filter, not a list of items: turn it into one (in the rule's order)."""
+    if (left_out := smart_rule(db, f.not_playlist)) is not None:
+        f = replace(f, not_playlist=None, rule_not=left_out)
     rule = smart_rule(db, f.playlist)
     if rule is None:
         return f, sort, order

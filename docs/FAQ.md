@@ -163,6 +163,12 @@ but not *Rock Bottom by NeneRoyal*.
 `-word` to leave out videos that have it: `pasta "julia child" -cake`. Results come in *Best match* order (title
 matches first); clearing the search brings back your previous sort.
 
+## Show everything except a channel, folder or playlist
+Open *Filters*, choose the channel (or folder, source, sender, status, length, owner, playlist) and press **is** in front
+of it: it turns into **is not** and those videos are left out. You can combine them: *Folder is cooking* and *Channel is
+not X*. *Folder is not* leaves out only that folder; to leave out its subfolders too, pick the folder in the 🗂 Tree and
+click its 📁 label in Filters. For tags, type `-tag` in the tag filter, or `-#tag` in the search box.
+
 ## Get new videos from a channel automatically
 
 **Subscriptions** (in the sidebar; under **More** on a phone): paste a public channel or playlist link (for a channel with several tabs, its *Videos* page).

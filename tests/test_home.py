@@ -428,3 +428,75 @@ def test_tap_near_the_checkbox_selects(home, browser_page):
     tap(100, 75)  # elsewhere: the details
     page.locator("#drawer").wait_for(state="visible")
     assert selected.count() == 0
+
+
+def test_is_not_switches(home, browser_page):
+    h, page = home, browser_page
+    for vid, ch in zip(h.ids, ("Ann", "Ann", "Bob", "")):
+        h.db.update("videos", vid, {"channel": ch})
+    pl = h.c.post("/api/playlists", json={"name": "List"}).json()["id"]
+    h.c.post("/api/videos/bulk", json={"action": "playlist", "ids": h.ids[:1], "playlist_id": pl})
+    page.set_viewport_size({"width": 1300, "height": 800})
+    page.goto("http://testserver/#library")
+    page.click("#filters-toggle")
+    page.wait_for_selector("#f-playlist option:nth-child(2)", state="attached")
+
+    def shows(n):
+        page.wait_for_function("n => document.querySelectorAll('#library .card').length === n", arg=n)
+
+    shows(4)
+    switch = page.locator("[data-not=channel]")
+    switch.click()                              # nothing chosen yet: only the switch changes
+    assert switch.inner_text() == "is not" and not page.is_visible("#filter-count")
+    page.select_option("#f-channel", "Ann")
+    shows(2)
+    assert page.inner_text("#filter-count") == "1"
+    page.reload()
+    shows(2)
+    page.click("#filters-toggle")
+    page.wait_for_function("document.querySelector('#f-channel').value === 'Ann'")
+    assert switch.inner_text() == "is not" and switch.get_attribute("aria-pressed") == "true"
+    switch.click()
+    page.wait_for_function("!JSON.parse(localStorage['ctv.view']).filters.not_channel")
+    assert switch.inner_text() == "is" and page.input_value("#f-channel") == "Ann"
+    page.click("#filters-clear")
+    shows(4)
+    page.select_option("#f-playlist", str(pl))
+    shows(1)
+    assert page.is_visible("#pl-bar") and page.input_value("#sort") == "position"
+    page.click("[data-not=playlist]")
+    shows(3)
+    assert not page.is_visible("#pl-bar") and page.input_value("#sort") == "added"
+    page.click("#filters-clear")
+    shows(4)
+    assert page.inner_text("[data-not=playlist]") == "is"
+
+
+def test_folder_chip_switches_to_not(home, browser_page):
+    h, page = home, browser_page
+    for vid, folder in zip(h.ids, ("cook", "cook/gr", "cooking", "")):
+        h.db.update("videos", vid, {"folder": folder})
+    page.set_viewport_size({"width": 1300, "height": 800})
+    page.goto("http://testserver/#library")
+
+    def shows(n):
+        page.wait_for_function("n => document.querySelectorAll('#library .card').length === n", arg=n)
+
+    shows(4)
+    if not page.is_visible("#tree"):
+        page.click("#tree-toggle")
+    page.click("#tree [data-side=folder][data-v=cook] .tname")
+    shows(2)
+    page.click("#filters-toggle")
+    chip = page.locator("#folder-tree-chip")
+    chip.click(position={"x": 20, "y": 8})
+    shows(2)
+    page.wait_for_function("JSON.parse(localStorage['ctv.view']).filters.not_folder_tree === 'cook'")
+    assert chip.inner_text().startswith("not") and page.locator("#tree .active").count() == 0
+    page.click("#tree [data-side=folder][data-v=cooking] .tname")   # a click in the tree shows that place
+    shows(1)
+    chip.click(position={"x": 20, "y": 8})
+    shows(3)
+    page.click("[data-ft-rm]")
+    shows(4)
+    assert not chip.is_visible()

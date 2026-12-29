@@ -19,11 +19,18 @@ from .deps import current_user, svc
 router = APIRouter(prefix="/api")
 
 
+def _filter(params: dict | None) -> library.Filter:
+    try:
+        return library.Filter.from_dict(params or {})
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, f"Bad filter: {e}")
+
+
 @router.get("/videos", dependencies=[VIEWER])
 async def list_videos(request: Request, sort: str = "added", order: str = "desc", group: str | None = None,
                       limit: int = 500, offset: int = 0):
     params = dict(request.query_params)
-    f = library.Filter.from_dict(params)
+    f = _filter(params)
     return library.query(svc(request).db, f, sort, order, group, min(limit, 2000), offset, current_user(request))
 
 
@@ -210,11 +217,11 @@ async def bulk(request: Request, body: Bulk):
     if body.ids is not None:
         ids = body.ids
         if body.action in ("play", "queue", "browser", "ids"):  # keep the order the user sees
-            order = library.matching_ids(s.db, library.Filter.from_dict(body.filter or {}), body.sort, body.order, user)
+            order = library.matching_ids(s.db, _filter(body.filter), body.sort, body.order, user)
             pos = {v: i for i, v in enumerate(order)}
             ids = sorted(ids, key=lambda i: pos.get(i, len(pos)))
     elif body.filter is not None:
-        ids = library.matching_ids(s.db, library.Filter.from_dict(body.filter), body.sort, body.order, user)
+        ids = library.matching_ids(s.db, _filter(body.filter), body.sort, body.order, user)
     else:
         raise HTTPException(400, "Give ids or filter")
     if body.action not in ("play", "queue", "browser", "ids") and user is None:

@@ -1,4 +1,5 @@
 """Library management: bulk owner/privacy, per-user watched state, saved views, playlists, storage."""
+import json
 import sqlite3
 
 from conftest import ADMIN  # noqa: F401
@@ -188,6 +189,31 @@ def test_is_not_filters_keep_private_videos_private(env):
     # everything matching: only what the filter shows
     body = {"action": "browser", "filter": {"not_playlist": str(pl)}}
     assert env.req("bob", "post", "/api/videos/bulk", json=body).json()["ids"] == [b]
+
+
+def test_or_filters_keep_private_videos_private(env):
+    a, b = env.submit("kid", 1)["id"], env.submit("bob", 2)["id"]
+    secret = env.submit("kid", 3, private=True)["id"]
+    pl = env.req("kid", "post", "/api/playlists", json={"name": "P"}).json()["id"]
+    bulk(env, "kid", "playlist", [a, secret], playlist_id=pl)
+    wide = [[{"visibility": "private"}, {"status": "done"}, {"not_channel": "x"}, {"playlist": pl}]]
+    assert set(ids(env, "kid", any_of=json.dumps(wide))) == {a, b, secret}
+    assert set(ids(env, "bob", any_of=json.dumps(wide))) == {a, b}
+    env.req("admin", "put", "/api/settings", json={"guest_access": True})
+    guest = env.c.get("/api/videos", params={"any_of": json.dumps(wide)}).json()["items"]
+    assert {v["id"] for v in guest} == {a, b}
+    # everything matching: only what the alternatives match, in both forms; a bad filter does nothing
+    flt = [[{"playlist": str(pl)}, {"visibility": "private"}]]
+    for form in (flt, json.dumps(flt)):
+        body = {"action": "browser", "filter": {"any_of": form}}
+        assert env.req("bob", "post", "/api/videos/bulk", json=body).json()["ids"] == [a]
+    for bad in ("{", [[{"bogus": 1}]], [[{"playlist": [1]}]]):
+        assert env.req("kid", "post", "/api/videos/bulk", json={"action": "delete", "filter": {"any_of": bad}}).status_code == 400
+        assert env.req("kid", "get", "/api/videos", params={"any_of": json.dumps(bad)}).status_code == 400
+    assert set(ids(env, "kid")) == {a, b, secret}
+    view = {"filters": {"channel": "x", "any_of": flt}}
+    env.req("kid", "post", "/api/views", json={"name": "Or", "params": view})
+    assert [v["params"] for v in env.req("kid", "get", "/api/views").json() if v["name"] == "Or"] == [view]
 
 
 # -- 5. storage -------------------------------------------------------------------------------------

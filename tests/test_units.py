@@ -122,6 +122,47 @@ def test_sort_and_group(db):
     assert res["total"] == 3 and res["total_bytes"] == 300
 
 
+def test_or_alternatives(db):
+    db.insert("videos", {"url": "u", "title": "Bare", "status": "failed", "created_at": "2020-01-02T10:00:00+00:00",
+                         "folder": "Food/Soups", "channel": ""})
+    tag = db.insert("tags", {"name": "Bunny", "created_at": now()})
+    vid = db.one("SELECT id FROM videos WHERE title='Big Buck Bunny'")["id"]
+    db.insert("video_tags", {"video_id": vid, "tag_id": tag, "source": "user", "added_at": now()})
+    bunny, sintel, pasta, bare = "Big Buck Bunny", "Sintel trailer", "Cooking pasta", "Bare"
+    kid = {"id": 5, "is_admin": 0}
+
+    def got(any_of, user=None, **d):
+        res = [set(titles(library.query(db, library.Filter.from_dict({**d, "any_of": form}), user=user)))
+               for form in (any_of, json.dumps(any_of))]    # a list (bulk actions) or JSON (query string)
+        assert res[0] == res[1]
+        return res[0]
+    assert got([[{"channel": "Chef"}, {"folder": "Films"}]]) == {pasta, sintel}
+    assert got([[{"channel": "Chef"}, {"channel": "Blender"}]]) == {pasta, sintel, bunny}
+    assert got([[{"not_channel": "Chef"}], [{"not_channel": "Blender"}]]) == {bare}
+    assert got([[{"channel": "Chef"}, {"folder": "Films"}], [{"min_height": 1080}, {"folder": "/"}]]) == {pasta}
+    assert got([[{"channel": "Chef"}, {"folder": "Films"}]], channel="Blender") == {sintel}      # ANDed with the rest
+    assert got([[{"channel": "Chef"}, {"folder": "Films"}]], q="cooking") == {pasta}
+    assert got([[{"tags": "bunny"}, {"max_dur": "300"}]]) == {bunny, sintel}
+    assert got([[{"tags_not": "bunny"}, {"folder": "/"}]]) == {bunny, sintel, pasta, bare}
+    assert got([[{"not_length": "0-300"}]]) == {bunny, pasta, bare}
+    assert got([[{"date_field": "added", "date_to": "2020-12-31"}, {"date_field": "uploaded", "date_from": "2023-01-01"}]]) == {bare, pasta}
+    assert got([[{"folder_tree": "Food"}, {"pinned": "true"}]]) == {pasta, bare}
+    assert got([[{"watched": "anyone"}, {"status": "failed"}]]) == {pasta, bare}
+    # an alternative this viewer can't use (another owner) doesn't make the row match everything
+    assert got([[{"owner": "9"}, {"channel": "Chef"}]], user=kid) == {pasta}
+    assert got([]) == {bunny, sintel, pasta, bare}
+
+
+@pytest.mark.parametrize("bad", [
+    "nope", "{", {}, [{}], [[]], [[{}]], [["x"]], [[{"channel": ""}]], [[{"bogus": "1"}]], [[{"q": "x"}]], [[{"streams": "hide"}]],
+    [[{"any_of": []}]], [[{"rule_is": {}}]], [[{"not_length": "x"}]], [[{"playlist": "x"}]],
+    [[{"channel": "a"}]] * 21, [[{"channel": "a"}] * 11],
+])
+def test_bad_alternatives_are_refused_not_ignored(bad):
+    with pytest.raises(ValueError):
+        library.Filter.from_dict({"any_of": bad})
+
+
 def test_filter_from_query_params():
     f = library.Filter.from_dict({"q": "x", "min_dur": "60", "pinned": "true", "bogus": "1", "folder": ""})
     assert f.q == "x" and f.min_dur == 60.0 and f.pinned is True and f.folder is None

@@ -136,69 +136,18 @@
     </div>
 
     <div id="filters" class="filters" hidden>
-      <label class="member-only"><input type="checkbox" id="f-resumable">Continue watching</label>
-      <label class="member-only"><input type="checkbox" id="f-later">Watch Later</label>
-      <label for="f-folder">Folder <button type="button" class="not-toggle" data-not="folder" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button> <select id="f-folder"><option value="">Any</option></select></label>
-      <span id="folder-tree-chip" class="chip" hidden title="Set from the tree: this folder and its subfolders"></span>
-      <label for="f-channel">Channel <button type="button" class="not-toggle" data-not="channel" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button> <select id="f-channel"><option value="">Any</option></select></label>
-      <label for="f-source">Source <button type="button" class="not-toggle" data-not="source" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button> <select id="f-source"><option value="">Any</option></select></label>
-      <label for="f-submitted_by">Sent by <button type="button" class="not-toggle" data-not="submitted_by" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button> <select id="f-submitted_by"><option value="">Anyone</option></select></label>
-      <label for="f-status">Status
-        <button type="button" class="not-toggle" data-not="status" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button>
-        <select id="f-status">
-          <option value="">Any</option><option value="done">Downloaded</option>
-          <option value="active">In progress</option><option value="linked">Not saved (played without saving)</option><option value="failed">Failed</option>
-        </select>
-      </label>
-      <label for="f-length">Length
-        <button type="button" class="not-toggle" data-not="length" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button>
-        <select id="f-length">
-          <option value="">Any</option>
-          <option value="0-300">&lt; 5 min</option>
-          <option value="300-1200">5–20 min</option>
-          <option value="1200-3600">20–60 min</option>
-          <option value="3600-">&gt; 1 h</option>
-        </select>
-      </label>
-      <label>Date
-        <select id="f-date_field">
-          <option value="added">added</option><option value="watched">watched by me</option><option value="watched_any">watched by anyone</option><option value="uploaded">uploaded</option>
-        </select>
-      </label>
-      <label>from <input id="f-date_from" type="date"></label>
-      <label>to <input id="f-date_to" type="date"></label>
-      <label>Watched
-        <select id="f-watched"><option value="">Any</option><option value="false">Not by me</option><option value="true">By me</option>
-          <option value="nobody">By nobody</option><option value="anyone">By anyone</option></select>
-      </label>
-      <label>Min quality
-        <select id="f-min_height"><option value="">Any</option><option value="720">720p+</option><option value="1080">1080p+</option><option value="2160">4K</option></select>
-      </label>
-      <label class="member-only">Visibility
-        <select id="f-visibility"><option value="">Any</option><option value="private">🔒 Private</option><option value="shared">Shared</option></select>
-      </label>
-      <label class="member-only" for="f-playlist">Playlist <button type="button" class="not-toggle" data-not="playlist" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button> <select id="f-playlist"><option value="">Any</option></select></label>
-      <label class="member-only" for="f-owner">Owner
-        <button type="button" class="not-toggle" data-not="owner" aria-pressed="false" title="Switch between showing only these and leaving them out">is</button>
-        <select id="f-owner"><option value="">Anyone</option><option value="me">Mine</option></select>
-      </label>
-      <label>Pinned
-        <select id="f-pinned"><option value="">Any</option><option value="true">★ Pinned</option><option value="false">Not pinned</option></select>
-      </label>
-      <label class="check" title="Videos played without saving stay in the library as placeholders (no file): ▶ streams them again, ⤓ keeps them. Saved for your account (for guests: in this browser).">
-        <input id="show-streams" type="checkbox" checked> Show videos played without saving</label>
-      <div class="tag-filter">
-        <span>Tags</span>
-        <select id="tf-mode" title="Videos with every tag listed, or with at least one of them">
-          <option value="all">has all of</option><option value="any">has any of</option></select>
-        <span id="tf-chips" class="tags"></span>
-        <input id="tf-add" list="tag-list" placeholder="add tag (-tag to leave out)" autocomplete="off">
-        <button id="tf-smart" class="link member-only" hidden title="A playlist that always lists the videos with these tags">＋ Save as smart playlist…</button>
+      <div id="conds" class="conds"></div>
+      <div class="row filters-foot">
+        <button id="cond-add" type="button">＋ Add condition</button>
+        <button id="filters-clear" class="link">Clear all</button>
+        <button id="tf-smart" class="link member-only" hidden title="A playlist that always lists the videos with these tags">Save as smart playlist…</button>
         <button id="tags-manage" class="link member-only" title="Rename, merge or delete tags; rules that tag videos automatically">Manage tags…</button>
+        <label class="check" title="Videos played without saving stay in the library as placeholders (no file): ▶ streams them again, ⤓ keeps them. Saved for your account (for guests: in this browser).">
+          <input id="show-streams" type="checkbox" checked> Show videos played without saving</label>
+        <button id="filters-done" class="primary">Show results</button>
       </div>
-      <div class="row"><button id="filters-clear" class="link">Clear filters</button>
-        <button id="filters-done" class="primary">Show results</button></div>
     </div>
+    <nav id="crumbs" class="crumbs" aria-label="Active filters" hidden></nav>
     <datalist id="tag-list"></datalist>
 
     <div id="pl-bar" class="pl-bar" hidden>

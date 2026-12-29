@@ -1,4 +1,5 @@
 """Tags: from folders/metadata, rules, people; tag search; smart playlists (also for timers)."""
+import json
 import sqlite3
 import time
 
@@ -216,6 +217,12 @@ def test_smart_playlists(env):
     assert lists[pl["id"]]["n"] == 1 and lists[pl["id"]]["smart"]
     # "is not" this playlist: everything else (b has Julia, c has no tag)
     assert set(ids(env, "kid", not_playlist=pl["id"])) == {b, c} and set(ids(env, "bob", not_playlist=pl["id"])) == {b, c}
+    # as an OR alternative: the same videos, next to a normal playlist's
+    plain = env.req("kid", "post", "/api/playlists", json={"name": "One"}).json()["id"]
+    bulk(env, "kid", "playlist", [c], playlist_id=plain)
+    either = json.dumps([[{"playlist": pl["id"]}, {"playlist": plain}]])
+    assert set(ids(env, "kid", any_of=either)) == {a, p, c} and set(ids(env, "bob", any_of=either)) == {a, c}
+    assert set(ids(env, "kid", any_of=json.dumps([[{"not_playlist": pl["id"]}, {"visibility": "private"}]]))) == {b, c, p}
     # it follows the tags
     bulk(env, "bob", "tag", [c], tags=["Cooking"])
     assert ids(env, "bob", playlist=pl["id"], sort="position") == [a, c]

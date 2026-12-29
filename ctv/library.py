@@ -91,6 +91,8 @@ class Filter:
     not_owner: str | None = None
     not_playlist: int | None = None
     rule_not: dict | None = None       # not_playlist's rule when it is a smart playlist (set by resolve)
+    rule_is: dict | None = None        # the same for an alternative's playlist (in any_of)
+    any_of: list[list[Filter]] = field(default_factory=list)   # each group: a video matches at least one of its filters
     match: str = "words"               # search: words (each word starts a word) | contains | phrase
     field: str = "any"                 # search in: any | title | channel | tags
 
@@ -116,8 +118,10 @@ class Filter:
             if k in clean:
                 v = clean[k]
                 clean[k] = [t for t in (v.split(",") if isinstance(v, str) else list(v)) if tagging.clean_name(t)]
-        clean.pop("rule_any", None)
-        clean.pop("rule_not", None)
+        for k in ("rule_any", "rule_not", "rule_is"):
+            clean.pop(k, None)
+        if "any_of" in clean:
+            clean["any_of"] = _any_of(clean["any_of"])
         if clean.get("match") not in MATCHES:
             clean.pop("match", None)
         if clean.get("field") not in FIELDS:
@@ -126,6 +130,38 @@ class Filter:
             w = str(clean["watched"]).lower()
             clean["watched"] = w if w in ("anyone", "nobody") else "true" if w in ("1", "true", "yes") else "false"
         return cls(**clean)
+
+
+# what an alternative in any_of may hold
+_ALT_KEYS = {"folder", "folder_tree", "channel", "source", "status", "submitted_by", "min_dur", "max_dur", "date_field", "date_from",
+             "date_to", "min_height", "pinned", "external", "resumable", "later", "watched", "visibility", "owner", "playlist",
+             "tags", "tags_any", "tags_not", "not_folder", "not_folder_tree", "not_channel", "not_source", "not_submitted_by",
+             "not_status", "not_length", "not_owner", "not_playlist"}
+MAX_GROUPS, MAX_ALTERNATIVES = 20, 10
+
+
+def _any_of(value: object) -> list[list[Filter]]:
+    """[[{…}, {…}], …], or that as JSON (query string). Anything wrong in it is an error, never ignored: leaving out a
+    condition would make "everything matching" (a bulk delete, say) match more than was asked for."""
+    try:
+        groups = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        raise ValueError("any_of is not valid JSON") from None
+    if not isinstance(groups, list) or len(groups) > MAX_GROUPS:
+        raise ValueError(f"any_of must be a list of at most {MAX_GROUPS} groups")
+    out = []
+    for group in groups:
+        if not isinstance(group, list) or not 0 < len(group) <= MAX_ALTERNATIVES:
+            raise ValueError(f"Each group in any_of must be a list of 1 to {MAX_ALTERNATIVES} filters")
+        for alt in group:
+            if not isinstance(alt, dict) or not alt or any(v in (None, "") for v in alt.values()):
+                raise ValueError("Each filter in any_of must be an object with values")
+            if unknown := set(alt) - _ALT_KEYS:
+                raise ValueError(f"Unknown filter in any_of: {', '.join(sorted(map(str, unknown)))}")
+            if "not_length" in alt and _length(alt["not_length"]) is None:
+                raise ValueError("Bad length in any_of")
+        out.append([Filter.from_dict(alt) for alt in group])
+    return out
 
 
 def _length(text: object) -> tuple[float | None, float | None] | None:
@@ -302,12 +338,6 @@ def _rule_sql(rule: dict) -> tuple[str, list] | None:
 def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None = None) -> tuple[str, list]:
     """scope: access.visible_sql(user), so nobody gets videos they may not see."""
     where, args = ([scope[0]], list(scope[1])) if scope[0] else ([], [])
-
-    def add(cond: tuple[str, list] | None, negate: bool = False) -> None:
-        if cond and cond[0]:
-            where.append(f"NOT COALESCE(({cond[0]}), 0)" if negate else cond[0])   # no value (NULL) counts as "is not"
-            args.extend(cond[1])
-
     text, hashtags, without = split_query(f.q)
     # each term (word or "phrase") is in the chosen columns or a tag; -terms are left out
     for t in parse_search(text, f.match):
@@ -319,6 +349,33 @@ def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None
         for t in names:    # #tag: a tag with that name, or one starting with it
             where.append(f"v.id {op} ({_TAGGED.format(cond=_PREFIX)})")
             args += [t, _like(t)]
+    conds, cargs = _conditions(f, user)
+    where += conds
+    args += cargs
+    for group in f.any_of:
+        alts = []
+        for alt in group:
+            conds, cargs = _conditions(alt, user, alternative=True)
+            if conds:    # one that doesn't restrict anything for this viewer is left out, or the group would match everything
+                alts.append("(" + " AND ".join(conds) + ")")
+                args += cargs
+        if alts:
+            where.append("(" + " OR ".join(alts) + ")")
+    if f.streams == "hide" and f.playlist is None:
+        where.append("v.stream_only = 0")
+    return _per_viewer((" WHERE " + " AND ".join(where)) if where else "", user), args
+
+
+def _conditions(f: Filter, user: dict | None, alternative: bool = False) -> tuple[list[str], list]:
+    """The conditions of the filter's fields (not the search text), to be joined with AND.
+    alternative: one of any_of's filters; its playlist is a condition here instead of a join (see _from)."""
+    where, args = [], []
+
+    def add(cond: tuple[str, list] | None, negate: bool = False) -> None:
+        if cond and cond[0]:
+            where.append(f"NOT COALESCE(({cond[0]}), 0)" if negate else cond[0])   # no value (NULL) counts as "is not"
+            args.extend(cond[1])
+
     for t in f.tags:
         sql, a = _tag_names_sql([t])
         where.append(f"v.id IN ({sql})")
@@ -340,10 +397,15 @@ def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None
     add(_length_sql(f.min_dur, f.max_dur))
     if f.not_length:
         add(_length_sql(*(_length(f.not_length) or (None, None))), True)
+    in_playlist = "v.id IN (SELECT video_id FROM playlist_items WHERE playlist_id = ?)"
+    if alternative and f.playlist is not None:
+        add((in_playlist, [f.playlist]))
     if f.not_playlist is not None:
-        add(("v.id IN (SELECT video_id FROM playlist_items WHERE playlist_id = ?)", [f.not_playlist]), True)
-    if f.rule_not:
-        add(_rule_sql(f.rule_not), True)
+        add((in_playlist, [f.not_playlist]), True)
+    if f.rule_is is not None:
+        add(_rule_sql(f.rule_is) or ("0", []))
+    if f.rule_not is not None:
+        add(_rule_sql(f.rule_not) or ("0", []), True)
     col = DATE_FIELDS.get(f.date_field, "v.created_at")
     if f.date_field == "uploaded":
         if f.date_from:
@@ -384,9 +446,7 @@ def build_where(f: Filter, scope: tuple[str, list] = ("", []), user: dict | None
         where.append(f"v.external = {1 if f.external else 0}")
     if f.visibility in ("private", "shared"):
         where.append(f"v.private = {1 if f.visibility == 'private' else 0}")
-    if f.streams == "hide" and f.playlist is None:
-        where.append("v.stream_only = 0")
-    return _per_viewer((" WHERE " + " AND ".join(where)) if where else "", user), args
+    return where, args
 
 
 def _from(f: Filter, user: dict | None) -> tuple[str, list]:
@@ -439,8 +499,19 @@ def smart_rule(db: DB, pid: int | None) -> dict | None:
     return json.loads(row["rule"]) if row and row["rule"] else None
 
 
+def _resolve_alt(db: DB, f: Filter) -> Filter:
+    """An alternative in any_of: its smart playlists become their tag rules."""
+    if (left_out := smart_rule(db, f.not_playlist)) is not None:
+        f = replace(f, not_playlist=None, rule_not=left_out)
+    if (rule := smart_rule(db, f.playlist)) is not None:
+        f = replace(f, playlist=None, rule_is=rule)
+    return f
+
+
 def resolve(db: DB, f: Filter, sort: str, order: str) -> tuple[Filter, str, str]:
     """A smart playlist is a tag filter, not a list of items: turn it into one (in the rule's order)."""
+    if f.any_of:
+        f = replace(f, any_of=[[_resolve_alt(db, alt) for alt in group] for group in f.any_of])
     if (left_out := smart_rule(db, f.not_playlist)) is not None:
         f = replace(f, not_playlist=None, rule_not=left_out)
     rule = smart_rule(db, f.playlist)

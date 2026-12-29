@@ -86,7 +86,7 @@ The first visit asks you to create the **admin** account. The admin adds the oth
 * Browsers stay signed in for a year (cookie). "Sent by" in the library is the user's name.
 * **Owners:** a video belongs to the user who sent it. Only they and admins can change or delete it; everyone can
   play it. Videos from before sign-in existed, and scanned server folders, have no owner (admin-only); an admin can
-  assign one in the video's details, or to many at once (filter *Owner → no owner*, select all, *Owner…*).
+  assign one in the video's details, or to many at once (filter *Owner is no owner*, select all, *Owner…*).
 * **🔒 Private videos** (select **Private** when sending, or *Make private* in the details) are visible only to their owner and
   admins. They live in `data/media/.private/<user id>/` and count toward the owner's **private space** (1 GB by
   default: *Settings → Advanced → Access*, per user in *Settings → Users*). When it is full, new private downloads are refused;
@@ -171,9 +171,13 @@ uses known durations and trim points. If another phone changes the order first, 
 ## Library
 Grid or list view · animated preview on hover · search across title/channel/description/keywords/tags (SQLite FTS5; `#tag` for a tag) ·
 sort by date added/watched/uploaded, length, title, channel, size, resolution, play count ·
-group by any of those plus folder, source and sender · filters for folder, channel, source, sender, status, length, date range,
-watched (by you or by anyone), minimum quality, visibility, owner, playlist, pinned, tags. Folder, channel, source, sender, status, length, owner and playlist
-have an **is / is not** switch: *is not* leaves those videos out (videos without a channel, owner or known length stay in).
+group by any of those plus folder, source and sender.
+
+**Filters** are built from conditions, each a field, an operator and a value (*Channel is not X*, *Date added on or after …*).
+Fields: folder (with or without its subfolders), channel, tags, playlist, length, Watch Later / Continue watching, watched (by
+you or by anyone), dates, quality, status, source, sender, owner, visibility, pinned and file origin. Conditions are combined
+with *and*; each can have *or* alternatives. *Is not* leaves those videos out (videos without a channel, owner or known
+length stay in). The active conditions are listed above the videos, where each can be removed.
 
 **Search.** Every word must match. By default a word matches the start of a word ("ram" finds *Ramsay*). While you
 search, two selectors appear next to the box:
@@ -222,7 +226,7 @@ A group heading's count ends in `+` while the rest of that group is still to loa
 * **Saved views** lets you name and reuse the current search, filters, sort order and grouping.
   Views are personal. *Copy link* gives a `/#view=<id>` URL that opens the view, e.g. as a phone home-screen shortcut.
 * **Playlists:** named, ordered lists, separate from folders (a video can be in many). *Add to playlist…* in the
-  selection bar; pick it under *Filters → Playlist* to see it in its order, arrange it with ↑ ↓ ✕, and *Play all*
+  selection bar; pick it in the 🗂 Tree or with *Filters → Playlist is …* to see it in its order, arrange it with ↑ ↓ ✕, and *Play all*
   to play it on the TV. Everyone signed in sees every playlist; only its creator and admins change it. A private
   video in a playlist shows only for those who may see it.
 * **Tags:** shared labels. Anyone signed in can tag the videos they can see: *+ add tag* in a video's details, or
@@ -234,9 +238,9 @@ A group heading's count ends in `+` while the rest of that group is still to loa
   video. In *Manage tags…* whoever made a tag, or an admin, renames it (to another tag's name = merge) or deletes it
   everywhere; a deleted generated tag is not made again. The keywords a video came with (YouTube keywords) are shown
   under *Keywords* in the details and stay searchable, but are not tags. Click a tag chip to filter by it; *Filters →
-  Tags* combines tags (*has all of* / *has any of*, `-tag` to leave a tag out), and `#tag` (or `#"two words"`) in the
+  Tags* combines tags (*has all of* / *has any of* / *has none of*), and `#tag` (or `#"two words"`) in the
   search box finds a tag by its name or the start of it.
-* **Smart playlists:** *＋ Save as smart playlist…* (next to the tag filter) makes a playlist from tags: it always lists
+* **Smart playlists:** *Save as smart playlist…* (in *Filters*, once it has a tag condition) makes a playlist from tags: it always lists
   the videos that have them, also ones tagged later, in the order chosen (date added, title, …). *Edit tags…* in the
   playlist bar changes them. It plays, and works with timers, like any playlist; a timer plays what has the tags when
   it fires. Its videos can't be arranged or added by hand: change their tags instead.

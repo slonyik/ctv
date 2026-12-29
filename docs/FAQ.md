@@ -91,7 +91,7 @@ dropdown next to it and tap **Send**. Tip: *Add to Home screen* in the browser m
 
 - **Play something later:** open the video and choose **More playback options → Play later…** (or select videos and press **⏰ Play later…**). Choose *in N min* or *at* a
   date and time. At that time it replaces the TV queue and starts; the TV is turned on if it is off.
-- **Play a playlist later:** open the playlist (*Filters → Playlist*) and press **⏰ Play later…** in its bar. It plays the
+- **Play a playlist later:** open the playlist (*Filters → Playlist is …*, or the 🗂 Tree) and press **⏰ Play later…** in its bar. It plays the
   playlist as it is at that time, in its order: videos you add or remove meanwhile count. Deleting the playlist removes
   its timers.
 - **Sleep timer:** press **Timers** in **Remote** and choose **Stop**: in N minutes, at a time, *when this video
@@ -116,7 +116,7 @@ The video stays in the library as a dimmed card marked **Not saved**, with its t
 - **⤓** (or *⤓ Download to library* in its details) keeps it for good: it becomes a normal library video. If it is
   still on the TV, the temporary file is used and nothing is downloaded again.
 - Don't want to see them? Open **Filters** and untick **Show videos played without saving**. The choice is saved for your
-  account (guests: in this browser). *Status → Not saved* lists only these.
+  account (guests: in this browser). The filter *Status is Not saved* lists only these.
 
 ## Listen with a black screen (music, podcasts, sleep)
 
@@ -149,8 +149,8 @@ theirs. **More** has the TVs, your account and the admin pages.
 
 - **Tag videos:** *+ add tag* in a video's details, or select several and use *🏷 Tag…*. CTV also adds tags itself from
   folder names, the YouTube category and *Filters → Manage tags…* rules ("title contains *ramsay* → *Gordon Ramsay*").
-- **Find them:** click a tag chip, use *Filters → Tags*, or type `#tag` in the search box.
-- **Smart playlist:** filter by tags, then *＋ Save as smart playlist…*. It always holds whatever has those tags, also
+- **Find them:** click a tag chip, use *Filters → Tags has all of / any of / none of*, or type `#tag` in the search box.
+- **Smart playlist:** filter by tags, then *Save as smart playlist…* (below the conditions). It always holds whatever has those tags, also
   videos tagged later, and plays like any playlist (timers too).
 - **Browse:** *🗂 Tree* in the toolbar lists folders, channels, tags and playlists; the tree view (next to grid and list) groups the results; while searching, its branches can still be collapsed.
 
@@ -163,11 +163,18 @@ but not *Rock Bottom by NeneRoyal*.
 `-word` to leave out videos that have it: `pasta "julia child" -cake`. Results come in *Best match* order (title
 matches first); clearing the search brings back your previous sort.
 
+## Filter the library
+Open *Filters* and build conditions, each one a field, an operator and a value: *Channel · is · Blender*. The library
+updates as soon as a condition has its value.
+- **＋ Add condition** narrows further: a video must meet every condition (*and*).
+- **OR** on a condition adds an alternative: *Channel is Blender* **or** *Folder is Films* shows videos that meet either.
+- The line above the videos shows what is active, also with the panel closed: *All › Channel is Blender › Length is not
+  < 5 min*. Click a part to drop everything after it, its ✕ to remove only that condition, or *All* to clear the filters.
+
 ## Show everything except a channel, folder or playlist
-Open *Filters*, choose the channel (or folder, source, sender, status, length, owner, playlist) and press **is** in front
-of it: it turns into **is not** and those videos are left out. You can combine them: *Folder is cooking* and *Channel is
-not X*. *Folder is not* leaves out only that folder; to leave out its subfolders too, pick the folder in the 🗂 Tree and
-click its 📁 label in Filters. For tags, type `-tag` in the tag filter, or `-#tag` in the search box.
+In *Filters*, choose the field (channel, folder, source, sent by, status, length, owner or playlist) and the operator **is
+not**. You can combine them: *Folder is cooking* and *Channel is not X*. *Folder is not* leaves out only that folder; *is
+not under* leaves out its subfolders too. For tags, use *Tags has none of*, or type `-#tag` in the search box.
 
 ## Get new videos from a channel automatically
 

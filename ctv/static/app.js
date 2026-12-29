@@ -158,7 +158,7 @@ function showTab(name, how = "push") {
   }
   renderPlayer();
   if (name === "home") home.refresh();
-  if (name === "library" && (state.filters.later || state.filters.resumable || state.filters.watched)) loadLibrary();
+  if (name === "library" && ["later", "resumable", "watched"].some(filtersOn)) loadLibrary();
   if (name === "tvs") loadTvs(true);
   if (name === "settings") { loadStorage(); loadSettings(); loadSystem(); loadUpdates(); loadUsers(); }
   if (name === "logs") { loadLogs(true); startLogPolling(); } else stopLogPolling();
@@ -249,6 +249,12 @@ $("#show-streams").addEventListener("change", async (e) => {
 });
 
 // ---------- library ----------
+function lengthToSeconds(f) {
+  if (f.length) { const [a, b] = f.length.split("-"); if (a) f.min_dur = a; if (b) f.max_dur = b; delete f.length; }
+  return f;
+}
+// is this field filtered on, alone or as an OR alternative?
+const filtersOn = (k) => !!state.filters[k] || (state.filters.any_of || []).some((g) => g.some((alt) => alt[k]));
 function filterObj() {
   const f = { ...state.filters };
   if (state.q) {
@@ -256,7 +262,8 @@ function filterObj() {
     if (state.qMatch !== "words") f.match = state.qMatch;
     if (state.qIn !== "any") f.field = state.qIn;
   }
-  if (f.length) { const [a, b] = f.length.split("-"); if (a) f.min_dur = a; if (b) f.max_dur = b; delete f.length; }
+  lengthToSeconds(f);
+  if (f.any_of) f.any_of = JSON.stringify(f.any_of.map((g) => g.map((alt) => lengthToSeconds({ ...alt }))));
   if (f.date_field && !f.date_from && !f.date_to) delete f.date_field;
   if (f.pinned === true) f.pinned = "true";   // the old "Pinned only" checkbox
   for (const k of Object.keys(f)) if (f[k] === "" || f[k] == null || f[k] === false) delete f[k];
@@ -544,7 +551,7 @@ document.addEventListener("click", async e => {
           case "play": playOnTv(v.id); break;
           case "queue": bulk("queue", [v.id]); break;
           case "browser": browserPlay([v.id]); break;
-          case "later": await home.later(v.id, v.later); if (state.filters.later) loadLibrary(); break;
+          case "later": await home.later(v.id, v.later); if (filtersOn("later")) loadLibrary(); break;
         }
       } catch (err) { toast(err.message, "error"); }
     };
@@ -699,39 +706,20 @@ function syncToolbar() {
   $("#group-label").hidden = state.view === "tree";
   $("#tree-by-label").hidden = $("#tree-expand").hidden = state.view !== "tree";
   $("#tree-by").value = state.treeBy;
-  const ftKey = filterKey("folder_tree"), ft = state.filters[ftKey], ftNot = ftKey !== "folder_tree";
-  $("#folder-tree-chip").hidden = !ft;
-  $("#folder-tree-chip").classList.toggle("not", ftNot);
-  $("#folder-tree-chip").title = ftNot ? "This folder and its subfolders are left out — click to show only them" : "Set from the tree: this folder and its subfolders — click to leave them out instead";
-  if (ft) $("#folder-tree-chip").innerHTML = `${ftNot ? "not " : ""}📁 ${esc(ft)} and subfolders<button data-ft-rm title="Remove" aria-label="Remove">✕</button>`;
   renderTree();
-  for (const el of $$("#filters [id^=f-]")) {
-    const k = el.id.slice(2), v = state.filters[filterKey(k)];
-    if (el.type === "checkbox") el.checked = !!v; else el.value = v === true ? "true" : v ?? (k === "date_field" ? "added" : "");
-  }
-  for (const b of $$("#filters [data-not]")) {
-    const not = filterKey(b.dataset.not) !== b.dataset.not;
-    b.textContent = not ? "is not" : "is"; b.setAttribute("aria-pressed", String(not));
-  }
+  syncRows();
   $("#sort option[value=position]").hidden = !state.filters.playlist;
   $("#sort option[value=relevance]").hidden = !state.q;
   $("#order").disabled = state.sort === "relevance";   // best first, always
   $("#q-opts").hidden = !state.q;
   $("#q-match").value = state.qMatch; $("#q-in").value = state.qIn;
   renderPlBar();
-  renderTagFilter();
-  const n = Object.entries(state.filters).filter(([k, v]) => v && k !== "date_field").length;
+  renderCrumbs();
+  $("#tf-smart").hidden = !state.filters.tags && !state.filters.tags_any;
+  const n = finishedRows().length;
   $("#filter-count").hidden = !n; $("#filter-count").textContent = n;
   const m = n + (state.group ? 1 : 0);   // phone: what is set behind "Sort & filter"
   $("#tb-more-count").hidden = !m; $("#tb-more-count").textContent = m;
-}
-// "is not": the value is kept under not_<filter>, so filters.playlist & co. always mean "is"
-const notKeys = new Set();   // switched to "is not" while still on Any (nothing to store yet)
-const filterKey = (k) => (state.filters["not_" + k] || (notKeys.has(k) && !state.filters[k]) ? "not_" + k : k);
-function setFilter(k, value, not) {
-  delete state.filters[k]; delete state.filters["not_" + k];
-  if (value) state.filters[not ? "not_" + k : k] = value;
-  not && !value ? notKeys.add(k) : notKeys.delete(k);
 }
 // A search sorts by Best match; clearing it brings back the sort from before (unless another one was picked meanwhile).
 function setQuery(q) {
@@ -761,11 +749,6 @@ $("#view-grid").addEventListener("click", () => { const was = state.view; switch
 $("#view-list").addEventListener("click", () => { const was = state.view; switchView(() => (state.view = "list")); syncToolbar(); persist(); was === "tree" ? loadLibrary() : renderLibrary(); });
 $("#view-tree").addEventListener("click", () => { switchView(() => (state.view = "tree")); syncToolbar(); persist(); loadLibrary(); });
 $("#tree-by").addEventListener("change", (e) => { switchView(() => (state.treeBy = e.target.value)); persist(); renderLibrary(); });
-$("#folder-tree-chip").addEventListener("click", (e) => { 
-  const key = filterKey("folder_tree");
-  if (e.target.closest("[data-ft-rm]")) setFilter("folder_tree", ""); else setFilter("folder_tree", state.filters[key], key === "folder_tree");
-  applyTagFilter();
-});
 function showFilters(open) {
   $("#filters").hidden = !open;
   $("#filters-toggle").setAttribute("aria-expanded", String(open));
@@ -779,53 +762,239 @@ $("#filters-done").onclick = () => {
 $("#tb-more").addEventListener("click", () => {
   if (!$(".toolbar").classList.contains("more-open")) showFilters(false);
 });
-$$("#filters [id^=f-]").forEach((el) => el.addEventListener("change", () => {
-  const k = el.id.slice(2);
-  if ($(`[data-not="${k}"]`)) setFilter(k, el.value, filterKey(k) !== k);
-  else state.filters[k] = el.type === "checkbox" ? el.checked : el.value;
-  if (k === "playlist") playlistSort();
-  state.allMatching = false; syncToolbar(); persist(); loadLibrary();
+// ---------- the condition builder ----------
+// rows: [[condition, …OR alternatives], …], joined with AND. A condition is { f: field, op, v, v2 }; one without a value
+// is unfinished and filters nothing. state.filters stays the truth: a row without alternatives is kept in it as plain
+// keys (channel, not_channel, …); one with alternatives, or whose key is taken, goes to state.filters.any_of.
+const MAX_ROWS = 20, MAX_ALTERNATIVES = 10;   // as in library.py
+const IS_NOT = [["is", "is"], ["not", "is not"]], IS = [["is", "is"]];
+const DATE_OPS = [["on", "on"], ["after", "on or after"], ["before", "on or before"], ["between", "between"]];
+const facetOptions = (key, rootLabel) => () => (state.facets?.[key] || []).filter((r) => r.value !== "" || rootLabel)
+  .map((r) => (r.value === "" ? ["/", rootLabel, r.n] : [r.value, r.value, r.n]));
+function folderTreeOptions() {
+  const out = [], walk = (node) => [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+    .forEach((c) => { out.push([c.path, c.path, c.total]); walk(c); });
+  walk(folderTree(state.facets?.folders || []));
+  return out;
+}
+const dateField = (label, field) => ({ label, type: "date", ops: DATE_OPS, field });
+const FIELDS = {
+  folder: { label: "Folder", ops: [...IS_NOT, ["under", "is or is under"], ["not_under", "is not under"]], dynamic: true,
+    options: (op) => (op.endsWith("under") ? folderTreeOptions() : facetOptions("folders", "(library root)")()) },
+  channel: { label: "Channel", ops: IS_NOT, dynamic: true, options: facetOptions("channels") },
+  tags: { label: "Tags", type: "tags", ops: [["tags", "has all of"], ["tags_any", "has any of"], ["tags_not", "has none of"]] },
+  playlist: { label: "Playlist", ops: IS_NOT, member: true, dynamic: true, options: () => state.playlists.map((p) => [String(p.id), p.name, p.n]) },
+  length: { label: "Length", ops: IS_NOT, options: () => [["0-300", "< 5 min"], ["300-1200", "5–20 min"], ["1200-3600", "20–60 min"], ["3600-", "> 1 h"]] },
+  mylist: { label: "My list", ops: IS, member: true, options: () => [["later", "Watch Later"], ["resumable", "Continue watching"]] },
+  watched: { label: "Watched", ops: IS, options: () => [["false", "Not by me"], ["true", "By me"], ["nobody", "By nobody"], ["anyone", "By anyone"]] },
+  date_added: dateField("Date added", "added"),
+  date_watched: dateField("Date watched by me", "watched"),
+  date_watched_any: dateField("Date watched by anyone", "watched_any"),
+  date_uploaded: dateField("Date uploaded", "uploaded"),
+  min_height: { label: "Quality", ops: [["is", "at least"]], options: () => [["720", "720p"], ["1080", "1080p"], ["2160", "4K"]] },
+  status: { label: "Status", ops: IS_NOT, options: () => [["done", "Downloaded"], ["active", "In progress"], ["linked", "Not saved (played without saving)"], ["failed", "Failed"]] },
+  source: { label: "Source", ops: IS_NOT, dynamic: true, options: facetOptions("sources") },
+  submitted_by: { label: "Sent by", ops: IS_NOT, dynamic: true, options: facetOptions("submitters") },
+  owner: { label: "Owner", ops: IS_NOT, member: true, dynamic: true, options: () => [["me", "Me"], ...(state.role === "admin"
+    ? [["none", "— no owner"], ...(state.facets?.owners || []).map((u) => [String(u.id), u.username, u.n])] : [])] },
+  visibility: { label: "Visibility", ops: IS, member: true, options: () => [["private", "🔒 Private"], ["shared", "Shared"]] },
+  pinned: { label: "Pinned", ops: IS, options: () => [["true", "★ Pinned"], ["false", "Not pinned"]] },
+  external: { label: "File origin", ops: IS, options: () => [["false", "Downloaded by CTV"], ["true", "Server folder"]] },
+};
+const splitTags = (v) => String(v || "").split(",").filter(Boolean);
+
+// one condition → the filter keys it stands for; null = unfinished
+function condFilter(c) {
+  const F = FIELDS[c.f];
+  if (!F || !c.v || (c.op === "between" && !c.v2)) return null;
+  if (F.type === "tags") return { [c.op]: c.v };
+  if (F.type === "date") return { date_field: F.field, ...(c.op !== "before" && { date_from: c.v }),
+    ...(c.op !== "after" && { date_to: c.op === "between" ? c.v2 : c.v }) };
+  if (c.f === "mylist") return { [c.v]: true };
+  if (c.f === "folder" && c.op.endsWith("under")) return { [c.op === "under" ? "folder_tree" : "not_folder_tree"]: c.v };
+  return { [c.op === "not" ? "not_" + c.f : c.f]: c.v };
+}
+// filter keys → conditions (a flat filter gives one for each)
+function condsOf(f) {
+  const out = [];
+  for (const [key, val] of Object.entries(f)) {
+    if (val === "" || val == null || val === false || key === "any_of") continue;
+    const v = String(val), not = key.startsWith("not_"), k = not ? key.slice(4) : key;
+    if (k === "folder_tree") out.push({ f: "folder", op: not ? "not_under" : "under", v });
+    else if (["tags", "tags_any", "tags_not"].includes(key)) out.push({ f: "tags", op: key, v });
+    else if (key === "later" || key === "resumable") out.push({ f: "mylist", op: "is", v: key });
+    else if (key === "date_from" || key === "date_to") {
+      if (key === "date_to" && f.date_from) continue;   // done with date_from
+      const [a, b] = [f.date_from, f.date_to], op = a && b ? (a === b ? "on" : "between") : a ? "after" : "before";
+      out.push({ f: "date_" + (f.date_field || "added"), op, v: a || b, v2: op === "between" ? b : "" });
+    } else if (FIELDS[k]) out.push({ f: k, op: not ? "not" : "is", v });
+  }
+  return out;
+}
+const rowsFromFilters = (f) => [...condsOf(f).map((c) => [c]), ...(f.any_of || []).map((g) => g.flatMap(condsOf)).filter((g) => g.length)];
+function filtersFromRows(list) {
+  const flat = {}, groups = [];
+  for (const row of list) {
+    const alts = row.map(condFilter).filter(Boolean);
+    if (!alts.length) continue;
+    if (alts.length === 1 && !Object.keys(alts[0]).some((k) => k in flat)) Object.assign(flat, alts[0]);
+    else groups.push(alts);
+  }
+  return groups.length ? { ...flat, any_of: groups } : flat;
+}
+
+let rows = [], rowsFor = null;   // rowsFor: the state.filters (as JSON) that `rows` stands for
+const finishedRows = () => rows.map((row) => row.filter(condFilter)).filter((row) => row.length);
+const blankCond = () => ({ f: "", op: "", v: "" });
+// state.filters was changed elsewhere (tree, tag chip, saved view, …): take the rows from it, known ones in their old order
+function syncRows() {
+  const now = JSON.stringify(state.filters);
+  if (now === rowsFor) return;
+  const id = (row) => JSON.stringify(row.map(condFilter).filter(Boolean)), old = rows.map(id);
+  const at = (row) => { const i = old.indexOf(id(row)); return i < 0 ? Infinity : i; };
+  rows = rowsFromFilters(state.filters).map((row) => [at(row), row]).sort((a, b) => (a[0] === b[0] ? 0 : a[0] - b[0])).map((x) => x[1]);
+  rowsFor = now;
+  renderConditions();
+}
+// the rows were changed: reload only when that changes what is filtered (an unfinished row doesn't)
+function applyRows(render = true) {
+  const before = JSON.stringify(state.filters), playlist = String(state.filters.playlist || "");
+  state.filters = filtersFromRows(rows);
+  rowsFor = JSON.stringify(state.filters);
+  if (render) renderConditions();
+  if (rowsFor === before) return;
+  if (String(state.filters.playlist || "") !== playlist) playlistSort();
+  applyTagFilter();
+}
+
+const optionLabel = (c) => {
+  const F = FIELDS[c.f], o = F.options(c.op).find((x) => x[0] === c.v);
+  return o ? o[1] : c.f === "playlist" || c.f === "owner" ? "#" + c.v : c.v;
+};
+function valueHtml(c) {
+  const F = FIELDS[c.f];
+  if (F.type === "tags") return splitTags(c.v).map((t) => `<span class="chip">${esc(t)}<button type="button" data-tag-out="${esc(t)}" title="Remove" aria-label="Remove ${esc(t)}">✕</button></span>`).join("") +
+    '<input data-part="tag" list="tag-list" placeholder="add tag" aria-label="Add a tag" autocomplete="off" data-noclear>';
+  if (F.type === "date") return `<input type="date" data-part="v" aria-label="${c.op === "between" ? "From" : "Date"}" value="${esc(c.v)}">` +
+    (c.op === "between" ? ` and <input type="date" data-part="v2" aria-label="To" value="${esc(c.v2)}">` : "");
+  const options = F.options(c.op);
+  // a value that is gone (a deleted channel, …) stays visible: it still filters
+  const gone = c.v && !options.some((o) => o[0] === c.v) ? [[c.v, optionLabel(c), F.dynamic && state.facets ? 0 : null]] : [];
+  return `<select data-part="v" aria-label="Value"><option value="">— choose —</option>${[...gone, ...options].map(([v, label, n]) =>
+    `<option value="${esc(v)}"${v === c.v ? " selected" : ""}>${esc(label)}${n != null ? ` (${n})` : ""}</option>`).join("")}</select>`;
+}
+let condsStale = false;   // the choices changed while a control had the focus
+function renderConditions() {
+  const box = $("#conds"), el = box.contains(document.activeElement) ? document.activeElement : null;
+  const at = el && [el.closest("[data-r]")?.dataset.r, el.closest("[data-c]")?.dataset.c, el.dataset.part];
+  if (!rows.length) rows = [[blankCond()]];
+  condsStale = false;
+  box.innerHTML = rows.map((row, r) => `<div class="cond-group" data-r="${r}">` + row.map((c, i) => {
+    const F = FIELDS[c.f];
+    const fields = Object.entries(FIELDS).filter(([k, x]) => !x.member || state.me || k === c.f);
+    return `<div class="cond${i ? " alt" : ""}" data-c="${i}"><span class="cond-join">${i ? "or" : r ? "and" : ""}</span>
+      <select data-part="f" aria-label="Field"><option value="">— choose field —</option>${fields.map(([k, x]) => `<option value="${k}"${k === c.f ? " selected" : ""}>${x.label}</option>`).join("")}</select>
+      ${F ? `<select data-part="op" aria-label="Operator">${F.ops.map(([k, label]) => `<option value="${k}"${k === c.op ? " selected" : ""}>${label}</option>`).join("")}</select>
+      <span class="cond-val">${valueHtml(c)}</span>` : ""}
+      ${i ? "" : `<button type="button" data-or title="Add an alternative: videos matching either one are shown"${F && row.length < MAX_ALTERNATIVES ? "" : " disabled"}>OR</button>`}
+      <button type="button" class="link" data-cond-rm title="Remove this condition" aria-label="Remove this condition">✕</button></div>`;
+  }).join("") + "</div>").join("");
+  $("#cond-add").disabled = rows.length >= MAX_ROWS;
+  if (at?.[2]) condPart(at[0], at[1], at[2])?.focus();
+}
+const condPart = (r, c, part) => $(`#conds [data-r="${r}"] [data-c="${c}"] [data-part="${part}"]`);
+function refreshConditions() {   // new choices (facets, playlists): don't replace a control that is being used
+  renderCrumbs();
+  if ($("#conds").contains(document.activeElement)) condsStale = true; else renderConditions();
+}
+$("#conds").addEventListener("focusout", () => setTimeout(() => {
+  if (condsStale && !$("#conds").contains(document.activeElement)) renderConditions();
 }));
-$("#filters").addEventListener("click", (e) => {
-  const k = e.target.closest("[data-not]")?.dataset.not;
-  if (!k) return;
-  const key = filterKey(k), value = state.filters[key];
-  setFilter(k, value, key === k);
-  if (!value) { syncToolbar(); return; }   // still Any: the results stay the same
-  if (k === "playlist") playlistSort();
-  state.allMatching = false; syncToolbar(); persist(); loadLibrary();
+const condAt = (el) => {
+  const r = Number(el.closest("[data-r]").dataset.r), i = Number(el.closest("[data-c]").dataset.c);
+  return { r, i, c: rows[r][i] };
+};
+function addCondTag(input) {
+  const name = cleanTag(input.value), { c } = condAt(input);
+  input.value = "";
+  if (!name) return;
+  c.v = [...splitTags(c.v).filter((t) => !sameTag(t, name)), name].join(",");
+  applyRows();
+}
+$("#conds").addEventListener("change", (e) => {
+  const part = e.target.dataset.part;
+  if (!part || !e.target.isConnected) return;
+  if (part === "tag") { addCondTag(e.target); return; }   // picked from the suggestions
+  const { c } = condAt(e.target), value = e.target.value;
+  if (part === "f") {
+    const F = FIELDS[value];
+    Object.assign(c, { f: value, op: F ? F.ops[0][0] : "", v: "", v2: "" });
+    if (value === "tags") c.op = includeKey();
+  } else if (part === "op") {
+    c.op = value;
+    if (c.f === "folder" && value.endsWith("under") && c.v === "/") c.v = "";   // "under the root" is everything
+    if (c.f === "tags" && value !== "tags_not") localStorage.setItem("ctv.tagMode", value === "tags_any" ? "any" : "all");
+  } else c[part] = value;
+  applyRows(part === "f" || part === "op");   // a value: its control stays as it is (a date may still be being typed)
 });
-$("#filters-clear").addEventListener("click", () => { notKeys.clear(); state.filters = {}; state.allMatching = false; playlistSort(); syncToolbar(); persist(); loadLibrary(); });
+$("#conds").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.dataset.part === "tag") { e.preventDefault(); addCondTag(e.target); }
+});
+$("#conds").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const { r, i, c } = condAt(b);
+  if (b.dataset.tagOut !== undefined) { c.v = splitTags(c.v).filter((t) => t !== b.dataset.tagOut).join(","); applyRows(); condPart(r, i, "tag")?.focus(); }
+  else if ("or" in b.dataset) { rows[r].push(blankCond()); renderConditions(); condPart(r, rows[r].length - 1, "f").focus(); }
+  else if ("condRm" in b.dataset) {
+    rows[r].splice(i, 1);
+    if (!rows[r].length) rows.splice(r, 1);
+    applyRows();
+    (condPart(Math.min(r, rows.length - 1), 0, "f") || $("#cond-add")).focus();
+  }
+});
+$("#cond-add").addEventListener("click", () => { rows.push([blankCond()]); renderConditions(); condPart(rows.length - 1, 0, "f").focus(); });
+$("#filters-clear").addEventListener("click", () => { rows = []; applyRows(); });
+
+// the breadcrumb line: All > Channel is X or Folder is Y > …
+function condText(c) {
+  const F = FIELDS[c.f], op = F.ops.find((o) => o[0] === c.op)[1];
+  const value = F.type === "tags" ? splitTags(c.v).join(", ") : F.type === "date" ? c.v + (c.op === "between" ? " and " + c.v2 : "") : optionLabel(c);
+  return `${F.label} ${op} ${value}`;
+}
+function renderCrumbs() {
+  const list = finishedRows();
+  $("#crumbs").hidden = !list.length;
+  $("#crumbs").innerHTML = '<button class="link" data-crumb="-1" title="Clear all filters">All</button>' + list.map((row, i) => {
+    const text = esc(row.map(condText).join(" or "));
+    return `<span class="muted" aria-hidden="true">›</span><span class="crumb">${i < list.length - 1
+      ? `<button class="link" data-crumb="${i}" title="Remove the conditions after this one">${text}</button>` : `<span>${text}</span>`}<button class="link crumb-x" data-crumb-rm="${i}" title="Remove this condition" aria-label="Remove: ${text}">✕</button></span>`;
+  }).join("");
+}
+$("#crumbs").addEventListener("click", (e) => {
+  const to = e.target.closest("[data-crumb]"), rm = e.target.closest("[data-crumb-rm]");
+  if (to) rows = finishedRows().slice(0, Number(to.dataset.crumb) + 1);
+  else if (rm) rows.splice(rows.indexOf(rows.filter((row) => row.some(condFilter))[Number(rm.dataset.crumbRm)]), 1);
+  else return;
+  applyRows();
+});
+// guests have no Watch Later or Continue watching: leave out such conditions kept in this browser
+function dropMemberLists() {
+  state.filters = filtersFromRows(rowsFromFilters(state.filters).map((row) => row.filter((c) => c.f !== "mylist")));
+}
 
 async function loadFacets() {
   try {
     const f = await api("/api/facets");
-    const fill = (id, rows, anyLabel, rootLabel) => {
-      const el = $(id), cur = state.filters[filterKey(id.slice(3))] || "";
-      el.innerHTML = `<option value="">${anyLabel}</option>` + rows.map((r) => {
-        const val = r.value === "" ? "/" : r.value;
-        return `<option value="${esc(val)}">${esc(r.value === "" ? rootLabel : r.value)} (${r.n})</option>`;
-      }).join("");
-      el.value = cur;
-    };
-    fill("#f-folder", f.folders, "Any", "(library root)");
-    fill("#f-channel", f.channels, "Any");
-    fill("#f-source", f.sources, "Any");
-    fill("#f-submitted_by", f.submitters, "Anyone");
     state.tagNames = f.tags || [];
     state.facets = f;
     $("#tag-list").innerHTML = state.tagNames.map((t) => `<option value="${esc(t.value)}">`).join("");
     if (state.me) {
       state.playlists = await api("/api/playlists").catch(() => state.playlists);
-      $("#f-playlist").innerHTML = '<option value="">Any</option>' + state.playlists.map((p) => `<option value="${p.id}">${esc(p.name)} (${p.n})</option>`).join("");
-      $("#f-playlist").value = state.filters[filterKey("playlist")] || "";
       renderPlBar();
     }
     renderTree();
-    const own = $("#f-owner"), cur = state.filters[filterKey("owner")] || "";
-    own.innerHTML = '<option value="">Anyone</option><option value="me">Mine</option>' + (state.role === "admin"
-      ? '<option value="none">— no owner</option>' + (f.owners || []).map((u) => `<option value="${u.id}">${esc(u.username)} (${u.n})</option>`).join("") : "");
-    own.value = cur;
+    refreshConditions();
   } catch {}
 }
 
@@ -892,13 +1061,6 @@ const includeKey = () => (state.filters.tags_any ? "tags_any" : state.filters.ta
 const cleanTag = (t) => String(t || "").replace(/,/g, " ").trim().replace(/^#+/, "").replace(/\s+/g, " ").slice(0, 40).trim();
 const sameTag = (a, b) => a.toLowerCase() === b.toLowerCase();
 function applyTagFilter() { state.allMatching = false; syncToolbar(); persist(); loadLibrary(); }
-function renderTagFilter() {
-  const inc = tagsIn(includeKey()), not = tagsIn("tags_not");
-  $("#tf-mode").value = includeKey() === "tags_any" ? "any" : "all";
-  $("#tf-chips").innerHTML = inc.map((t) => `<span class="chip" data-tf="${esc(t)}" title="Click to leave videos with this tag out instead">${esc(t)}<button data-tf-rm="${esc(t)}" title="Remove" aria-label="Remove">✕</button></span>`).join("") +
-    not.map((t) => `<span class="chip not" data-tf="${esc(t)}" title="Videos with this tag are left out — click to look for it instead">not ${esc(t)}<button data-tf-rm="${esc(t)}" title="Remove" aria-label="Remove">✕</button></span>`).join("");
-  $("#tf-smart").hidden = !inc.length;
-}
 // show videos with this tag (from a chip on a card or in the details)
 function filterTag(name) {
   setTags("tags_not", tagsIn("tags_not").filter((t) => !sameTag(t, name)));
@@ -908,34 +1070,6 @@ function filterTag(name) {
   showTab("library");
   applyTagFilter();
 }
-function addFilterTag() {
-  const raw = $("#tf-add").value.trim(), exclude = raw.startsWith("-"), name = cleanTag(exclude ? raw.slice(1) : raw);
-  $("#tf-add").value = "";
-  if (!name) return;
-  const k = includeKey();
-  for (const key of [k, "tags_not"]) setTags(key, tagsIn(key).filter((t) => !sameTag(t, name)));
-  setTags(exclude ? "tags_not" : k, [...tagsIn(exclude ? "tags_not" : k), name]);
-  applyTagFilter();
-}
-$("#tf-add").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addFilterTag(); } });
-$("#tf-add").addEventListener("change", addFilterTag);   // picked from the suggestions
-$("#tf-mode").addEventListener("change", (e) => {
-  const inc = tagsIn(includeKey());
-  delete state.filters.tags; delete state.filters.tags_any;
-  localStorage.setItem("ctv.tagMode", e.target.value);
-  setTags(e.target.value === "any" ? "tags_any" : "tags", inc);
-  applyTagFilter();
-});
-$("#tf-chips").addEventListener("click", (e) => {
-  const rm = e.target.closest("[data-tf-rm]"), chip = e.target.closest("[data-tf]");
-  const k = includeKey();
-  if (rm) { for (const key of [k, "tags_not"]) setTags(key, tagsIn(key).filter((t) => t !== rm.dataset.tfRm)); applyTagFilter(); return; }
-  if (!chip) return;
-  const name = chip.dataset.tf, excluded = chip.classList.contains("not");
-  setTags(excluded ? "tags_not" : k, tagsIn(excluded ? "tags_not" : k).filter((t) => t !== name));
-  setTags(excluded ? k : "tags_not", [...tagsIn(excluded ? k : "tags_not"), name]);
-  applyTagFilter();
-});
 // chips on cards / list rows: up to `max`, then "+n"
 function labelChips(v, max = 3) {
   const l = v.labels || [];
@@ -968,7 +1102,7 @@ $("#drawer-body").addEventListener("keydown", async (e) => {
 
 // smart playlists: a tag rule instead of a list of items
 function openSmart(pl) {
-  const r = pl ? pl.rule : { all: state.filters.tags_any ? [] : tagsIn("tags"), any: tagsIn("tags_any"), none: tagsIn("tags_not"),
+  const r = pl ? pl.rule : { all: tagsIn("tags"), any: tagsIn("tags_any"), none: tagsIn("tags_not"),
     sort: state.sort === "position" ? "added" : state.sort, order: state.order };
   $("#smart-title").textContent = pl ? `Smart playlist: ${pl.name}` : "New smart playlist";
   $("#smart-name").value = pl ? pl.name : [...(r.all || []), ...(r.any || [])].join(" / ");
@@ -989,7 +1123,7 @@ function openSmart(pl) {
       if (pl) await api(`/api/playlists/${pl.id}`, { method: "PATCH", body: { name, rule } });
       else {
         const made = await api("/api/playlists", { method: "POST", body: { name, rule } });
-        notKeys.clear(); state.filters = { playlist: String(made.id) }; playlistSort(); persist();
+        state.filters = { playlist: String(made.id) }; playlistSort(); persist();
         toast(`Smart playlist made: ${made.n} video${made.n === 1 ? "" : "s"} now`, "ok");
       }
       await loadFacets(); syncToolbar(); loadLibrary();
@@ -1093,7 +1227,7 @@ const TREE_KEYS = ["folder_tree", "folder", "channel", "tags", "tags_any", "tags
 function renderTree() {
   const box = $("#tree"), f = state.facets;
   if (box.hidden || !f) return;
-  const F = state.filters, none = !TREE_KEYS.some((k) => F[k]);
+  const F = state.filters, none = !TREE_KEYS.some(filtersOn);
   const onlyTag = F.tags && !F.tags.includes(",") && !F.tags_any && !F.tags_not ? F.tags : null;
   const row = (attrs, label, n, active, extra = "", depth = 0, chev = "") =>
     `<li><div class="tside-row${active ? " active" : ""}" ${attrs} style="--d:${depth}"><span class="tchev">${chev}</span><button class="tname item-title">${label}</button>${n != null ? `<span class="tn">${n}</span>` : ""}${extra}</div>`;
@@ -1133,7 +1267,7 @@ $("#tree").addEventListener("click", (e) => {
   const kind = r.dataset.side, v = r.dataset.v, F = state.filters;
   if (kind === "tag" && (e.ctrlKey || e.metaKey)) { filterTag(v); }
   else {
-    for (const k of TREE_KEYS) { delete F[k]; notKeys.delete(k); }   // one place in the tree at a time
+    for (const k of TREE_KEYS) { delete F[k]; }   // one place in the tree at a time
     if (kind === "folder") F.folder_tree = v;
     else if (kind === "root") F.folder = "/";
     else if (kind === "channel") F.channel = v;
@@ -1330,7 +1464,7 @@ function applyView(v) {
   const p = v.params || {};
   state.q = p.q || ""; $("#q").value = state.q;
   state.qMatch = p.qMatch || "words"; state.qIn = p.qIn || "any"; state.preSearch = null;
-  notKeys.clear(); state.filters = { ...(p.filters || {}) };
+  state.filters = { ...(p.filters || {}) };
   state.sort = p.sort || "added"; state.order = p.order || "desc"; state.group = p.group || ""; state.view = p.view || state.view; state.treeBy = p.treeBy || state.treeBy;
   state.selected.clear(); state.allMatching = false; state.collapsed.clear();
   syncToolbar(); persist();
@@ -1394,7 +1528,7 @@ $("#st-days").addEventListener("change", loadStorage);
 $("#st-clean").addEventListener("click", (e) => {
   const b = e.target.closest("[data-clean]"); if (!b) return;
   const stale = b.dataset.clean === "stale";
-  notKeys.clear(); state.filters = { status: "done", pinned: "false", visibility: "shared", external: "false", watched: stale ? "anyone" : "nobody",
+  state.filters = { status: "done", pinned: "false", visibility: "shared", external: "false", watched: stale ? "anyone" : "nobody",
     date_field: stale ? "watched_any" : "added", date_to: $("#st-clean").dataset.cutoff };
   state.q = ""; $("#q").value = ""; state.preSearch = null; state.sort = "size"; state.order = "desc"; state.group = "";
   state.selected.clear(); state.allMatching = false;
@@ -2158,7 +2292,7 @@ $("#drawer-body").addEventListener("click", async (e) => {
       case "dark": await playOnTv(id, undefined, true); break;
       case "later":
         await home.later(id, b.dataset.saved === 'true');
-        if (state.filters.later) loadLibrary();
+        if (filtersOn("later")) loadLibrary();
         if (!$("#drawer").hidden && $("#drawer").dataset.id == id) openDrawer(id);
         return;
       case "next":
@@ -2805,7 +2939,7 @@ document.addEventListener("keydown", (e) => {
 const home = setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playOnTv, openDrawer, toast, refreshPlayer,
   queue: (id) => bulk("queue", [id]), browserPlay,
   openLibrary(filters) {
-    notKeys.clear(); state.filters = filters; state.allMatching = false;
+    state.filters = filters; state.allMatching = false;
     setQuery(""); $("#q").value = ""; playlistSort(); syncToolbar(); persist(); showTab("library"); if (filters.playlist) loadLibrary();
   }
 });
@@ -2815,7 +2949,7 @@ const home = setupHome({ $, fetchPages, api, state, fmt, esc, thumbUrl, playOnTv
   if (st.needs_setup) { showAuth("setup"); return; }
   if (!st.user && !st.guest_access) { showAuth("login"); return; }
   state.me = st.user;
-  if (!state.me) { delete state.filters.later; delete state.filters.resumable; }
+  if (!state.me) dropMemberLists();
   $("#show-streams").checked = showStreams();
   state.role = st.user ? (st.user.is_admin ? "admin" : "user") : "guest";
   document.body.dataset.role = state.role;
